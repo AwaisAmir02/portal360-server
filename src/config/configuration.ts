@@ -1,0 +1,76 @@
+import { resolveRedisConnection } from './redis-connection.util';
+
+export default () => {
+  const redisConnection = resolveRedisConnection(process.env);
+  return {
+    port: parseInt(process.env.PORT ?? '3000', 10),
+    nodeEnv: process.env.NODE_ENV ?? 'development',
+    database: {
+      url: process.env.DATABASE_URL ?? '',
+    },
+    redis: {
+      /** Pre-resolved for ioredis / BullMQ (URL string or options object). */
+      connection: redisConnection,
+    },
+    rateLimit: {
+      ttlMs: parseInt(process.env.RATE_LIMIT_TTL_MS ?? '60000', 10),
+      max: parseInt(process.env.RATE_LIMIT_MAX ?? '200', 10),
+    },
+    jwt: {
+      accessSecret: process.env.JWT_ACCESS_SECRET ?? '',
+      refreshSecret: process.env.JWT_REFRESH_SECRET ?? '',
+      accessExpiresIn: process.env.JWT_ACCESS_EXPIRES_IN ?? '15m',
+      refreshExpiresIn: process.env.JWT_REFRESH_EXPIRES_IN ?? '7d',
+    },
+    auth: {
+      googleClientId: process.env.GOOGLE_CLIENT_ID ?? '',
+      resetPasswordBaseUrl:
+        process.env.RESET_PASSWORD_BASE_URL ??
+        'https://yourdomain.com/reset-password',
+    },
+    log: {
+      level: process.env.LOG_LEVEL ?? 'info',
+    },
+    sendgrid: {
+      apiKey: process.env.SENDGRID_API_KEY ?? '',
+      fromEmail: process.env.SENDGRID_FROM_EMAIL ?? 'no-reply@portal360.local',
+    },
+    /** Optional: forward feedback to external SaaS admin (legacy parity). */
+    saasAdmin: {
+      url: process.env.SAAS_ADMIN_URL ?? '',
+      apiKey: process.env.SAAS_ADMIN_API_KEY ?? '',
+    },
+    stripe: {
+      secretKey: process.env.STRIPE_SECRET_KEY ?? '',
+      webhookSecret: process.env.STRIPE_WEBHOOK_SECRET ?? '',
+      publishableKey: process.env.STRIPE_PUBLISHABLE_KEY ?? '',
+      mode: process.env.STRIPE_MODE ?? 'test',
+    },
+    /** AES-256-GCM key for OAuth tokens at rest (64 hex chars = 32 bytes). */
+    integrations: {
+      encryptionKey: process.env.INTEGRATION_ENCRYPTION_KEY ?? '',
+      xero: {
+        clientId: process.env.XERO_CLIENT_ID ?? '',
+        clientSecret: process.env.XERO_CLIENT_SECRET ?? '',
+        redirectUri: process.env.XERO_REDIRECT_URI ?? '',
+      },
+      myob: {
+        clientId: process.env.MYOB_CLIENT_ID ?? '',
+        clientSecret: process.env.MYOB_CLIENT_SECRET ?? '',
+        redirectUri: process.env.MYOB_REDIRECT_URI ?? '',
+      },
+      quickbooks: {
+        clientId: process.env.QUICKBOOKS_CLIENT_ID ?? '',
+        clientSecret: process.env.QUICKBOOKS_CLIENT_SECRET ?? '',
+        redirectUri: process.env.QUICKBOOKS_REDIRECT_URI ?? '',
+        /** When true (default), API host is sandbox-quickbooks.api.intuit.com. Set QUICKBOOKS_USE_SANDBOX=0 for production. */
+        useSandbox: process.env.QUICKBOOKS_USE_SANDBOX !== '0',
+        scopes: process.env.QUICKBOOKS_SCOPES ?? '',
+      },
+      verifymy: {
+        apiKey: process.env.VERIFYMY_API_KEY ?? '',
+        clientId: process.env.VERIFYMY_CLIENT_ID ?? '',
+      },
+    },
+  };
+};

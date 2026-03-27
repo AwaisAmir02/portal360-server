@@ -1,0 +1,184 @@
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Param,
+  Patch,
+  Post,
+  Query,
+} from '@nestjs/common';
+import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { UserRole } from '@prisma/client';
+import { CurrentUser } from '../../common/decorators/current-user.decorator';
+import { Roles } from '../../common/decorators/roles.decorator';
+import type { AuthenticatedUser } from '../../common/interfaces/authenticated-user.interface';
+import { AddAttachmentDto } from './dto/add-attachment.dto';
+import { AddChecklistItemDto } from './dto/add-checklist-item.dto';
+import { AddCommentDto } from './dto/add-comment.dto';
+import { ListTasksQueryDto } from './dto/list-tasks-query.dto';
+import { CreateTaskDto } from './dto/create-task.dto';
+import { UpdateChecklistItemDto } from './dto/update-checklist-item.dto';
+import { UpdateTaskDto } from './dto/update-task.dto';
+import { CreateSubtaskDto } from './dto/create-subtask.dto';
+import { UpdateSubtaskDto } from './dto/update-subtask.dto';
+import { TasksService } from './tasks.service';
+
+@ApiTags('Tasks')
+@ApiBearerAuth('access-token')
+@Controller('tasks')
+export class TasksController {
+  constructor(private readonly tasksService: TasksService) {}
+
+  @Roles(UserRole.USER)
+  @Post()
+  @ApiOperation({ summary: 'Create task' })
+  create(@CurrentUser() actor: AuthenticatedUser, @Body() dto: CreateTaskDto) {
+    return this.tasksService.create(actor, dto);
+  }
+
+  @Roles(UserRole.USER, UserRole.CLIENT)
+  @Get()
+  @ApiOperation({
+    summary:
+      'List tasks (optional filters: status, worksheetId, assignedToUserId, q)',
+  })
+  list(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Query() query: ListTasksQueryDto,
+  ) {
+    return this.tasksService.list(actor, query);
+  }
+
+  @Roles(UserRole.USER, UserRole.CLIENT)
+  @Get(':id')
+  @ApiOperation({
+    summary:
+      'Get task by id with worksheet, assignees, comments (with authors), attachments, checklist, time entries',
+  })
+  getOne(@CurrentUser() actor: AuthenticatedUser, @Param('id') id: string) {
+    return this.tasksService.findOne(actor, id);
+  }
+
+  @Roles(UserRole.USER, UserRole.CLIENT)
+  @Get(':id/logs')
+  @ApiOperation({ summary: 'Get task activity logs' })
+  logs(@CurrentUser() actor: AuthenticatedUser, @Param('id') id: string) {
+    return this.tasksService.logs(actor, id);
+  }
+
+  @Roles(UserRole.USER, UserRole.CLIENT)
+  @Patch(':id')
+  @ApiOperation({ summary: 'Update task' })
+  update(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() dto: UpdateTaskDto,
+  ) {
+    return this.tasksService.update(actor, id, dto);
+  }
+
+  @Roles(UserRole.USER)
+  @Delete(':id')
+  @ApiOperation({ summary: 'Delete task' })
+  remove(@CurrentUser() actor: AuthenticatedUser, @Param('id') id: string) {
+    return this.tasksService.remove(actor, id);
+  }
+
+  @Roles(UserRole.USER, UserRole.CLIENT)
+  @Post(':id/comments')
+  @ApiOperation({ summary: 'Add task comment' })
+  addComment(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() dto: AddCommentDto,
+  ) {
+    return this.tasksService.addComment(actor, id, dto);
+  }
+
+  @Roles(UserRole.USER, UserRole.CLIENT)
+  @Post(':id/start-timer')
+  @ApiOperation({ summary: 'Start task timer' })
+  startTimer(@CurrentUser() actor: AuthenticatedUser, @Param('id') id: string) {
+    return this.tasksService.startTimer(actor, id);
+  }
+
+  @Roles(UserRole.USER, UserRole.CLIENT)
+  @Post(':id/stop-timer')
+  @ApiOperation({ summary: 'Stop task timer' })
+  stopTimer(@CurrentUser() actor: AuthenticatedUser, @Param('id') id: string) {
+    return this.tasksService.stopTimer(actor, id);
+  }
+
+  @Roles(UserRole.USER, UserRole.CLIENT)
+  @Post(':id/attachments')
+  @ApiOperation({ summary: 'Add task attachment' })
+  addAttachment(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() dto: AddAttachmentDto,
+  ) {
+    return this.tasksService.addAttachment(actor, id, dto);
+  }
+
+  @Roles(UserRole.USER, UserRole.CLIENT)
+  @Post(':id/checklist')
+  @ApiOperation({ summary: 'Add checklist item' })
+  addChecklist(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() dto: AddChecklistItemDto,
+  ) {
+    return this.tasksService.addChecklistItem(actor, id, dto);
+  }
+
+  @Roles(UserRole.USER, UserRole.CLIENT)
+  @Patch(':taskId/checklist/:itemId')
+  @ApiOperation({ summary: 'Update checklist item' })
+  updateChecklist(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('taskId') taskId: string,
+    @Param('itemId') itemId: string,
+    @Body() dto: UpdateChecklistItemDto,
+  ) {
+    return this.tasksService.updateChecklistItem(actor, taskId, itemId, dto);
+  }
+
+  @Roles(UserRole.USER)
+  @Post(':taskId/subtasks')
+  @ApiOperation({
+    summary: 'Add subtask (title, optional assignees, due date, priority)',
+  })
+  createSubtask(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('taskId') taskId: string,
+    @Body() dto: CreateSubtaskDto,
+  ) {
+    return this.tasksService.createSubtask(actor, taskId, dto);
+  }
+
+  @Roles(UserRole.USER)
+  @Patch(':taskId/subtasks/:subtaskId')
+  @ApiOperation({
+    summary: 'Update subtask (use assignedToIds to replace assignees)',
+  })
+  updateSubtask(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('taskId') taskId: string,
+    @Param('subtaskId') subtaskId: string,
+    @Body() dto: UpdateSubtaskDto,
+  ) {
+    return this.tasksService.updateSubtask(actor, taskId, subtaskId, dto);
+  }
+
+  @Roles(UserRole.USER)
+  @Delete(':taskId/subtasks/:subtaskId')
+  @ApiOperation({ summary: 'Soft-delete subtask' })
+  removeSubtask(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('taskId') taskId: string,
+    @Param('subtaskId') subtaskId: string,
+  ) {
+    return this.tasksService.removeSubtask(actor, taskId, subtaskId);
+  }
+}

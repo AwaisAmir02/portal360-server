@@ -1,0 +1,119 @@
+import {
+  BadRequestException,
+  ForbiddenException,
+  Injectable,
+} from '@nestjs/common';
+import { UserRole } from '@prisma/client';
+import type { AuthenticatedUser } from '../common/interfaces/authenticated-user.interface';
+import { PrismaService } from '../prisma/prisma.service';
+import { RedisService } from '../redis/redis.service';
+import type { ListChatQueryDto } from './dto/list-chat-query.dto';
+import type { PostChatMessageDto } from './dto/post-chat-message.dto';
+
+const userMini = {
+  select: { id: true, email: true, fullName: true },
+} as const;
+
+@Injectable()
+export class ChatService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly redis: RedisService,
+  ) {}
+
+  private requireClient(actor: AuthenticatedUser): string {
+    if (!actor.clientId) {
+      throw new ForbiddenException('Client context required for chat');
+    }
+    return actor.clientId;
+  }
+
+  async list(actor: AuthenticatedUser, query?: ListChatQueryDto) {
+    const clientId = this.requireClient(actor);
+    const roomKey = query?.roomKey?.trim() || 'general';
+    const limit = query?.limit ?? 50;
+    const before = query?.before ? new Date(query.before) : null;
+    if (before && Number.isNaN(before.getTime())) {
+      throw new BadRequestException('Invalid before cursor');
+    }
+
+    const rows = await this.prisma.tenantChatMessage.findMany({
+      where: {
+        clientId,
+        roomKey,
+        ...(before ? { createdAt: { lt: before } } : {}),
+      },
+      orderBy: { createdAt: 'desc' },
+      take: limit,
+      include: { user: userMini },
+    });
+
+    return { roomKey, messages: rows.reverse() };
+  }
+
+  async post(actor: AuthenticatedUser, dto: PostChatMessageDto) {
+    const clientId = this.requireClient(actor);
+    if (actor.role === UserRole.ADMIN) {
+      throw new ForbiddenException('Platform admin has no tenant chat');
+    }
+
+    const roomKey = dto.roomKey?.trim() || 'general';
+    const row = await this.prisma.tenantChatMessage.create({
+      data: {
+        clientId,
+        userId: actor.userId,
+        roomKey,
+        body: dto.body.trim(),
+      },
+      include: { user: userMini },
+    });
+
+    await this.broadcastMessage(clientId, row);
+    return row;
+  }
+
+  /** Used by Socket.IO `chat:send` (same persistence + fan-out). */
+  async postFromSocket(
+    clientId: string,
+    userId: string,
+    text: string,
+    roomKey = 'general',
+  ) {
+    const row = await this.prisma.tenantChatMessage.create({
+      data: {
+        clientId,
+        userId,
+        roomKey: roomKey.trim() || 'general',
+        body: text.trim(),
+      },
+      include: { user: userMini },
+    });
+    await this.broadcastMessage(clientId, row);
+    return row;
+  }
+
+  private async broadcastMessage(
+    clientId: string,
+    row: {
+      id: string;
+      userId: string;
+      body: string;
+      roomKey: string;
+      createdAt: Date;
+      user: { id: string; email: string; fullName: string | null };
+    },
+  ) {
+    await this.redis.publishWs({
+      event: 'chat:message',
+      clientId,
+      payload: {
+        id: row.id,
+        userId: row.userId,
+        text: row.body,
+        roomKey: row.roomKey,
+        sentAt: row.createdAt.toISOString(),
+        user: row.user,
+      },
+    });
+  }
+}

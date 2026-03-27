@@ -1,0 +1,947 @@
+import {
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+  Optional,
+} from '@nestjs/common';
+import { InjectQueue } from '@nestjs/bullmq';
+import { Queue } from 'bullmq';
+import { Prisma, TaskStatus, UserRole } from '@prisma/client';
+import { RealtimeEventsService } from '../../common/services/realtime-events.service';
+import { assertNotClientPortal } from '../../common/utils/tenant-member-policy.util';
+import { AuthenticatedUser } from '../../common/interfaces/authenticated-user.interface';
+import { PrismaService } from '../../prisma/prisma.service';
+import { QUEUE_NOTIFICATION } from '../../queue/queue.constants';
+import { NotificationJobData } from '../../queue/processors/notification.processor';
+import { CreateTaskDto } from './dto/create-task.dto';
+import { UpdateTaskDto } from './dto/update-task.dto';
+import { AddCommentDto } from './dto/add-comment.dto';
+import { AddAttachmentDto } from './dto/add-attachment.dto';
+import { AddChecklistItemDto } from './dto/add-checklist-item.dto';
+import { UpdateChecklistItemDto } from './dto/update-checklist-item.dto';
+import { ListTasksQueryDto } from './dto/list-tasks-query.dto';
+import { CreateSubtaskDto } from './dto/create-subtask.dto';
+import { CreateSubtaskItemDto } from './dto/create-subtask-item.dto';
+import { UpdateSubtaskDto } from './dto/update-subtask.dto';
+
+const taskWithAssigneesInclude = {
+  assignees: {
+    include: {
+      user: {
+        select: {
+          id: true,
+          email: true,
+          firstName: true,
+          lastName: true,
+          fullName: true,
+        },
+      },
+    },
+  },
+} satisfies Prisma.TaskInclude;
+
+const subtasksInclude = {
+  subtasks: {
+    where: { isDeleted: false },
+    orderBy: { orderIndex: 'asc' as const },
+    include: {
+      assignees: {
+        include: {
+          user: {
+            select: {
+              id: true,
+              email: true,
+              firstName: true,
+              lastName: true,
+              fullName: true,
+            },
+          },
+        },
+      },
+    },
+  },
+} satisfies Prisma.TaskInclude;
+
+const taskReturnInclude = {
+  ...taskWithAssigneesInclude,
+  ...subtasksInclude,
+} satisfies Prisma.TaskInclude;
+
+const taskDetailInclude = {
+  worksheet: true,
+  assignees: taskWithAssigneesInclude.assignees,
+  comments: {
+    orderBy: { createdAt: 'desc' as const },
+    include: {
+      user: {
+        select: {
+          id: true,
+          email: true,
+          firstName: true,
+          lastName: true,
+          fullName: true,
+        },
+      },
+    },
+  },
+  attachments: true,
+  checklistItems: true,
+  timeEntries: true,
+  creator: {
+    select: {
+      id: true,
+      email: true,
+      firstName: true,
+      lastName: true,
+      fullName: true,
+    },
+  },
+  assignee: {
+    select: {
+      id: true,
+      email: true,
+      firstName: true,
+      lastName: true,
+      fullName: true,
+    },
+  },
+  ...subtasksInclude,
+} satisfies Prisma.TaskInclude;
+
+@Injectable()
+export class TasksService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly realtime: RealtimeEventsService,
+    @Optional()
+    @InjectQueue(QUEUE_NOTIFICATION)
+    private readonly notificationQueue?: Queue<NotificationJobData>,
+  ) {}
+
+  private statsPulse(clientId: string) {
+    this.realtime.emitDashboardStatsUpdated(clientId, 'tasks');
+  }
+
+  private requireClient(actor: AuthenticatedUser): string {
+    if (!actor.clientId)
+      throw new ForbiddenException('Client scope is required');
+    return actor.clientId;
+  }
+
+  private async getTaskForActor(actor: AuthenticatedUser, id: string) {
+    const clientId = this.requireClient(actor);
+    const task = await this.prisma.task.findFirst({
+      where: { id, clientId, isDeleted: false },
+      include: { worksheet: true, assignees: { select: { userId: true } } },
+    });
+    if (!task) throw new NotFoundException('Task not found');
+    if (actor.role === UserRole.CLIENT) {
+      const allowed =
+        task.assignedTo === actor.userId ||
+        task.assignees.some((a) => a.userId === actor.userId);
+      if (!allowed) {
+        throw new ForbiddenException(
+          'You can only access tasks assigned to you',
+        );
+      }
+    }
+    return task;
+  }
+
+  private resolveCreateAssigneeIds(dto: CreateTaskDto): string[] {
+    if (dto.assignedToIds !== undefined) {
+      return [
+        ...new Set(dto.assignedToIds.map((id) => id.trim()).filter(Boolean)),
+      ];
+    }
+    if (dto.assignedTo?.trim()) {
+      return [dto.assignedTo.trim()];
+    }
+    return [];
+  }
+
+  private resolveUpdateAssigneePatch(dto: UpdateTaskDto): {
+    shouldUpdate: boolean;
+    ids?: string[];
+  } {
+    if (dto.assignedToIds !== undefined) {
+      const ids = [
+        ...new Set(dto.assignedToIds.map((id) => id.trim()).filter(Boolean)),
+      ];
+      return { shouldUpdate: true, ids };
+    }
+    if (dto.assignedTo !== undefined) {
+      const t = dto.assignedTo.trim();
+      return { shouldUpdate: true, ids: t ? [t] : [] };
+    }
+    return { shouldUpdate: false };
+  }
+
+  private async validateAssigneeUsers(clientId: string, ids: string[]) {
+    if (ids.length === 0) return;
+    const found = await this.prisma.user.findMany({
+      where: { id: { in: ids }, clientId, isActive: true },
+      select: { id: true },
+    });
+    if (found.length !== ids.length) {
+      throw new NotFoundException(
+        'One or more assignees not found in this client',
+      );
+    }
+  }
+
+  private async syncTaskAssignees(
+    tx: Prisma.TransactionClient,
+    taskId: string,
+    userIds: string[],
+  ) {
+    await tx.taskAssignee.deleteMany({ where: { taskId } });
+    if (userIds.length > 0) {
+      await tx.taskAssignee.createMany({
+        data: userIds.map((userId) => ({ taskId, userId })),
+      });
+    }
+  }
+
+  private async syncSubtaskAssigneesInTx(
+    tx: Prisma.TransactionClient,
+    subtaskId: string,
+    userIds: string[],
+  ) {
+    await tx.taskSubtaskAssignee.deleteMany({ where: { subtaskId } });
+    if (userIds.length > 0) {
+      await tx.taskSubtaskAssignee.createMany({
+        data: userIds.map((userId) => ({ subtaskId, userId })),
+      });
+    }
+  }
+
+  private async createSubtasksForTaskInTx(
+    tx: Prisma.TransactionClient,
+    clientId: string,
+    taskId: string,
+    items: CreateSubtaskItemDto[],
+  ) {
+    if (!items?.length) return;
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      const ids = [
+        ...new Set(
+          (item.assignedToIds ?? []).map((x) => x.trim()).filter(Boolean),
+        ),
+      ];
+      if (ids.length) await this.validateAssigneeUsers(clientId, ids);
+      const sub = await tx.taskSubtask.create({
+        data: {
+          taskId,
+          title: item.title.trim(),
+          dueDate: item.dueDate ? new Date(item.dueDate) : undefined,
+          priority: item.priority ?? 'MEDIUM',
+          orderIndex: item.orderIndex ?? i,
+        },
+      });
+      if (ids.length) {
+        await this.syncSubtaskAssigneesInTx(tx, sub.id, ids);
+      }
+    }
+  }
+
+  private assigneeUserIdsFromTask(task: {
+    assignedTo: string | null;
+    assignees?: { userId: string }[];
+  }): string[] {
+    const fromJoin = task.assignees?.map((a) => a.userId) ?? [];
+    const merged = [...fromJoin];
+    if (task.assignedTo && !merged.includes(task.assignedTo)) {
+      merged.unshift(task.assignedTo);
+    }
+    return [...new Set(merged.filter(Boolean))] as string[];
+  }
+
+  private async createLog(params: {
+    taskId: string;
+    action: string;
+    performedBy: string;
+    notes?: string;
+    changes?: Record<string, unknown>;
+  }) {
+    await this.prisma.taskLog.create({
+      data: {
+        taskId: params.taskId,
+        action: params.action,
+        performedBy: params.performedBy,
+        notes: params.notes,
+        changes: (params.changes ?? {}) as Prisma.InputJsonValue,
+      },
+    });
+  }
+
+  private async pushNotification(data: {
+    event: string;
+    title: string;
+    body: string;
+    clientId?: string | null;
+    userId?: string | null;
+    meta?: Record<string, unknown>;
+  }) {
+    await this.prisma.notification.create({
+      data: {
+        event: data.event,
+        title: data.title,
+        body: data.body,
+        clientId: data.clientId ?? null,
+        userId: data.userId ?? null,
+        meta: (data.meta ?? {}) as Prisma.InputJsonValue,
+      },
+    });
+    if (this.notificationQueue) {
+      await this.notificationQueue.add(data.event, data);
+    }
+  }
+
+  private async notifyUsers(
+    event: string,
+    title: string,
+    body: string,
+    clientId: string,
+    userIds: string[],
+    meta: Record<string, unknown>,
+    excludeUserId?: string,
+  ) {
+    const targets = [
+      ...new Set(userIds.filter((id) => id && id !== excludeUserId)),
+    ];
+    for (const userId of targets) {
+      await this.pushNotification({
+        event,
+        title,
+        body,
+        clientId,
+        userId,
+        meta,
+      });
+    }
+  }
+
+  async create(actor: AuthenticatedUser, dto: CreateTaskDto) {
+    const clientId = this.requireClient(actor);
+    if (actor.role !== UserRole.USER) {
+      throw new ForbiddenException('Only USER can create tasks');
+    }
+    const worksheet = await this.prisma.worksheet.findFirst({
+      where: { id: dto.worksheetId.trim(), clientId, isDeleted: false },
+    });
+    if (!worksheet) throw new NotFoundException('Worksheet not found');
+
+    const assigneeIds = this.resolveCreateAssigneeIds(dto);
+    await this.validateAssigneeUsers(clientId, assigneeIds);
+
+    const task = await this.prisma.$transaction(async (tx) => {
+      const created = await tx.task.create({
+        data: {
+          title: dto.title.trim(),
+          description: dto.description?.trim(),
+          status: dto.status ?? TaskStatus.TODO,
+          priority: dto.priority ?? 'MEDIUM',
+          dueDate: dto.dueDate ? new Date(dto.dueDate) : undefined,
+          startDate: dto.startDate ? new Date(dto.startDate) : undefined,
+          endDate: dto.endDate ? new Date(dto.endDate) : undefined,
+          assignedBy: assigneeIds.length ? actor.userId : undefined,
+          assignedTo: assigneeIds[0] ?? null,
+          worksheetId: worksheet.id,
+          createdBy: actor.userId,
+          clientId,
+          isLodgement: dto.isLodgement ?? false,
+          isRecurring: dto.isRecurring ?? false,
+          ...(dto.recurrenceRule !== undefined
+            ? { recurrenceRule: dto.recurrenceRule as Prisma.InputJsonValue }
+            : {}),
+        },
+      });
+      if (assigneeIds.length) {
+        await this.syncTaskAssignees(tx, created.id, assigneeIds);
+      }
+      if (dto.subtasks?.length) {
+        await this.createSubtasksForTaskInTx(
+          tx,
+          clientId,
+          created.id,
+          dto.subtasks,
+        );
+      }
+      return tx.task.findFirstOrThrow({
+        where: { id: created.id },
+        include: taskReturnInclude,
+      });
+    });
+
+    await this.createLog({
+      taskId: task.id,
+      action: 'create',
+      performedBy: actor.userId,
+      changes: {
+        assignedTo: task.assignedTo,
+        assigneeIds: this.assigneeUserIdsFromTask(task),
+        status: task.status,
+        priority: task.priority,
+        isLodgement: task.isLodgement,
+        isRecurring: task.isRecurring,
+        subtaskCount: dto.subtasks?.length ?? 0,
+      },
+    });
+
+    await this.notifyUsers(
+      'task_assigned',
+      'Task assigned',
+      `${task.title} has been assigned to you`,
+      clientId,
+      assigneeIds,
+      { taskId: task.id, worksheetId: worksheet.id },
+    );
+
+    this.statsPulse(clientId);
+    return task;
+  }
+
+  async list(actor: AuthenticatedUser, query?: ListTasksQueryDto) {
+    const clientId = this.requireClient(actor);
+    const andParts: Prisma.TaskWhereInput[] = [{ clientId, isDeleted: false }];
+
+    if (actor.role === UserRole.CLIENT) {
+      andParts.push({
+        OR: [
+          { assignedTo: actor.userId },
+          { assignees: { some: { userId: actor.userId } } },
+        ],
+      });
+    }
+
+    if (query?.status) {
+      andParts.push({ status: query.status });
+    }
+    if (query?.worksheetId?.trim()) {
+      andParts.push({ worksheetId: query.worksheetId.trim() });
+    }
+    if (query?.q?.trim()) {
+      andParts.push({
+        title: { contains: query.q.trim(), mode: 'insensitive' },
+      });
+    }
+    if (query?.assignedToUserId?.trim() && actor.role === UserRole.USER) {
+      const uid = query.assignedToUserId.trim();
+      andParts.push({
+        OR: [{ assignedTo: uid }, { assignees: { some: { userId: uid } } }],
+      });
+    }
+
+    return this.prisma.task.findMany({
+      where: { AND: andParts },
+      include: {
+        comments: true,
+        attachments: true,
+        checklistItems: true,
+        timeEntries: true,
+        ...taskWithAssigneesInclude,
+        ...(query?.includeSubtasks ? subtasksInclude : {}),
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+  }
+
+  async findOne(actor: AuthenticatedUser, id: string) {
+    const clientId = this.requireClient(actor);
+    const task = await this.prisma.task.findFirst({
+      where: { id, clientId, isDeleted: false },
+      include: taskDetailInclude,
+    });
+    if (!task) throw new NotFoundException('Task not found');
+    if (actor.role === UserRole.CLIENT) {
+      const allowed =
+        task.assignedTo === actor.userId ||
+        task.assignees.some((a) => a.userId === actor.userId);
+      if (!allowed) {
+        throw new ForbiddenException(
+          'You can only access tasks assigned to you',
+        );
+      }
+    }
+    return task;
+  }
+
+  async update(actor: AuthenticatedUser, id: string, dto: UpdateTaskDto) {
+    const task = await this.getTaskForActor(actor, id);
+    if (actor.role === UserRole.CLIENT) {
+      const providedKeys = Object.entries(dto)
+        .filter(([, value]) => value !== undefined)
+        .map(([key]) => key);
+      if (dto.status == null || providedKeys.some((k) => k !== 'status')) {
+        throw new ForbiddenException('CLIENT can only update task status');
+      }
+    }
+
+    const assignPatch = this.resolveUpdateAssigneePatch(dto);
+    if (assignPatch.shouldUpdate && assignPatch.ids) {
+      if (actor.role !== UserRole.USER) {
+        throw new ForbiddenException('Only USER can reassign tasks');
+      }
+      await this.validateAssigneeUsers(task.clientId, assignPatch.ids);
+    }
+
+    const shouldSyncAssignees =
+      assignPatch.shouldUpdate && assignPatch.ids !== undefined;
+    const assigneeIds = assignPatch.ids ?? [];
+
+    const updated = shouldSyncAssignees
+      ? await this.prisma.$transaction(async (tx) => {
+          await this.syncTaskAssignees(tx, task.id, assigneeIds);
+          return tx.task.update({
+            where: { id: task.id },
+            data: {
+              title: dto.title?.trim(),
+              description: dto.description?.trim(),
+              status: dto.status,
+              priority: dto.priority,
+              dueDate: dto.dueDate ? new Date(dto.dueDate) : undefined,
+              startDate: dto.startDate ? new Date(dto.startDate) : undefined,
+              endDate: dto.endDate ? new Date(dto.endDate) : undefined,
+              isBlocked: dto.isBlocked,
+              internalApproval: dto.internalApproval,
+              clientApproval: dto.clientApproval,
+              assignedTo: assigneeIds[0] ?? null,
+              assignedBy: assigneeIds.length ? actor.userId : undefined,
+              isLodgement: dto.isLodgement,
+              isRecurring: dto.isRecurring,
+              ...(dto.recurrenceRule !== undefined
+                ? {
+                    recurrenceRule: dto.recurrenceRule as Prisma.InputJsonValue,
+                  }
+                : {}),
+            },
+            include: taskReturnInclude,
+          });
+        })
+      : await this.prisma.task.update({
+          where: { id: task.id },
+          data: {
+            title: dto.title?.trim(),
+            description: dto.description?.trim(),
+            status: dto.status,
+            priority: dto.priority,
+            dueDate: dto.dueDate ? new Date(dto.dueDate) : undefined,
+            startDate: dto.startDate ? new Date(dto.startDate) : undefined,
+            endDate: dto.endDate ? new Date(dto.endDate) : undefined,
+            isBlocked: dto.isBlocked,
+            internalApproval: dto.internalApproval,
+            clientApproval: dto.clientApproval,
+            isLodgement: dto.isLodgement,
+            isRecurring: dto.isRecurring,
+            ...(dto.recurrenceRule !== undefined
+              ? { recurrenceRule: dto.recurrenceRule as Prisma.InputJsonValue }
+              : {}),
+          },
+          include: taskReturnInclude,
+        });
+
+    await this.createLog({
+      taskId: updated.id,
+      action: shouldSyncAssignees ? 'assign' : 'update',
+      performedBy: actor.userId,
+      changes: {
+        status: dto.status,
+        priority: dto.priority,
+        dueDate: dto.dueDate,
+        startDate: dto.startDate,
+        endDate: dto.endDate,
+        assignedTo: updated.assignedTo,
+        assigneeIds: this.assigneeUserIdsFromTask(updated),
+        isBlocked: dto.isBlocked,
+        internalApproval: dto.internalApproval,
+        clientApproval: dto.clientApproval,
+        isLodgement: dto.isLodgement,
+        isRecurring: dto.isRecurring,
+      },
+    });
+
+    const recipients = this.assigneeUserIdsFromTask(updated);
+    await this.notifyUsers(
+      updated.status === TaskStatus.COMPLETED
+        ? 'task_completed'
+        : 'task_updated',
+      updated.status === TaskStatus.COMPLETED
+        ? 'Task completed'
+        : 'Task updated',
+      `${updated.title} was updated`,
+      updated.clientId,
+      recipients,
+      { taskId: updated.id, status: updated.status },
+      actor.userId,
+    );
+
+    this.statsPulse(task.clientId);
+    return updated;
+  }
+
+  async remove(actor: AuthenticatedUser, id: string) {
+    const task = await this.getTaskForActor(actor, id);
+    if (actor.role !== UserRole.USER) {
+      throw new ForbiddenException('Only USER can delete tasks');
+    }
+    await this.prisma.task.update({
+      where: { id: task.id },
+      data: { isDeleted: true, deletedAt: new Date(), deletedBy: actor.userId },
+    });
+    await this.createLog({
+      taskId: task.id,
+      action: 'delete',
+      performedBy: actor.userId,
+    });
+    this.statsPulse(task.clientId);
+    return { deleted: true, id: task.id };
+  }
+
+  async addComment(actor: AuthenticatedUser, id: string, dto: AddCommentDto) {
+    const task = await this.getTaskForActor(actor, id);
+    const comment = await this.prisma.comment.create({
+      data: {
+        taskId: task.id,
+        userId: actor.userId,
+        content: dto.content.trim(),
+      },
+    });
+    await this.createLog({
+      taskId: task.id,
+      action: 'comment',
+      performedBy: actor.userId,
+      notes: dto.content.trim(),
+    });
+    const recipients = this.assigneeUserIdsFromTask(task);
+    await this.notifyUsers(
+      'new_comment',
+      'New task comment',
+      `A new comment was added on ${task.title}`,
+      task.clientId,
+      recipients,
+      { taskId: task.id, commentId: comment.id },
+      actor.userId,
+    );
+    this.statsPulse(task.clientId);
+    return comment;
+  }
+
+  async addAttachment(
+    actor: AuthenticatedUser,
+    id: string,
+    dto: AddAttachmentDto,
+  ) {
+    const task = await this.getTaskForActor(actor, id);
+    const row = await this.prisma.attachment.create({
+      data: {
+        taskId: task.id,
+        uploadedBy: actor.userId,
+        fileUrl: dto.fileUrl.trim(),
+        fileName: dto.fileName.trim(),
+        mimeType: dto.mimeType?.trim(),
+        sizeBytes: dto.sizeBytes,
+      },
+    });
+    this.statsPulse(task.clientId);
+    return row;
+  }
+
+  async startTimer(actor: AuthenticatedUser, id: string) {
+    await assertNotClientPortal(
+      actor,
+      this.prisma,
+      'Time tracking is not available for client portal accounts',
+    );
+    const task = await this.getTaskForActor(actor, id);
+    if (task.timerStartedAt) {
+      throw new ForbiddenException('Timer already running');
+    }
+    const t = await this.prisma.task.update({
+      where: { id: task.id },
+      data: {
+        timerStartedAt: new Date(),
+        timerStartedBy: actor.userId,
+        status:
+          task.status === TaskStatus.TODO
+            ? TaskStatus.IN_PROGRESS
+            : task.status,
+      },
+    });
+    this.statsPulse(task.clientId);
+    return t;
+  }
+
+  async stopTimer(actor: AuthenticatedUser, id: string) {
+    await assertNotClientPortal(
+      actor,
+      this.prisma,
+      'Time tracking is not available for client portal accounts',
+    );
+    const task = await this.getTaskForActor(actor, id);
+    if (!task.timerStartedAt) {
+      throw new ForbiddenException('No active timer for this task');
+    }
+    const diffSeconds = Math.max(
+      0,
+      Math.floor((Date.now() - task.timerStartedAt.getTime()) / 1000),
+    );
+    const updated = await this.prisma.task.update({
+      where: { id: task.id },
+      data: {
+        timerStartedAt: null,
+        timerStartedBy: null,
+        timeTrackedSeconds: { increment: diffSeconds },
+      },
+    });
+    await this.prisma.taskTimeEntry.create({
+      data: {
+        taskId: task.id,
+        userId: actor.userId,
+        startTime: task.timerStartedAt,
+        endTime: new Date(),
+        durationSeconds: diffSeconds,
+      },
+    });
+    await this.createLog({
+      taskId: task.id,
+      action: 'update',
+      performedBy: actor.userId,
+      notes: `Timer stopped (${diffSeconds}s)`,
+    });
+    this.statsPulse(task.clientId);
+    return updated;
+  }
+
+  async addChecklistItem(
+    actor: AuthenticatedUser,
+    id: string,
+    dto: AddChecklistItemDto,
+  ) {
+    await assertNotClientPortal(
+      actor,
+      this.prisma,
+      'Checklist changes are not available for client portal accounts',
+    );
+    const task = await this.getTaskForActor(actor, id);
+    const item = await this.prisma.checklistItem.create({
+      data: { taskId: task.id, text: dto.text.trim() },
+    });
+    this.statsPulse(task.clientId);
+    return item;
+  }
+
+  async updateChecklistItem(
+    actor: AuthenticatedUser,
+    taskId: string,
+    itemId: string,
+    dto: UpdateChecklistItemDto,
+  ) {
+    await assertNotClientPortal(
+      actor,
+      this.prisma,
+      'Checklist changes are not available for client portal accounts',
+    );
+    const task = await this.getTaskForActor(actor, taskId);
+    const item = await this.prisma.checklistItem.findFirst({
+      where: { id: itemId, taskId },
+    });
+    if (!item) throw new NotFoundException('Checklist item not found');
+    const row = await this.prisma.checklistItem.update({
+      where: { id: item.id },
+      data: { isCompleted: dto.isCompleted },
+    });
+    this.statsPulse(task.clientId);
+    return row;
+  }
+
+  async logs(actor: AuthenticatedUser, taskId: string) {
+    await assertNotClientPortal(
+      actor,
+      this.prisma,
+      'Task activity logs are not available for client portal accounts',
+    );
+    const task = await this.getTaskForActor(actor, taskId);
+    return this.prisma.taskLog.findMany({
+      where: { taskId: task.id },
+      orderBy: { createdAt: 'desc' },
+    });
+  }
+
+  async createSubtask(
+    actor: AuthenticatedUser,
+    taskId: string,
+    dto: CreateSubtaskDto,
+  ) {
+    if (actor.role !== UserRole.USER) {
+      throw new ForbiddenException('Only USER can manage subtasks');
+    }
+    const task = await this.getTaskForActor(actor, taskId);
+    const clientId = task.clientId;
+    const ids = [
+      ...new Set(
+        (dto.assignedToIds ?? []).map((x) => x.trim()).filter(Boolean),
+      ),
+    ];
+    if (ids.length) await this.validateAssigneeUsers(clientId, ids);
+
+    const count = await this.prisma.taskSubtask.count({
+      where: { taskId: task.id, isDeleted: false },
+    });
+    const orderIndex = dto.orderIndex ?? count;
+
+    const sub = await this.prisma.$transaction(async (tx) => {
+      const created = await tx.taskSubtask.create({
+        data: {
+          taskId: task.id,
+          title: dto.title.trim(),
+          dueDate: dto.dueDate ? new Date(dto.dueDate) : undefined,
+          priority: dto.priority ?? 'MEDIUM',
+          orderIndex,
+        },
+      });
+      if (ids.length) {
+        await this.syncSubtaskAssigneesInTx(tx, created.id, ids);
+      }
+      return tx.taskSubtask.findFirstOrThrow({
+        where: { id: created.id },
+        include: {
+          assignees: {
+            include: {
+              user: {
+                select: {
+                  id: true,
+                  email: true,
+                  firstName: true,
+                  lastName: true,
+                  fullName: true,
+                },
+              },
+            },
+          },
+        },
+      });
+    });
+
+    await this.createLog({
+      taskId: task.id,
+      action: 'subtask_created',
+      performedBy: actor.userId,
+      notes: sub.title,
+      changes: { subtaskId: sub.id },
+    });
+
+    this.statsPulse(clientId);
+    return sub;
+  }
+
+  async updateSubtask(
+    actor: AuthenticatedUser,
+    taskId: string,
+    subtaskId: string,
+    dto: UpdateSubtaskDto,
+  ) {
+    if (actor.role !== UserRole.USER) {
+      throw new ForbiddenException('Only USER can manage subtasks');
+    }
+    const task = await this.getTaskForActor(actor, taskId);
+    const sub = await this.prisma.taskSubtask.findFirst({
+      where: { id: subtaskId, taskId: task.id, isDeleted: false },
+    });
+    if (!sub) throw new NotFoundException('Subtask not found');
+
+    if (dto.assignedToIds !== undefined) {
+      const ids = [
+        ...new Set(dto.assignedToIds.map((x) => x.trim()).filter(Boolean)),
+      ];
+      if (ids.length) await this.validateAssigneeUsers(task.clientId, ids);
+      await this.prisma.$transaction(async (tx) => {
+        await this.syncSubtaskAssigneesInTx(tx, sub.id, ids);
+        await tx.taskSubtask.update({
+          where: { id: sub.id },
+          data: {
+            title: dto.title?.trim(),
+            dueDate: dto.dueDate ? new Date(dto.dueDate) : undefined,
+            priority: dto.priority,
+            orderIndex: dto.orderIndex,
+            isComplete: dto.isComplete,
+          },
+        });
+      });
+    } else {
+      await this.prisma.taskSubtask.update({
+        where: { id: sub.id },
+        data: {
+          title: dto.title?.trim(),
+          dueDate: dto.dueDate ? new Date(dto.dueDate) : undefined,
+          priority: dto.priority,
+          orderIndex: dto.orderIndex,
+          isComplete: dto.isComplete,
+        },
+      });
+    }
+
+    await this.createLog({
+      taskId: task.id,
+      action: 'subtask_update',
+      performedBy: actor.userId,
+      changes: {
+        subtaskId: sub.id,
+        title: dto.title,
+        assignedToIds: dto.assignedToIds,
+        dueDate: dto.dueDate,
+        priority: dto.priority,
+        orderIndex: dto.orderIndex,
+        isComplete: dto.isComplete,
+      },
+    });
+
+    this.statsPulse(task.clientId);
+    return this.prisma.taskSubtask.findFirstOrThrow({
+      where: { id: sub.id },
+      include: {
+        assignees: {
+          include: {
+            user: {
+              select: {
+                id: true,
+                email: true,
+                firstName: true,
+                lastName: true,
+                fullName: true,
+              },
+            },
+          },
+        },
+      },
+    });
+  }
+
+  async removeSubtask(
+    actor: AuthenticatedUser,
+    taskId: string,
+    subtaskId: string,
+  ) {
+    if (actor.role !== UserRole.USER) {
+      throw new ForbiddenException('Only USER can manage subtasks');
+    }
+    const task = await this.getTaskForActor(actor, taskId);
+    const sub = await this.prisma.taskSubtask.findFirst({
+      where: { id: subtaskId, taskId: task.id, isDeleted: false },
+    });
+    if (!sub) throw new NotFoundException('Subtask not found');
+    await this.prisma.taskSubtask.update({
+      where: { id: sub.id },
+      data: { isDeleted: true, deletedAt: new Date(), deletedBy: actor.userId },
+    });
+    await this.createLog({
+      taskId: task.id,
+      action: 'subtask_deleted',
+      performedBy: actor.userId,
+      changes: { subtaskId: sub.id },
+    });
+    this.statsPulse(task.clientId);
+    return { deleted: true, id: sub.id };
+  }
+}

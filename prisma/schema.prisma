@@ -1,0 +1,659 @@
+// Portal360 — client-based multi-tenant SaaS (PostgreSQL)
+//
+// Prisma 7+: `url` is not allowed here — set DATABASE_URL in `prisma.config.ts` (loads `.env`).
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum UserRole {
+  ADMIN
+  USER
+  CLIENT
+}
+
+/// Who the invited user is (same JWT role `CLIENT`; UI / policies use this).
+enum TenantMemberKind {
+  STAFF
+  CLIENT_PORTAL
+}
+
+enum SubscriptionStatus {
+  ACTIVE
+  PAST_DUE
+  CANCELED
+  TRIALING
+  EXPIRED
+}
+
+enum BillingCycle {
+  MONTHLY
+  YEARLY
+}
+
+enum TaskStatus {
+  TODO
+  IN_PROGRESS
+  REVIEW
+  COMPLETED
+}
+
+enum TaskPriority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+/// CRM pipeline (aligned with legacy Lead status names).
+enum CrmLeadStatus {
+  NEW
+  CONTACTED
+  QUALIFIED
+  PROPOSAL
+  NEGOTIATION
+  CLOSED_WON
+  CLOSED_LOST
+}
+
+/// Accounting / integration providers (one row per client per provider).
+enum IntegrationProvider {
+  XERO
+  MYOB
+  QUICKBOOKS
+}
+
+/// Tenant / company. Created when a USER (owner) registers.
+model Client {
+  id           String   @id @default(cuid())
+  name         String
+  slug         String   @unique
+  industry     String?
+  companySize  String?
+  logo         String?
+  website      String?
+  stripeCustomerId String?
+  ownerId      String   @unique
+  owner        User     @relation("ClientOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  members      User[]   @relation("ClientMembers")
+  invites      TeamInvite[]
+  subscription Subscription?
+  cmsContents  CmsContent[]
+  usages       Usage[]
+  leads        CrmLead[]
+  worksheets   Worksheet[]
+  tasks        Task[]
+  notifications Notification[]
+  integrationConnections IntegrationConnection[]
+  syncedExternalRecords  SyncedExternalRecord[]
+  communicationFolders   CommunicationFolder[]
+  communicationFiles     CommunicationFile[]
+  feedbacks              Feedback[]
+  tenantChatMessages     TenantChatMessage[]
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+}
+
+model User {
+  id               String    @id @default(cuid())
+  email            String    @unique
+  passwordHash     String
+  firstName        String?
+  lastName         String?
+  fullName         String?
+  profileImage     String?
+  phone            String?
+  dateOfBirth      DateTime?
+  companySize      String?
+  designation      String?
+  country          String?
+  timezone         String?
+  profileCompleted Boolean   @default(false)
+  isActive         Boolean   @default(true)
+  role             UserRole
+  /// Set for tenant members with role CLIENT: internal staff vs external client portal (legacy-style split).
+  memberKind       TenantMemberKind?
+  /// Tenant membership (null for platform ADMIN only)
+  clientId         String?
+  client           Client?   @relation("ClientMembers", fields: [clientId], references: [id], onDelete: Cascade)
+  ownedClient      Client?   @relation("ClientOwner")
+  invitesSent      TeamInvite[] @relation("InviteInviter")
+  worksheets       Worksheet[]  @relation("WorksheetCreator")
+  tasksCreated     Task[]       @relation("TaskCreator")
+  tasksAssigned    Task[]       @relation("TaskAssignee")
+  taskMultiAssignees TaskAssignee[] @relation("TaskMultiAssignee")
+  subtaskAssignees TaskSubtaskAssignee[] @relation("TaskSubtaskAssigneeUser")
+  taskComments     Comment[]
+  taskAttachments  Attachment[]
+  notifications    Notification[]
+  refreshTokens    RefreshToken[]
+  otpCodes         OTP[]
+  twoFactorSecret  TwoFactorSecret?
+  integrationConnections IntegrationConnection[] @relation("IntegrationConnector")
+  foldersCreated     CommunicationFolder[]       @relation("FolderCreator")
+  folderMemberships  CommunicationFolderMember[] @relation("FolderMemberUser")
+  communicationFiles CommunicationFile[]       @relation("CommunicationFileUploader")
+  feedbacks          Feedback[]
+  tenantChatMessages TenantChatMessage[]
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  @@index([clientId])
+  @@index([email])
+}
+
+/// OAuth connection for Xero / MYOB / QuickBooks — tokens stored encrypted at rest.
+model IntegrationConnection {
+  id                 String              @id @default(cuid())
+  clientId           String
+  client             Client              @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  provider           IntegrationProvider
+  connectedByUserId  String?
+  connectedBy        User?               @relation("IntegrationConnector", fields: [connectedByUserId], references: [id], onDelete: SetNull)
+  status             String              @default("connected")
+  externalOrgId      String?
+  externalOrgName    String?
+  accessTokenEnc     String
+  refreshTokenEnc    String?
+  tokenExpiresAt     DateTime?
+  metadata           Json?
+  lastSyncAt         DateTime?
+  lastSyncError      String?
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @updatedAt
+
+  @@unique([clientId, provider])
+  @@index([provider])
+  @@index([connectedByUserId])
+}
+
+/// Generic store for integration sync (Xero Contacts, MYOB Customer suppliers, etc.) — JSON payload, idempotent upserts.
+model SyncedExternalRecord {
+  id           String              @id @default(cuid())
+  clientId     String
+  client       Client              @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  provider     IntegrationProvider
+  resourceType String
+  externalId   String
+  payload      Json
+  syncedAt     DateTime            @default(now())
+  updatedAt    DateTime            @updatedAt
+
+  @@unique([clientId, provider, resourceType, externalId])
+  @@index([clientId, provider, resourceType])
+}
+
+model TeamInvite {
+  id          String   @id @default(cuid())
+  email       String
+  clientId    String
+  client      Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  invitedById String?
+  invitedBy   User?    @relation("InviteInviter", fields: [invitedById], references: [id], onDelete: SetNull)
+  memberKind  TenantMemberKind @default(STAFF)
+  token       String   @unique @default(cuid())
+  expiresAt   DateTime
+  createdAt   DateTime @default(now())
+
+  @@unique([clientId, email])
+  @@index([token])
+}
+
+model Plan {
+  id              String         @id @default(cuid())
+  code            String         @unique
+  name            String
+  description     String?
+  monthlyPrice    Int            @default(0)
+  annualPrice     Int            @default(0)
+  launchPriceMonthly Int         @default(0)
+  launchPriceAnnual  Int         @default(0)
+  discountPercentage Int         @default(0)
+  limits          Json?
+  featuresJson    Json?
+  priceCents      Int            @default(0)
+  billingInterval String         @default("monthly")
+  features        PlanFeature[]
+  subscriptions   Subscription[]
+  addons          AddOn[]
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+}
+
+model PlanFeature {
+  id         String @id @default(cuid())
+  planId     String
+  plan       Plan   @relation(fields: [planId], references: [id], onDelete: Cascade)
+  key        String
+  limitValue Int?
+
+  @@unique([planId, key])
+}
+
+model Subscription {
+  id                 String             @id @default(cuid())
+  clientId           String             @unique
+  client             Client             @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  planId             String
+  plan               Plan               @relation(fields: [planId], references: [id])
+  stripeSubscriptionId String?
+  stripePriceId      String?
+  addOns             SubscriptionAddOn[]
+  billingCycle       BillingCycle       @default(MONTHLY)
+  status             SubscriptionStatus @default(TRIALING)
+  startDate          DateTime           @default(now())
+  endDate            DateTime
+  currentPeriodStart DateTime
+  currentPeriodEnd   DateTime
+  cancelAtPeriodEnd  Boolean            @default(false)
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+
+  @@index([status, endDate])
+}
+
+model AddOn {
+  id        String   @id @default(cuid())
+  code      String   @unique
+  name      String   @unique
+  price     Int
+  unit      String
+  description String?
+  isActive  Boolean  @default(true)
+  metadata  Json?
+  planId    String?
+  plan      Plan?    @relation(fields: [planId], references: [id], onDelete: SetNull)
+  subscriptions SubscriptionAddOn[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model SubscriptionAddOn {
+  id             String       @id @default(cuid())
+  subscriptionId String
+  subscription   Subscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+  addOnId        String
+  addOn          AddOn        @relation(fields: [addOnId], references: [id], onDelete: Cascade)
+  quantity       Int          @default(1)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  @@unique([subscriptionId, addOnId])
+}
+
+model Usage {
+  id          String   @id @default(cuid())
+  clientId    String
+  client      Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  metricKey   String
+  periodStart DateTime
+  periodEnd   DateTime
+  value       Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([clientId, metricKey, periodStart])
+  @@index([clientId])
+}
+
+model CrmLead {
+  id        String   @id @default(cuid())
+  clientId  String
+  client    Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  title     String
+  status    CrmLeadStatus @default(NEW)
+  firstName  String?
+  lastName   String?
+  email      String?
+  phone      String?
+  companyName String?
+  source     String?
+  notes      String?
+  assignedToUserId String?
+  industry   String?
+  leadScore  Int?
+  tags       Json?
+  nextFollowUpAt  DateTime?
+  lastContactedAt DateTime?
+  statusHistory     Json?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([clientId])
+  @@index([email])
+  @@index([clientId, status])
+}
+
+/// Shared workspace folder (communication center — legacy “folder share”).
+model CommunicationFolder {
+  id          String   @id @default(cuid())
+  clientId    String
+  client      Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  name        String
+  description String?
+  createdById String
+  creator     User     @relation("FolderCreator", fields: [createdById], references: [id], onDelete: Cascade)
+  isActive    Boolean  @default(true)
+  members     CommunicationFolderMember[]
+  files       CommunicationFile[]
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([clientId])
+}
+
+model CommunicationFolderMember {
+  id       String              @id @default(cuid())
+  folderId String
+  folder   CommunicationFolder @relation(fields: [folderId], references: [id], onDelete: Cascade)
+  userId   String
+  user     User                @relation("FolderMemberUser", fields: [userId], references: [id], onDelete: Cascade)
+  role     String              @default("viewer")
+
+  @@unique([folderId, userId])
+  @@index([userId])
+}
+
+model CommunicationFile {
+  id          String              @id @default(cuid())
+  clientId    String
+  client      Client              @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  folderId    String
+  folder      CommunicationFolder @relation(fields: [folderId], references: [id], onDelete: Cascade)
+  fileName    String
+  fileUrl     String
+  mimeType    String?
+  sizeBytes   Int?
+  uploadedById String
+  uploader    User                @relation("CommunicationFileUploader", fields: [uploadedById], references: [id], onDelete: Cascade)
+  createdAt   DateTime            @default(now())
+  updatedAt   DateTime            @updatedAt
+
+  @@index([clientId, folderId])
+  @@index([folderId])
+}
+
+model RefreshToken {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId])
+}
+
+model OTP {
+  id         String   @id @default(cuid())
+  userId     String?
+  user       User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  email      String
+  codeHash   String
+  purpose    String
+  expiresAt  DateTime
+  consumedAt DateTime?
+  createdAt  DateTime @default(now())
+
+  @@index([email, purpose])
+}
+
+model TwoFactorSecret {
+  id           String   @id @default(cuid())
+  userId       String   @unique
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  secret       String
+  isEnabled    Boolean  @default(false)
+  backupCodes  Json?
+  verifiedAt   DateTime?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+}
+
+model CmsContent {
+  id        String   @id @default(cuid())
+  clientId  String?
+  client    Client?  @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  key       String
+  title     String
+  body      String
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([clientId, key])
+}
+
+model Worksheet {
+  id          String   @id @default(cuid())
+  name        String
+  description String?
+  clientId    String
+  client      Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  createdBy   String
+  creator     User     @relation("WorksheetCreator", fields: [createdBy], references: [id], onDelete: Cascade)
+  tasks       Task[]
+  isDeleted   Boolean  @default(false)
+  deletedAt   DateTime?
+  deletedBy   String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([clientId])
+  @@index([createdBy])
+}
+
+model Task {
+  id                 String       @id @default(cuid())
+  title              String
+  description        String?
+  status             TaskStatus   @default(TODO)
+  priority           TaskPriority @default(MEDIUM)
+  dueDate            DateTime?
+  startDate          DateTime?
+  endDate            DateTime?
+  assignedTo         String?
+  assignedBy         String?
+  assignee           User?        @relation("TaskAssignee", fields: [assignedTo], references: [id], onDelete: SetNull)
+  assignees          TaskAssignee[]
+  worksheetId        String
+  worksheet          Worksheet    @relation(fields: [worksheetId], references: [id], onDelete: Cascade)
+  createdBy          String
+  creator            User         @relation("TaskCreator", fields: [createdBy], references: [id], onDelete: Cascade)
+  clientId           String
+  client             Client       @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  internalApproval   Boolean?
+  clientApproval     Boolean?
+  timeTrackedSeconds Int          @default(0)
+  timerStartedAt     DateTime?
+  timerStartedBy     String?
+  isBlocked          Boolean      @default(false)
+  /// Tax / lodgement style task (legacy `isLodgement`).
+  isLodgement        Boolean      @default(false)
+  /// When true, `recurrenceRule` may include `frequency`, `remaining`, `lastRecurredAt` (see `RecurringTasksJob`).
+  isRecurring        Boolean      @default(false)
+  recurrenceRule     Json?
+  isDeleted          Boolean      @default(false)
+  deletedAt          DateTime?
+  deletedBy          String?
+  subtasks           TaskSubtask[]
+  comments           Comment[]
+  attachments        Attachment[]
+  checklistItems     ChecklistItem[]
+  logs               TaskLog[]
+  timeEntries        TaskTimeEntry[]
+  createdAt          DateTime     @default(now())
+  updatedAt          DateTime     @updatedAt
+
+  @@index([clientId, status])
+  @@index([worksheetId])
+  @@index([assignedTo])
+}
+
+model TaskAssignee {
+  taskId    String
+  task      Task     @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User     @relation("TaskMultiAssignee", fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@id([taskId, userId])
+  @@index([userId])
+}
+
+model TaskSubtask {
+  id         String       @id @default(cuid())
+  taskId     String
+  task       Task         @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  title      String
+  dueDate    DateTime?
+  priority   TaskPriority @default(MEDIUM)
+  isComplete Boolean      @default(false)
+  orderIndex Int          @default(0)
+  isDeleted  Boolean      @default(false)
+  deletedAt  DateTime?
+  deletedBy  String?
+  assignees  TaskSubtaskAssignee[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([taskId])
+}
+
+model TaskSubtaskAssignee {
+  subtaskId String
+  subtask   TaskSubtask @relation(fields: [subtaskId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User        @relation("TaskSubtaskAssigneeUser", fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime  @default(now())
+
+  @@id([subtaskId, userId])
+  @@index([userId])
+}
+
+model Comment {
+  id        String   @id @default(cuid())
+  taskId    String
+  task      Task     @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  content   String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([taskId, createdAt])
+}
+
+model ChecklistItem {
+  id          String   @id @default(cuid())
+  taskId      String
+  task        Task     @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  text        String
+  isCompleted Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([taskId])
+}
+
+model Attachment {
+  id         String   @id @default(cuid())
+  taskId     String
+  task       Task     @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  uploadedBy String
+  uploader   User     @relation(fields: [uploadedBy], references: [id], onDelete: Cascade)
+  fileUrl    String
+  fileName   String
+  mimeType   String?
+  sizeBytes  Int?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([taskId])
+  @@index([uploadedBy])
+}
+
+model Notification {
+  id        String   @id @default(cuid())
+  clientId  String?
+  client    Client?  @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  userId    String?
+  user      User?    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  event     String
+  title     String
+  body      String
+  meta      Json?
+  readAt    DateTime?
+  createdAt DateTime @default(now())
+
+  @@index([clientId, createdAt])
+  @@index([userId, createdAt])
+}
+
+model TaskLog {
+  id          String   @id @default(cuid())
+  taskId       String
+  task         Task     @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  action       String
+  performedBy  String
+  notes        String?
+  changes      Json?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@index([taskId, createdAt])
+}
+
+model TaskTimeEntry {
+  id              String   @id @default(cuid())
+  taskId          String
+  task            Task     @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  userId          String
+  startTime       DateTime
+  endTime         DateTime?
+  durationSeconds Int      @default(0)
+  notes           String?
+  isManualEntry   Boolean  @default(false)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([taskId, startTime])
+  @@index([userId, startTime])
+}
+
+/// In-app feedback (legacy parity; optional forward to SaaS admin via env).
+model Feedback {
+  id        String   @id @default(cuid())
+  clientId  String?
+  client    Client?  @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type      String   @default("general")
+  message   String
+  imageUrls Json?
+  createdAt DateTime @default(now())
+
+  @@index([clientId])
+  @@index([userId])
+  @@index([createdAt])
+}
+
+/// Tenant-wide chat history (roomKey default `general`; realtime still via Socket.IO `/chat`).
+model TenantChatMessage {
+  id        String   @id @default(cuid())
+  clientId  String
+  client    Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  roomKey   String   @default("general")
+  body      String
+  createdAt DateTime @default(now())
+
+  @@index([clientId, roomKey, createdAt])
+}

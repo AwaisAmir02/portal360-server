@@ -1,0 +1,129 @@
+import { Module, type DynamicModule, type Type } from '@nestjs/common';
+import { ConfigModule, ConfigService } from '@nestjs/config';
+import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
+import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
+import { BullModule } from '@nestjs/bullmq';
+import { ScheduleModule } from '@nestjs/schedule';
+import type { RedisOptions } from 'ioredis';
+import { WinstonModule } from 'nest-winston';
+import * as winston from 'winston';
+import { AppController } from './app.controller';
+import configuration from './config/configuration';
+import { validateEnv } from './config/env.validation';
+import { HttpExceptionFilter } from './common/filters/http-exception.filter';
+import { JwtAuthGuard } from './common/guards/jwt-auth.guard';
+import { RolesGuard } from './common/guards/roles.guard';
+import { RequestLoggingInterceptor } from './common/interceptors/request-logging.interceptor';
+import { TransformResponseInterceptor } from './common/interceptors/transform-response.interceptor';
+import { NotificationsModule } from './notifications/notifications.module';
+import { PrismaModule } from './prisma/prisma.module';
+import { QueueRegistrationModule } from './queue/queue-registration.module';
+import { QueueModule } from './queue/queue.module';
+import { RedisModule } from './redis/redis.module';
+import { AuthModule } from './modules/auth/auth.module';
+import { BillingModule } from './modules/billing/billing.module';
+import { ClientModule } from './modules/client/client.module';
+import { CrmModule } from './modules/crm/crm.module';
+import { TeamModule } from './modules/team/team.module';
+import { TasksModule } from './modules/tasks/tasks.module';
+import { UsersModule } from './modules/users/users.module';
+import { WorksheetsModule } from './modules/worksheets/worksheets.module';
+import { AdminModule } from './modules/admin/admin.module';
+import { ChatModule } from './chat/chat.module';
+import { CommunicationModule } from './modules/communication/communication.module';
+import { DashboardModule } from './modules/dashboard/dashboard.module';
+import { FeedbackModule } from './modules/feedback/feedback.module';
+import { IntegrationsModule } from './modules/integrations/integrations.module';
+
+const e2eSkipQueues = process.env.E2E_SKIP_QUEUES === '1';
+
+const queueImports: (Type<unknown> | DynamicModule)[] = e2eSkipQueues
+  ? []
+  : [
+      BullModule.forRootAsync({
+        imports: [ConfigModule],
+        inject: [ConfigService],
+        useFactory: (cfg: ConfigService) => {
+          const conn = cfg.getOrThrow<string | RedisOptions>(
+            'redis.connection',
+          );
+          return {
+            connection: typeof conn === 'string' ? { url: conn } : conn,
+          };
+        },
+      }),
+      QueueRegistrationModule,
+      QueueModule,
+    ];
+
+@Module({
+  imports: [
+    ScheduleModule.forRoot(),
+    ThrottlerModule.forRootAsync({
+      imports: [ConfigModule],
+      inject: [ConfigService],
+      useFactory: (cfg: ConfigService) => ({
+        throttlers: [
+          {
+            name: 'default',
+            ttl: cfg.get<number>('rateLimit.ttlMs') ?? 60_000,
+            limit: cfg.get<number>('rateLimit.max') ?? 200,
+          },
+        ],
+      }),
+    }),
+    ConfigModule.forRoot({
+      isGlobal: true,
+      load: [configuration],
+      validate:
+        process.env.NODE_ENV === 'test' ||
+        process.env.SKIP_ENV_VALIDATION === '1'
+          ? undefined
+          : validateEnv,
+    }),
+    WinstonModule.forRootAsync({
+      imports: [ConfigModule],
+      inject: [ConfigService],
+      useFactory: (cfg: ConfigService) => ({
+        transports: [
+          new winston.transports.Console({
+            level: cfg.get<string>('log.level') ?? 'info',
+            format: winston.format.combine(
+              winston.format.timestamp(),
+              winston.format.errors({ stack: true }),
+              winston.format.json(),
+            ),
+          }),
+        ],
+      }),
+    }),
+    ...queueImports,
+    RedisModule,
+    PrismaModule,
+    ...(e2eSkipQueues ? [] : [NotificationsModule]),
+    ChatModule,
+    AuthModule,
+    UsersModule,
+    ClientModule,
+    ...(e2eSkipQueues ? [] : [TeamModule]),
+    TasksModule,
+    WorksheetsModule,
+    CrmModule,
+    BillingModule,
+    AdminModule,
+    IntegrationsModule,
+    CommunicationModule,
+    DashboardModule,
+    FeedbackModule,
+  ],
+  controllers: [AppController],
+  providers: [
+    { provide: APP_FILTER, useClass: HttpExceptionFilter },
+    { provide: APP_INTERCEPTOR, useClass: RequestLoggingInterceptor },
+    { provide: APP_INTERCEPTOR, useClass: TransformResponseInterceptor },
+    { provide: APP_GUARD, useClass: ThrottlerGuard },
+    { provide: APP_GUARD, useClass: JwtAuthGuard },
+    { provide: APP_GUARD, useClass: RolesGuard },
+  ],
+})
+export class AppModule {}

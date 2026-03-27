@@ -1,0 +1,120 @@
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Param,
+  Post,
+  Query,
+} from '@nestjs/common';
+import {
+  ApiBearerAuth,
+  ApiBody,
+  ApiOperation,
+  ApiParam,
+  ApiOkResponse,
+  ApiQuery,
+  ApiResponse,
+  ApiTags,
+} from '@nestjs/swagger';
+import { IntegrationProvider, UserRole } from '@prisma/client';
+import { CurrentUser } from '../../common/decorators/current-user.decorator';
+import { Roles } from '../../common/decorators/roles.decorator';
+import type { AuthenticatedUser } from '../../common/interfaces/authenticated-user.interface';
+import { EnqueueIntegrationSyncDto } from './dto/enqueue-integration-sync.dto';
+import { SyncedDataPageDto } from './mapping/dto/integration-sync-response.dto';
+import { IntegrationsService } from './integrations.service';
+
+function parseProviderParam(raw: string): IntegrationProvider {
+  const p = raw.toUpperCase();
+  if (p === 'XERO' || p === 'MYOB' || p === 'QUICKBOOKS') return p;
+  throw new BadRequestException(
+    `Invalid provider: ${raw} (use XERO, MYOB, or QUICKBOOKS)`,
+  );
+}
+
+@ApiTags('Integrations')
+@ApiBearerAuth('access-token')
+@Controller('integrations')
+export class IntegrationsController {
+  constructor(private readonly integrations: IntegrationsService) {}
+
+  @Roles(UserRole.USER)
+  @Get()
+  @ApiOperation({
+    summary: 'List integration connections for current client (no secrets)',
+  })
+  @ApiResponse({ status: 200, description: 'Connections returned' })
+  list(@CurrentUser() actor: AuthenticatedUser) {
+    return this.integrations.listForClient(actor);
+  }
+
+  @Roles(UserRole.USER)
+  @Get('synced-data')
+  @ApiOperation({
+    summary:
+      'List synced external records (paginated). Each row includes `payload` (raw) and `summary` (normalized label/status/amount for UI).',
+  })
+  @ApiQuery({ name: 'provider', required: true, example: 'XERO' })
+  @ApiQuery({ name: 'resourceType', required: true, example: 'Contacts' })
+  @ApiQuery({ name: 'page', required: false, example: 1 })
+  @ApiQuery({ name: 'pageSize', required: false, example: 50 })
+  @ApiOkResponse({
+    type: SyncedDataPageDto,
+    description: 'Paged synced records with summary + optional typed detail',
+  })
+  listSyncedData(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Query('provider') providerRaw: string,
+    @Query('resourceType') resourceType: string,
+    @Query('page') page?: string,
+    @Query('pageSize') pageSize?: string,
+  ) {
+    if (!resourceType?.trim()) {
+      throw new BadRequestException('Query parameter resourceType is required');
+    }
+    return this.integrations.listSyncedRecords(
+      actor,
+      parseProviderParam(providerRaw ?? ''),
+      resourceType.trim(),
+      page ? Number.parseInt(page, 10) || 1 : 1,
+      pageSize ? Number.parseInt(pageSize, 10) || 50 : 50,
+    );
+  }
+
+  @Roles(UserRole.USER)
+  @Delete(':provider')
+  @ApiOperation({ summary: 'Disconnect an integration for the current client' })
+  @ApiParam({ name: 'provider', enum: ['XERO', 'MYOB', 'QUICKBOOKS'] })
+  @ApiResponse({ status: 200, description: 'Disconnect result' })
+  disconnect(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('provider') provider: string,
+  ) {
+    return this.integrations.disconnect(actor, parseProviderParam(provider));
+  }
+
+  @Roles(UserRole.USER)
+  @Post(':provider/sync')
+  @ApiOperation({ summary: 'Enqueue a background sync job (BullMQ worker)' })
+  @ApiParam({ name: 'provider', enum: ['XERO', 'MYOB', 'QUICKBOOKS'] })
+  @ApiBody({ type: EnqueueIntegrationSyncDto, required: false })
+  @ApiResponse({ status: 200, description: 'Job queued' })
+  @ApiResponse({
+    status: 503,
+    description: 'Queue unavailable (e.g. E2E_SKIP_QUEUES)',
+  })
+  enqueueSync(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('provider') provider: string,
+    @Body() body: EnqueueIntegrationSyncDto,
+  ) {
+    const jobType = body?.jobType ?? 'full';
+    return this.integrations.enqueueSync(
+      actor,
+      parseProviderParam(provider),
+      jobType,
+    );
+  }
+}

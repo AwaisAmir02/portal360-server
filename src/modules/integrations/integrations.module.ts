@@ -1,0 +1,63 @@
+import { Module } from '@nestjs/common';
+import { IntegrationTokenRefreshJob } from './integration-token-refresh.job';
+import { IntegrationOAuthStateService } from './integration-oauth-state.service';
+import { IntegrationSyncOrchestratorService } from './integration-sync-orchestrator.service';
+import { IntegrationTokenService } from './integration-token.service';
+import { IntegrationsController } from './integrations.controller';
+import { IntegrationsRepository } from './integrations.repository';
+import { IntegrationsService } from './integrations.service';
+import { MyobIntegrationController } from './myob/myob.controller';
+import { MyobIntegrationService } from './myob/myob-integration.service';
+import { MyobOAuthService } from './myob/myob-oauth.service';
+import { MyobRepository } from './myob/myob.repository';
+import { MyobSyncService } from './myob/myob-sync.service';
+import { QuickbooksIntegrationController } from './quickbooks/quickbooks.controller';
+import { QuickbooksIntegrationService } from './quickbooks/quickbooks-integration.service';
+import { QuickbooksOAuthService } from './quickbooks/quickbooks-oauth.service';
+import { QuickbooksRepository } from './quickbooks/quickbooks.repository';
+import { QuickbooksSyncService } from './quickbooks/quickbooks-sync.service';
+import { VerifymyController } from './verifymy/verifymy.controller';
+import { VerifymyService } from './verifymy/verifymy.service';
+import { XeroIntegrationController } from './xero/xero.controller';
+import { XeroIntegrationService } from './xero/xero-integration.service';
+import { XeroOAuthService } from './xero/xero-oauth.service';
+import { XeroRepository } from './xero/xero.repository';
+import { XeroSyncService } from './xero/xero-sync.service';
+
+@Module({
+  controllers: [
+    IntegrationsController,
+    XeroIntegrationController,
+    MyobIntegrationController,
+    QuickbooksIntegrationController,
+    VerifymyController,
+  ],
+  providers: [
+    IntegrationsRepository,
+    IntegrationsService,
+    XeroIntegrationService,
+    MyobIntegrationService,
+    QuickbooksIntegrationService,
+    IntegrationOAuthStateService,
+    IntegrationTokenService,
+    XeroOAuthService,
+    MyobOAuthService,
+    QuickbooksOAuthService,
+    QuickbooksRepository,
+    QuickbooksSyncService,
+    XeroRepository,
+    MyobRepository,
+    XeroSyncService,
+    MyobSyncService,
+    IntegrationSyncOrchestratorService,
+    VerifymyService,
+    IntegrationTokenRefreshJob,
+  ],
+  exports: [
+    IntegrationsService,
+    IntegrationOAuthStateService,
+    IntegrationSyncOrchestratorService,
+    IntegrationTokenService,
+  ],
+})
+export class IntegrationsModule {}

@@ -1,0 +1,5080 @@
+{
+  "openapi": "3.0.0",
+  "paths": {
+    "/api/health": {
+      "get": {
+        "operationId": "AppController_health",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Service is up",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "example": {
+                    "success": true,
+                    "message": "Success",
+                    "data": {
+                      "status": "ok",
+                      "service": "portal360-backend",
+                      "timestamp": "2025-01-01T00:00:00.000Z"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "Liveness probe",
+        "tags": [
+          "Health"
+        ]
+      }
+    },
+    "/api/integrations": {
+      "get": {
+        "operationId": "IntegrationsController_list",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Connections returned"
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "List integration connections for current client (no secrets)",
+        "tags": [
+          "Integrations"
+        ]
+      }
+    },
+    "/api/integrations/synced-data": {
+      "get": {
+        "operationId": "IntegrationsController_listSyncedData",
+        "parameters": [
+          {
+            "name": "provider",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "example": "XERO",
+              "type": "string"
+            }
+          },
+          {
+            "name": "resourceType",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "example": "Contacts",
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "example": 1,
+              "type": "string"
+            }
+          },
+          {
+            "name": "pageSize",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "example": 50,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Paged synced records with summary + optional typed detail",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncedDataPageDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "List synced external records (paginated). Each row includes `payload` (raw) and `summary` (normalized label/status/amount for UI).",
+        "tags": [
+          "Integrations"
+        ]
+      }
+    },
+    "/api/integrations/{provider}": {
+      "delete": {
+        "operationId": "IntegrationsController_disconnect",
+        "parameters": [
+          {
+            "name": "provider",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "enum": [
+                "XERO",
+                "MYOB",
+                "QUICKBOOKS"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Disconnect result"
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Disconnect an integration for the current client",
+        "tags": [
+          "Integrations"
+        ]
+      }
+    },
+    "/api/integrations/{provider}/sync": {
+      "post": {
+        "operationId": "IntegrationsController_enqueueSync",
+        "parameters": [
+          {
+            "name": "provider",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "enum": [
+                "XERO",
+                "MYOB",
+                "QUICKBOOKS"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EnqueueIntegrationSyncDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Job queued"
+          },
+          "503": {
+            "description": "Queue unavailable (e.g. E2E_SKIP_QUEUES)"
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Enqueue a background sync job (BullMQ worker)",
+        "tags": [
+          "Integrations"
+        ]
+      }
+    },
+    "/api/integrations/xero/authorize": {
+      "get": {
+        "operationId": "XeroIntegrationController_authorize",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "URL and state for OAuth"
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Get Xero OAuth authorization URL",
+        "tags": [
+          "Integrations — Xero"
+        ]
+      }
+    },
+    "/api/integrations/xero/callback": {
+      "get": {
+        "operationId": "XeroIntegrationController_callbackGet",
+        "parameters": [
+          {
+            "name": "code",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "state",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Connection stored"
+          }
+        },
+        "summary": "OAuth redirect from Xero (browser GET)",
+        "tags": [
+          "Integrations — Xero"
+        ]
+      },
+      "post": {
+        "operationId": "XeroIntegrationController_callbackPost",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/XeroCallbackDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Connection stored"
+          }
+        },
+        "summary": "OAuth callback JSON (optional for SPA)",
+        "tags": [
+          "Integrations — Xero"
+        ]
+      }
+    },
+    "/api/integrations/myob/authorize": {
+      "get": {
+        "operationId": "MyobIntegrationController_authorize",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "URL and state for OAuth"
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Get MYOB OAuth authorization URL",
+        "tags": [
+          "Integrations — MYOB"
+        ]
+      }
+    },
+    "/api/integrations/myob/callback": {
+      "get": {
+        "operationId": "MyobIntegrationController_callbackGet",
+        "parameters": [
+          {
+            "name": "code",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "state",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Connection stored"
+          }
+        },
+        "summary": "OAuth redirect from MYOB (browser GET)",
+        "tags": [
+          "Integrations — MYOB"
+        ]
+      },
+      "post": {
+        "operationId": "MyobIntegrationController_callbackPost",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MyobCallbackDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Connection stored"
+          }
+        },
+        "summary": "OAuth callback JSON (optional for SPA)",
+        "tags": [
+          "Integrations — MYOB"
+        ]
+      }
+    },
+    "/api/integrations/quickbooks/authorize": {
+      "get": {
+        "operationId": "QuickbooksIntegrationController_authorize",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "URL and state for OAuth"
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Get QuickBooks Online OAuth authorization URL",
+        "tags": [
+          "Integrations — QuickBooks"
+        ]
+      }
+    },
+    "/api/integrations/quickbooks/callback": {
+      "get": {
+        "operationId": "QuickbooksIntegrationController_callbackGet",
+        "parameters": [
+          {
+            "name": "code",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "state",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "realmId",
+            "required": true,
+            "in": "query",
+            "description": "QuickBooks company realm id (required for API calls)",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Connection stored"
+          }
+        },
+        "summary": "OAuth redirect from Intuit (browser GET — includes realmId)",
+        "tags": [
+          "Integrations — QuickBooks"
+        ]
+      },
+      "post": {
+        "operationId": "QuickbooksIntegrationController_callbackPost",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QuickbooksCallbackDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Connection stored"
+          }
+        },
+        "summary": "OAuth callback JSON (optional for SPA)",
+        "tags": [
+          "Integrations — QuickBooks"
+        ]
+      }
+    },
+    "/api/integrations/verifymy/status": {
+      "get": {
+        "operationId": "VerifymyController_status",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Configuration flags"
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "VerifyMy configuration status (identity verification — extend when API is wired)",
+        "tags": [
+          "Integrations — VerifyMy"
+        ]
+      }
+    },
+    "/api/chat/messages": {
+      "get": {
+        "operationId": "ChatController_list",
+        "parameters": [
+          {
+            "name": "roomKey",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "default": "general",
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "maximum": 100,
+              "default": 50,
+              "type": "number"
+            }
+          },
+          {
+            "name": "before",
+            "required": false,
+            "in": "query",
+            "description": "Load messages older than this ISO timestamp (pagination).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "List persisted tenant chat (newest page)",
+        "tags": [
+          "Chat"
+        ]
+      },
+      "post": {
+        "operationId": "ChatController_post",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PostChatMessageDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Post chat message (persists + Socket.IO `chat:message` to tenant)",
+        "tags": [
+          "Chat"
+        ]
+      }
+    },
+    "/api/auth/register": {
+      "post": {
+        "description": "Creates a **USER** (tenant owner), **Client**, and **Subscription** for the selected `planId` in one atomic transaction. Paid plans start as **TRIALING**; free (`priceCents` 0) as **ACTIVE**. Or completes signup as **CLIENT** when `inviteToken` is provided.",
+        "operationId": "AuthController_register",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegisterDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Tenant owner registered; client + subscription created; tokens issued",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "example": {
+                    "success": true,
+                    "message": "Success",
+                    "data": {
+                      "user": {
+                        "id": "usr_123",
+                        "email": "owner@acme.com",
+                        "role": "USER",
+                        "clientId": "clt_456",
+                        "profileCompleted": false,
+                        "fullName": null
+                      },
+                      "client": {
+                        "id": "clt_456",
+                        "name": "Acme Inc",
+                        "slug": "acme-inc"
+                      },
+                      "subscription": {
+                        "id": "sub_1",
+                        "status": "ACTIVE",
+                        "plan": {
+                          "id": "plan_1",
+                          "code": "free",
+                          "name": "Free"
+                        }
+                      },
+                      "accessToken": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
+                      "refreshToken": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "Register",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/api/auth/login": {
+      "post": {
+        "description": "Validates email/password. If 2FA is **off**, returns tokens. If 2FA is **on** and you did **not** send `totpCode`, returns `requiresTwoFactor` + `twoFactorToken` — then call **POST /auth/login/2fa** with the code. You can still send `totpCode` here for one-step login.",
+        "operationId": "AuthController_login",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Either full tokens (no 2FA or 2FA + totpCode in body), or step-1 payload: `{ requiresTwoFactor, twoFactorToken, expiresInSec }` when 2FA is on and totp omitted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "example": {
+                    "success": true,
+                    "message": "Success",
+                    "data": {
+                      "user": {
+                        "id": "usr_123",
+                        "email": "owner@acme.com",
+                        "role": "USER",
+                        "clientId": "clt_456",
+                        "profileCompleted": false,
+                        "fullName": null
+                      },
+                      "accessToken": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
+                      "refreshToken": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "Login (step 1)",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/api/auth/login/2fa": {
+      "post": {
+        "description": "Complete login after POST /auth/login returned `requiresTwoFactor: true`.",
+        "operationId": "AuthController_loginWithTwoFactor",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Login2faDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Authenticated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "example": {
+                    "success": true,
+                    "message": "Success",
+                    "data": {
+                      "user": {
+                        "id": "usr_123",
+                        "email": "owner@acme.com",
+                        "role": "USER",
+                        "clientId": "clt_456",
+                        "profileCompleted": false,
+                        "fullName": null
+                      },
+                      "accessToken": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
+                      "refreshToken": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "Login (step 2 — TOTP)",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/api/auth/refresh": {
+      "post": {
+        "description": "Rotates refresh session in Redis and returns a new access + refresh pair.",
+        "operationId": "AuthController_refresh",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RefreshTokenDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Tokens rotated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "example": {
+                    "success": true,
+                    "message": "Success",
+                    "data": {
+                      "user": {
+                        "id": "usr_123",
+                        "email": "owner@acme.com",
+                        "role": "USER",
+                        "clientId": "clt_456",
+                        "profileCompleted": false,
+                        "fullName": null
+                      },
+                      "accessToken": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
+                      "refreshToken": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "Refresh tokens",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/api/auth/logout": {
+      "post": {
+        "description": "Revokes all refresh-token sessions for the current user in Redis.",
+        "operationId": "AuthController_logout",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Sessions cleared",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "example": {
+                    "success": true,
+                    "message": "Success",
+                    "data": {
+                      "loggedOut": true
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Logout",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/api/auth/forgot-password": {
+      "post": {
+        "description": "Sends reset token to email if user exists.",
+        "operationId": "AuthController_forgotPassword",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ForgotPasswordDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "summary": "Forgot password",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/api/auth/reset-password": {
+      "post": {
+        "description": "Resets password using token from email.",
+        "operationId": "AuthController_resetPassword",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResetPasswordDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "summary": "Reset password",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/api/auth/change-password": {
+      "patch": {
+        "description": "Change password for logged-in user.",
+        "operationId": "AuthController_changePassword",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangePasswordDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Change password",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/api/auth/send-otp": {
+      "post": {
+        "description": "Sends OTP to email for passwordless login.",
+        "operationId": "AuthController_sendOtp",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SendOtpDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "summary": "Send OTP",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/api/auth/verify-otp": {
+      "post": {
+        "description": "Verifies OTP and returns JWT pair.",
+        "operationId": "AuthController_verifyOtp",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VerifyOtpDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "summary": "Verify OTP",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/api/auth/google": {
+      "post": {
+        "operationId": "AuthController_googleLogin",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GoogleLoginDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "summary": "Google OAuth login",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/api/auth/2fa/enable": {
+      "post": {
+        "operationId": "AuthController_enable2fa",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Initialize 2FA (Google Authenticator)",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/api/auth/2fa/verify": {
+      "post": {
+        "operationId": "AuthController_verify2fa",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TwoFactorCodeDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Verify and enable 2FA",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/api/auth/2fa/disable": {
+      "post": {
+        "operationId": "AuthController_disable2fa",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TwoFactorCodeDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Disable 2FA",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/api/users/me": {
+      "get": {
+        "operationId": "UsersController_getMe",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "example": {
+                    "success": true,
+                    "message": "Success",
+                    "data": {
+                      "id": "usr_1",
+                      "email": "jane@acme.com",
+                      "role": "USER",
+                      "clientId": "clt_1",
+                      "fullName": "Jane Doe",
+                      "profileCompleted": true,
+                      "isActive": true
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Current user profile",
+        "tags": [
+          "Users"
+        ]
+      }
+    },
+    "/api/users/profile": {
+      "patch": {
+        "description": "Updates profile fields after onboarding. When all required fields are set, `profileCompleted` becomes `true`.",
+        "operationId": "UsersController_updateProfile",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateProfileDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "example": {
+                    "success": true,
+                    "message": "Success",
+                    "data": {
+                      "id": "usr_1",
+                      "email": "jane@acme.com",
+                      "fullName": "Jane Doe",
+                      "profileCompleted": true,
+                      "role": "USER",
+                      "clientId": "clt_1"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Complete or update profile",
+        "tags": [
+          "Users"
+        ]
+      }
+    },
+    "/api/users": {
+      "get": {
+        "description": "Returns up to 500 users across all clients.",
+        "operationId": "UsersController_list",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "List users (platform admin)",
+        "tags": [
+          "Users"
+        ]
+      }
+    },
+    "/api/users/{id}": {
+      "delete": {
+        "operationId": "UsersController_remove",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "description": "Target user id",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Deactivate user (soft delete)",
+        "tags": [
+          "Users"
+        ]
+      }
+    },
+    "/api/client/me": {
+      "get": {
+        "description": "Returns the **Client** record for the authenticated tenant (USER or CLIENT roles).",
+        "operationId": "ClientController_getMe",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Client with subscription",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "example": {
+                    "success": true,
+                    "message": "Success",
+                    "data": {
+                      "id": "clt_1",
+                      "name": "Acme Inc",
+                      "slug": "acme-inc",
+                      "ownerId": "usr_owner",
+                      "subscription": {
+                        "status": "TRIALING",
+                        "plan": {
+                          "code": "free"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Current client (tenant)",
+        "tags": [
+          "Client"
+        ]
+      }
+    },
+    "/api/client": {
+      "patch": {
+        "description": "Only the **USER** (tenant owner) can update organization branding and metadata.",
+        "operationId": "ClientController_update",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateClientDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Client updated"
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Update company (tenant) details",
+        "tags": [
+          "Client"
+        ]
+      }
+    },
+    "/api/client/create": {
+      "post": {
+        "description": "Use when a **USER** exists without a `clientId` (recovery path). Normal signups use **POST /auth/register**.",
+        "operationId": "ClientController_create",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateClientDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Client created and linked"
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Create client for owner",
+        "tags": [
+          "Client"
+        ]
+      }
+    },
+    "/api/team/invite": {
+      "post": {
+        "description": "Email-only invite flow. Optional **memberKind**: `STAFF` (internal team) or `CLIENT_PORTAL` (external client portal user); same JWT role `CLIENT`. For direct account creation, use **POST /team/members**.",
+        "operationId": "TeamController_invite",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InviteTeamDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "example": {
+                    "success": true,
+                    "message": "Success",
+                    "data": {
+                      "invited": true,
+                      "email": "teammate@acme.com",
+                      "expiresAt": "2025-01-01T00:00:00.000Z"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Invite team member",
+        "tags": [
+          "Team"
+        ]
+      }
+    },
+    "/api/team/members": {
+      "post": {
+        "description": "Owner creates a CLIENT user under same clientId without invite token flow. Supports email, password, and optional profile fields.",
+        "operationId": "TeamController_createMember",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateTeamMemberDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Member created"
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Create CLIENT team member directly",
+        "tags": [
+          "Team"
+        ]
+      },
+      "get": {
+        "description": "Forbidden for **CLIENT_PORTAL** accounts — portal users cannot enumerate the team.",
+        "operationId": "TeamController_members",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Member list"
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "List users in the current client",
+        "tags": [
+          "Team"
+        ]
+      }
+    },
+    "/api/team/{id}": {
+      "delete": {
+        "operationId": "TeamController_remove",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "description": "User id of the team member (CLIENT role)",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Member removed"
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Remove a CLIENT team member",
+        "tags": [
+          "Team"
+        ]
+      }
+    },
+    "/api/billing/plans": {
+      "get": {
+        "operationId": "BillingController_listPlans",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Plans with feature limits",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "example": {
+                    "success": true,
+                    "message": "Success",
+                    "data": [
+                      {
+                        "code": "free",
+                        "name": "Free",
+                        "features": [
+                          {
+                            "key": "seats",
+                            "limitValue": 5
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "Public plan catalog",
+        "tags": [
+          "Billing"
+        ]
+      }
+    },
+    "/api/billing/addons": {
+      "get": {
+        "operationId": "BillingController_listAddons",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "summary": "Public add-on catalog",
+        "tags": [
+          "Billing"
+        ]
+      }
+    },
+    "/api/billing/subscription": {
+      "get": {
+        "operationId": "BillingController_getSubscription",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Subscription for current client",
+        "tags": [
+          "Billing"
+        ]
+      }
+    },
+    "/api/billing/usage": {
+      "get": {
+        "operationId": "BillingController_getUsage",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Usage meters for current client",
+        "tags": [
+          "Billing"
+        ]
+      }
+    },
+    "/api/billing/select-plan": {
+      "post": {
+        "operationId": "BillingController_selectPlan",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SelectPlanDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Select / upgrade / downgrade plan (owner only)",
+        "tags": [
+          "Billing"
+        ]
+      }
+    },
+    "/api/billing/add-addon": {
+      "post": {
+        "operationId": "BillingController_addAddon",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddAddonDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Add add-on to subscription",
+        "tags": [
+          "Billing"
+        ]
+      }
+    },
+    "/api/billing/remove-addon": {
+      "post": {
+        "operationId": "BillingController_removeAddon",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemoveAddonDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Remove add-on from subscription",
+        "tags": [
+          "Billing"
+        ]
+      }
+    },
+    "/api/billing/stripe/checkout-session": {
+      "post": {
+        "operationId": "BillingController_createCheckout",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateCheckoutSessionDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Create Stripe Checkout session (test mode supported)",
+        "tags": [
+          "Billing"
+        ]
+      }
+    },
+    "/api/billing/stripe/webhook": {
+      "post": {
+        "operationId": "BillingController_stripeWebhook",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StripeWebhookDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "summary": "Stripe webhook endpoint",
+        "tags": [
+          "Billing"
+        ]
+      }
+    },
+    "/api/tasks": {
+      "post": {
+        "operationId": "TasksController_create",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateTaskDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Create task",
+        "tags": [
+          "Tasks"
+        ]
+      },
+      "get": {
+        "operationId": "TasksController_list",
+        "parameters": [
+          {
+            "name": "status",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "TODO",
+                "IN_PROGRESS",
+                "REVIEW",
+                "COMPLETED"
+              ]
+            }
+          },
+          {
+            "name": "worksheetId",
+            "required": false,
+            "in": "query",
+            "description": "Filter by worksheet id",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "assignedToUserId",
+            "required": false,
+            "in": "query",
+            "description": "Filter by assignee (primary or multi-assignee membership)",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "required": false,
+            "in": "query",
+            "description": "Search in task title (case-insensitive)",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "includeSubtasks",
+            "required": false,
+            "in": "query",
+            "description": "Include subtasks + assignees (larger payload). Query: true / 1",
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "List tasks (optional filters: status, worksheetId, assignedToUserId, q)",
+        "tags": [
+          "Tasks"
+        ]
+      }
+    },
+    "/api/tasks/{id}": {
+      "get": {
+        "operationId": "TasksController_getOne",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Get task by id with worksheet, assignees, comments (with authors), attachments, checklist, time entries",
+        "tags": [
+          "Tasks"
+        ]
+      },
+      "patch": {
+        "operationId": "TasksController_update",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateTaskDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Update task",
+        "tags": [
+          "Tasks"
+        ]
+      },
+      "delete": {
+        "operationId": "TasksController_remove",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Delete task",
+        "tags": [
+          "Tasks"
+        ]
+      }
+    },
+    "/api/tasks/{id}/logs": {
+      "get": {
+        "operationId": "TasksController_logs",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Get task activity logs",
+        "tags": [
+          "Tasks"
+        ]
+      }
+    },
+    "/api/tasks/{id}/comments": {
+      "post": {
+        "operationId": "TasksController_addComment",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddCommentDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Add task comment",
+        "tags": [
+          "Tasks"
+        ]
+      }
+    },
+    "/api/tasks/{id}/start-timer": {
+      "post": {
+        "operationId": "TasksController_startTimer",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Start task timer",
+        "tags": [
+          "Tasks"
+        ]
+      }
+    },
+    "/api/tasks/{id}/stop-timer": {
+      "post": {
+        "operationId": "TasksController_stopTimer",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Stop task timer",
+        "tags": [
+          "Tasks"
+        ]
+      }
+    },
+    "/api/tasks/{id}/attachments": {
+      "post": {
+        "operationId": "TasksController_addAttachment",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddAttachmentDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Add task attachment",
+        "tags": [
+          "Tasks"
+        ]
+      }
+    },
+    "/api/tasks/{id}/checklist": {
+      "post": {
+        "operationId": "TasksController_addChecklist",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddChecklistItemDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Add checklist item",
+        "tags": [
+          "Tasks"
+        ]
+      }
+    },
+    "/api/tasks/{taskId}/checklist/{itemId}": {
+      "patch": {
+        "operationId": "TasksController_updateChecklist",
+        "parameters": [
+          {
+            "name": "taskId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "itemId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateChecklistItemDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Update checklist item",
+        "tags": [
+          "Tasks"
+        ]
+      }
+    },
+    "/api/tasks/{taskId}/subtasks": {
+      "post": {
+        "operationId": "TasksController_createSubtask",
+        "parameters": [
+          {
+            "name": "taskId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateSubtaskDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Add subtask (title, optional assignees, due date, priority)",
+        "tags": [
+          "Tasks"
+        ]
+      }
+    },
+    "/api/tasks/{taskId}/subtasks/{subtaskId}": {
+      "patch": {
+        "operationId": "TasksController_updateSubtask",
+        "parameters": [
+          {
+            "name": "taskId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "subtaskId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateSubtaskDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Update subtask (use assignedToIds to replace assignees)",
+        "tags": [
+          "Tasks"
+        ]
+      },
+      "delete": {
+        "operationId": "TasksController_removeSubtask",
+        "parameters": [
+          {
+            "name": "taskId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "subtaskId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Soft-delete subtask",
+        "tags": [
+          "Tasks"
+        ]
+      }
+    },
+    "/api/worksheets": {
+      "post": {
+        "operationId": "WorksheetsController_create",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateWorksheetDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Create worksheet",
+        "tags": [
+          "Worksheets"
+        ]
+      },
+      "get": {
+        "operationId": "WorksheetsController_list",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "List worksheets for tenant/assignee",
+        "tags": [
+          "Worksheets"
+        ]
+      }
+    },
+    "/api/worksheets/{id}": {
+      "patch": {
+        "operationId": "WorksheetsController_update",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateWorksheetDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Update worksheet",
+        "tags": [
+          "Worksheets"
+        ]
+      },
+      "delete": {
+        "operationId": "WorksheetsController_remove",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Delete worksheet",
+        "tags": [
+          "Worksheets"
+        ]
+      }
+    },
+    "/api/crm/leads": {
+      "get": {
+        "description": "Forbidden for **CLIENT_PORTAL** (client portal) accounts — internal CRM only.",
+        "operationId": "CrmController_listLeads",
+        "parameters": [
+          {
+            "name": "status",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "NEW",
+                "CONTACTED",
+                "QUALIFIED",
+                "PROPOSAL",
+                "NEGOTIATION",
+                "CLOSED_WON",
+                "CLOSED_LOST"
+              ]
+            }
+          },
+          {
+            "name": "assignedToUserId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "required": false,
+            "in": "query",
+            "description": "Search title, company, email",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "example": {
+                    "success": true,
+                    "message": "Success",
+                    "data": [
+                      {
+                        "id": "ld_1",
+                        "title": "Enterprise",
+                        "status": "NEW",
+                        "clientId": "clt_1"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "List leads (optional filters: status, assignedToUserId, q)",
+        "tags": [
+          "CRM"
+        ]
+      },
+      "post": {
+        "operationId": "CrmController_createLead",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateCrmLeadDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Lead created"
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Create a lead",
+        "tags": [
+          "CRM"
+        ]
+      }
+    },
+    "/api/crm/leads/{id}": {
+      "get": {
+        "operationId": "CrmController_getLead",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Get lead by id",
+        "tags": [
+          "CRM"
+        ]
+      },
+      "patch": {
+        "operationId": "CrmController_updateLead",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateCrmLeadDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Update lead (appends statusHistory when status changes)",
+        "tags": [
+          "CRM"
+        ]
+      }
+    },
+    "/api/admin/clients": {
+      "get": {
+        "operationId": "AdminController_clients",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "List all clients (ADMIN)",
+        "tags": [
+          "Admin"
+        ]
+      }
+    },
+    "/api/admin/users": {
+      "get": {
+        "operationId": "AdminController_users",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "List all users (ADMIN)",
+        "tags": [
+          "Admin"
+        ]
+      }
+    },
+    "/api/admin/dashboard": {
+      "get": {
+        "operationId": "AdminController_dashboard",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Platform dashboard analytics",
+        "tags": [
+          "Admin"
+        ]
+      }
+    },
+    "/api/admin/revenue": {
+      "get": {
+        "operationId": "AdminController_revenue",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Revenue analytics",
+        "tags": [
+          "Admin"
+        ]
+      }
+    },
+    "/api/admin/subscriptions": {
+      "get": {
+        "operationId": "AdminController_subscriptions",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "List subscriptions (ADMIN)",
+        "tags": [
+          "Admin"
+        ]
+      }
+    },
+    "/api/admin/plans": {
+      "get": {
+        "operationId": "AdminController_plans",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "tags": [
+          "Admin"
+        ]
+      },
+      "post": {
+        "operationId": "AdminController_createPlan",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreatePlanDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "tags": [
+          "Admin"
+        ]
+      }
+    },
+    "/api/admin/plans/{id}": {
+      "patch": {
+        "operationId": "AdminController_updatePlan",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdatePlanDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "tags": [
+          "Admin"
+        ]
+      },
+      "delete": {
+        "operationId": "AdminController_deletePlan",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "tags": [
+          "Admin"
+        ]
+      }
+    },
+    "/api/admin/addons": {
+      "get": {
+        "operationId": "AdminController_addons",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "tags": [
+          "Admin"
+        ]
+      },
+      "post": {
+        "operationId": "AdminController_createAddon",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateAddonDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "tags": [
+          "Admin"
+        ]
+      }
+    },
+    "/api/admin/addons/{id}": {
+      "patch": {
+        "operationId": "AdminController_updateAddon",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateAddonDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "tags": [
+          "Admin"
+        ]
+      },
+      "delete": {
+        "operationId": "AdminController_deleteAddon",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "tags": [
+          "Admin"
+        ]
+      }
+    },
+    "/api/admin/cms": {
+      "get": {
+        "operationId": "AdminController_listCms",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "List CMS content",
+        "tags": [
+          "Admin"
+        ]
+      },
+      "post": {
+        "operationId": "AdminController_upsertCms",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpsertCmsContentDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Create or update CMS content by key",
+        "tags": [
+          "Admin"
+        ]
+      }
+    },
+    "/api/admin/cms/{id}": {
+      "delete": {
+        "operationId": "AdminController_deleteCms",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Delete CMS content",
+        "tags": [
+          "Admin"
+        ]
+      }
+    },
+    "/api/communication/folders": {
+      "get": {
+        "operationId": "CommunicationController_listFolders",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "List communication folders for the current client",
+        "tags": [
+          "File Center"
+        ]
+      },
+      "post": {
+        "operationId": "CommunicationController_createFolder",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateFolderDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Create a folder",
+        "tags": [
+          "File Center"
+        ]
+      }
+    },
+    "/api/communication/folders/{folderId}": {
+      "get": {
+        "operationId": "CommunicationController_getFolder",
+        "parameters": [
+          {
+            "name": "folderId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Folder detail (members, creator, file count)",
+        "tags": [
+          "File Center"
+        ]
+      },
+      "patch": {
+        "operationId": "CommunicationController_updateFolder",
+        "parameters": [
+          {
+            "name": "folderId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateCommunicationFolderDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Update folder name / description",
+        "tags": [
+          "File Center"
+        ]
+      },
+      "delete": {
+        "operationId": "CommunicationController_archiveFolder",
+        "parameters": [
+          {
+            "name": "folderId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Archive folder (soft delete / isActive=false)",
+        "tags": [
+          "File Center"
+        ]
+      }
+    },
+    "/api/communication/folders/{folderId}/members": {
+      "post": {
+        "operationId": "CommunicationController_addMember",
+        "parameters": [
+          {
+            "name": "folderId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddFolderMemberDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Add or update a folder member",
+        "tags": [
+          "File Center"
+        ]
+      }
+    },
+    "/api/communication/folders/{folderId}/members/{userId}": {
+      "delete": {
+        "operationId": "CommunicationController_removeMember",
+        "parameters": [
+          {
+            "name": "folderId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "userId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Remove a folder member",
+        "tags": [
+          "File Center"
+        ]
+      }
+    },
+    "/api/communication/folders/{folderId}/files": {
+      "get": {
+        "operationId": "CommunicationController_listFiles",
+        "parameters": [
+          {
+            "name": "folderId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "List files in a folder",
+        "tags": [
+          "File Center"
+        ]
+      },
+      "post": {
+        "operationId": "CommunicationController_addFile",
+        "parameters": [
+          {
+            "name": "folderId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateCommunicationFileDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Register a file (metadata + URL; upload elsewhere)",
+        "tags": [
+          "File Center"
+        ]
+      }
+    },
+    "/api/communication/folders/{folderId}/files/{fileId}": {
+      "delete": {
+        "operationId": "CommunicationController_removeFile",
+        "parameters": [
+          {
+            "name": "folderId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "fileId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Remove file metadata row (does not delete remote blob)",
+        "tags": [
+          "File Center"
+        ]
+      }
+    },
+    "/api/dashboard/overview": {
+      "get": {
+        "description": "Task + worksheet aggregates. Use **`metrics=full`** for priority split, overdue / 7-day due, 7-day create/complete trends, communication file totals, unread notifications, integration connection count, team size. CRM hidden for **CLIENT_PORTAL**. After mutations, clients may receive Socket.IO `dashboard:stats_updated` on `/notifications`.",
+        "operationId": "DashboardController_overview",
+        "parameters": [
+          {
+            "name": "range",
+            "required": false,
+            "in": "query",
+            "description": "Optional window for `recentTasks` (default all-time for main task totals).",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "all",
+                "daily",
+                "weekly",
+                "monthly"
+              ]
+            }
+          },
+          {
+            "name": "metrics",
+            "required": false,
+            "in": "query",
+            "description": "`full` adds priority breakdown, overdue, 7-day due window, 7-day trends, communication + notification + integration counts.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "standard",
+                "full"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Overview payload"
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Tenant dashboard snapshot",
+        "tags": [
+          "Dashboard"
+        ]
+      }
+    },
+    "/api/feedback": {
+      "post": {
+        "description": "Persists locally; if `SAAS_ADMIN_URL` + `SAAS_ADMIN_API_KEY` are set, also forwards to the admin API (legacy behaviour).",
+        "operationId": "FeedbackController_create",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateFeedbackDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Feedback stored"
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "Submit feedback",
+        "tags": [
+          "Feedback"
+        ]
+      },
+      "get": {
+        "operationId": "FeedbackController_listForClient",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "List feedback for the current client (owner only)",
+        "tags": [
+          "Feedback"
+        ]
+      }
+    },
+    "/api/feedback/me": {
+      "get": {
+        "operationId": "FeedbackController_mine",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "summary": "List feedback submitted by the current user",
+        "tags": [
+          "Feedback"
+        ]
+      }
+    }
+  },
+  "info": {
+    "title": "Portal360 API",
+    "description": "Production SaaS modular monolith for Portal360.\n\n- **Roles**: `ADMIN` (platform), `USER` (client owner), `CLIENT` (invited teammate).\n- **Tenants**: `Client` replaces legacy organization; data is isolated by `clientId`.\n- **Realtime**: Socket.IO — `/notifications` + `/chat`. With `REDIS_URL`, uses `@socket.io/redis-adapter` for horizontal scale.\n- **Chat REST**: `GET/POST /api/chat/messages` (persisted history + same Redis fan-out as socket).\n- **Rate limit**: global default via `RATE_LIMIT_TTL_MS` / `RATE_LIMIT_MAX` (see env example).\n- **Queues**: BullMQ on Redis (`email`, `notification`, `integration-sync` workers).",
+    "version": "2.0",
+    "contact": {}
+  },
+  "tags": [
+    {
+      "name": "Auth",
+      "description": "Registration, invites, JWT lifecycle"
+    },
+    {
+      "name": "Users",
+      "description": "Profiles & platform directory (ADMIN)"
+    },
+    {
+      "name": "Client",
+      "description": "Tenant record, company PATCH, recovery create"
+    },
+    {
+      "name": "Team",
+      "description": "Invites & membership (USER owner)"
+    },
+    {
+      "name": "CRM",
+      "description": "Leads scoped to current client"
+    },
+    {
+      "name": "Dashboard",
+      "description": "Aggregates & trends (`metrics=full`)"
+    },
+    {
+      "name": "Feedback",
+      "description": "In-app feedback + optional SaaS forward"
+    },
+    {
+      "name": "File Center",
+      "description": "Shared folders & file metadata (client workspace)"
+    },
+    {
+      "name": "Billing",
+      "description": "Plans catalog & subscription / usage"
+    },
+    {
+      "name": "Admin",
+      "description": "Platform-wide management APIs"
+    },
+    {
+      "name": "Integrations",
+      "description": "Catalog: list, synced data, disconnect, enqueue sync"
+    },
+    {
+      "name": "Integrations — Xero",
+      "description": "Xero OAuth & connection"
+    },
+    {
+      "name": "Integrations — MYOB",
+      "description": "MYOB OAuth & connection"
+    },
+    {
+      "name": "Integrations — QuickBooks",
+      "description": "QuickBooks Online OAuth, CompanyInfo sync"
+    },
+    {
+      "name": "Integrations — VerifyMy",
+      "description": "VerifyMy configuration status"
+    },
+    {
+      "name": "Chat",
+      "description": "Tenant chat history & posts"
+    },
+    {
+      "name": "Health",
+      "description": "Operations & probes"
+    }
+  ],
+  "servers": [],
+  "components": {
+    "securitySchemes": {
+      "access-token": {
+        "scheme": "bearer",
+        "bearerFormat": "JWT",
+        "type": "http",
+        "name": "Authorization",
+        "description": "Paste access token from /auth/login or /auth/register",
+        "in": "header"
+      }
+    },
+    "schemas": {
+      "SyncedRecordListSummaryDto": {
+        "type": "object",
+        "properties": {
+          "provider": {
+            "type": "string",
+            "enum": [
+              "XERO",
+              "MYOB",
+              "QUICKBOOKS"
+            ]
+          },
+          "resourceType": {
+            "type": "string",
+            "example": "Invoices"
+          },
+          "externalId": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string",
+            "description": "Primary list label"
+          },
+          "sublabel": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "amount": {
+            "type": "number"
+          },
+          "currency": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider",
+          "resourceType",
+          "externalId",
+          "label"
+        ]
+      },
+      "XeroInvoiceContactRefDto": {
+        "type": "object",
+        "properties": {
+          "contactId": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string"
+          }
+        }
+      },
+      "XeroInvoiceMappedDto": {
+        "type": "object",
+        "properties": {
+          "invoiceId": {
+            "type": "string"
+          },
+          "invoiceNumber": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "total": {
+            "type": "number"
+          },
+          "amountDue": {
+            "type": "number"
+          },
+          "subTotal": {
+            "type": "number"
+          },
+          "totalTax": {
+            "type": "number"
+          },
+          "currencyCode": {
+            "type": "string"
+          },
+          "date": {
+            "type": "string"
+          },
+          "dueDate": {
+            "type": "string"
+          },
+          "reference": {
+            "type": "string"
+          },
+          "contact": {
+            "$ref": "#/components/schemas/XeroInvoiceContactRefDto"
+          }
+        },
+        "required": [
+          "invoiceId"
+        ]
+      },
+      "XeroContactMappedDto": {
+        "type": "object",
+        "properties": {
+          "contactId": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "firstName": {
+            "type": "string"
+          },
+          "lastName": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string"
+          },
+          "phone": {
+            "type": "string"
+          },
+          "contactStatus": {
+            "type": "string"
+          },
+          "isCustomer": {
+            "type": "boolean"
+          },
+          "isSupplier": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "contactId",
+          "name"
+        ]
+      },
+      "MyobCustomerMappedDto": {
+        "type": "object",
+        "properties": {
+          "uid": {
+            "type": "string"
+          },
+          "displayId": {
+            "type": "string"
+          },
+          "companyName": {
+            "type": "string"
+          },
+          "firstName": {
+            "type": "string"
+          },
+          "lastName": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string"
+          },
+          "phone": {
+            "type": "string"
+          },
+          "active": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "uid"
+        ]
+      },
+      "QuickbooksCompanyMappedDto": {
+        "type": "object",
+        "properties": {
+          "realmId": {
+            "type": "string"
+          },
+          "companyName": {
+            "type": "string"
+          },
+          "legalName": {
+            "type": "string"
+          },
+          "country": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string"
+          },
+          "phone": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "realmId"
+        ]
+      },
+      "QuickbooksCustomerMappedDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "companyName": {
+            "type": "string"
+          },
+          "givenName": {
+            "type": "string"
+          },
+          "familyName": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string"
+          },
+          "active": {
+            "type": "boolean"
+          },
+          "balance": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "QuickbooksInvoiceMappedDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "docNumber": {
+            "type": "string"
+          },
+          "txnDate": {
+            "type": "string"
+          },
+          "dueDate": {
+            "type": "string"
+          },
+          "totalAmt": {
+            "type": "number"
+          },
+          "balance": {
+            "type": "number"
+          },
+          "currencyRef": {
+            "type": "string"
+          },
+          "customerId": {
+            "type": "string"
+          },
+          "customerName": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "IntegrationRecordDetailDto": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "xero_invoice",
+              "xero_contact",
+              "myob_customer",
+              "myob_supplier",
+              "quickbooks_company",
+              "quickbooks_customer",
+              "quickbooks_invoice"
+            ]
+          },
+          "xeroInvoice": {
+            "$ref": "#/components/schemas/XeroInvoiceMappedDto"
+          },
+          "xeroContact": {
+            "$ref": "#/components/schemas/XeroContactMappedDto"
+          },
+          "myobCustomer": {
+            "$ref": "#/components/schemas/MyobCustomerMappedDto"
+          },
+          "myobSupplier": {
+            "$ref": "#/components/schemas/MyobCustomerMappedDto"
+          },
+          "quickbooksCompany": {
+            "$ref": "#/components/schemas/QuickbooksCompanyMappedDto"
+          },
+          "quickbooksCustomer": {
+            "$ref": "#/components/schemas/QuickbooksCustomerMappedDto"
+          },
+          "quickbooksInvoice": {
+            "$ref": "#/components/schemas/QuickbooksInvoiceMappedDto"
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "SyncedDataItemDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "externalId": {
+            "type": "string"
+          },
+          "payload": {
+            "type": "object",
+            "description": "Raw JSON from the accounting provider"
+          },
+          "syncedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/SyncedRecordListSummaryDto"
+          },
+          "detail": {
+            "description": "Strongly-typed projection when the payload matches the resource (see `kind`).",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/IntegrationRecordDetailDto"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "externalId",
+          "payload",
+          "syncedAt",
+          "updatedAt",
+          "summary"
+        ]
+      },
+      "SyncedDataPageDto": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SyncedDataItemDto"
+            }
+          },
+          "total": {
+            "type": "number"
+          },
+          "page": {
+            "type": "number"
+          },
+          "pageSize": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "page",
+          "pageSize"
+        ]
+      },
+      "EnqueueIntegrationSyncDto": {
+        "type": "object",
+        "properties": {
+          "jobType": {
+            "type": "string",
+            "enum": [
+              "full",
+              "incremental"
+            ],
+            "default": "full"
+          }
+        }
+      },
+      "XeroCallbackDto": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "Authorization code from Xero redirect"
+          },
+          "state": {
+            "type": "string",
+            "description": "State value returned from /integrations/xero/authorize"
+          }
+        },
+        "required": [
+          "code",
+          "state"
+        ]
+      },
+      "MyobCallbackDto": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "Authorization code from MYOB redirect"
+          },
+          "state": {
+            "type": "string",
+            "description": "State value returned from /integrations/myob/authorize"
+          }
+        },
+        "required": [
+          "code",
+          "state"
+        ]
+      },
+      "QuickbooksCallbackDto": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "Authorization code from Intuit redirect"
+          },
+          "state": {
+            "type": "string",
+            "description": "State from /integrations/quickbooks/authorize"
+          },
+          "realmId": {
+            "type": "string",
+            "description": "Company realm id (must match Intuit redirect)"
+          }
+        },
+        "required": [
+          "code",
+          "state",
+          "realmId"
+        ]
+      },
+      "PostChatMessageDto": {
+        "type": "object",
+        "properties": {
+          "body": {
+            "type": "string",
+            "example": "Hello team"
+          },
+          "roomKey": {
+            "type": "string",
+            "example": "general",
+            "description": "Logical room; default `general`."
+          }
+        },
+        "required": [
+          "body"
+        ]
+      },
+      "RegisterDto": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "example": "owner@acme.com"
+          },
+          "password": {
+            "type": "string",
+            "minLength": 8,
+            "example": "SecureP@ss1"
+          },
+          "inviteToken": {
+            "type": "string",
+            "description": "If set, completes signup as a CLIENT team member for the invite’s client (email must match invite).",
+            "example": "a1b2c3d4e5f6g7h8i9j0"
+          },
+          "clientName": {
+            "type": "string",
+            "description": "Required when not using inviteToken — display name of the new tenant (company).",
+            "example": "Acme Inc"
+          },
+          "planId": {
+            "type": "string",
+            "description": "Required when not using inviteToken — plan to subscribe the new tenant to (from GET /billing/plans). A trial subscription is created at signup.",
+            "example": "clxxxxxxxxxxxxxxxxxxxxxxxx"
+          }
+        },
+        "required": [
+          "email",
+          "password"
+        ]
+      },
+      "LoginDto": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "example": "owner@acme.com"
+          },
+          "password": {
+            "type": "string",
+            "example": "SecureP@ss1"
+          },
+          "totpCode": {
+            "type": "string",
+            "description": "Optional: if 2FA is enabled, you can send the TOTP here in the same request (legacy one-step). Otherwise omit and use POST /auth/login/2fa after receiving twoFactorToken.",
+            "example": "123456"
+          }
+        },
+        "required": [
+          "email",
+          "password"
+        ]
+      },
+      "Login2faDto": {
+        "type": "object",
+        "properties": {
+          "twoFactorToken": {
+            "type": "string",
+            "description": "Short-lived token from POST /auth/login when requiresTwoFactor is true (expires in ~5 minutes)",
+            "example": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
+          },
+          "totpCode": {
+            "type": "string",
+            "description": "6-digit code from authenticator app",
+            "example": "123456"
+          }
+        },
+        "required": [
+          "twoFactorToken",
+          "totpCode"
+        ]
+      },
+      "RefreshTokenDto": {
+        "type": "object",
+        "properties": {
+          "refreshToken": {
+            "type": "string",
+            "description": "Refresh token JWT issued by /auth/login or /auth/register",
+            "example": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
+          }
+        },
+        "required": [
+          "refreshToken"
+        ]
+      },
+      "ForgotPasswordDto": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "example": "owner@acme.com"
+          }
+        },
+        "required": [
+          "email"
+        ]
+      },
+      "ResetPasswordDto": {
+        "type": "object",
+        "properties": {
+          "token": {
+            "type": "string",
+            "minLength": 16
+          },
+          "newPassword": {
+            "type": "string",
+            "minLength": 8,
+            "example": "N3wSecureP@ss!"
+          }
+        },
+        "required": [
+          "token",
+          "newPassword"
+        ]
+      },
+      "ChangePasswordDto": {
+        "type": "object",
+        "properties": {
+          "currentPassword": {
+            "type": "string"
+          },
+          "newPassword": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "currentPassword",
+          "newPassword"
+        ]
+      },
+      "SendOtpDto": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "example": "owner@acme.com"
+          }
+        },
+        "required": [
+          "email"
+        ]
+      },
+      "VerifyOtpDto": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "example": "owner@acme.com"
+          },
+          "code": {
+            "type": "string",
+            "example": "123456"
+          }
+        },
+        "required": [
+          "email",
+          "code"
+        ]
+      },
+      "GoogleLoginDto": {
+        "type": "object",
+        "properties": {
+          "idToken": {
+            "type": "string",
+            "description": "Google ID token from frontend OAuth flow"
+          },
+          "clientName": {
+            "type": "string",
+            "description": "Required when creating new account",
+            "example": "Acme Inc"
+          },
+          "planId": {
+            "type": "string",
+            "description": "Required when creating new account",
+            "example": "clxxxxxxxxxxxxxxxxxxxxxxxx"
+          }
+        },
+        "required": [
+          "idToken"
+        ]
+      },
+      "TwoFactorCodeDto": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "example": "123456"
+          }
+        },
+        "required": [
+          "code"
+        ]
+      },
+      "UpdateProfileDto": {
+        "type": "object",
+        "properties": {
+          "fullName": {
+            "type": "string",
+            "example": "Jane Doe"
+          },
+          "profileImage": {
+            "type": "string",
+            "description": "HTTPS URL to profile image (cloud storage/CDN).",
+            "example": "https://cdn.example.com/u/avatar.png"
+          },
+          "phone": {
+            "type": "string",
+            "example": "+1 415 555 0100"
+          },
+          "dateOfBirth": {
+            "type": "string",
+            "example": "1990-05-15"
+          },
+          "companySize": {
+            "type": "string",
+            "example": "11-50"
+          },
+          "designation": {
+            "type": "string",
+            "example": "Engineering Manager"
+          },
+          "country": {
+            "type": "string",
+            "example": "United States"
+          },
+          "timezone": {
+            "type": "string",
+            "example": "America/New_York"
+          }
+        }
+      },
+      "UpdateClientDto": {
+        "type": "object",
+        "properties": {
+          "companyName": {
+            "type": "string",
+            "description": "Company display name",
+            "example": "Acme Inc"
+          },
+          "industry": {
+            "type": "string",
+            "example": "Software"
+          },
+          "companySize": {
+            "type": "string",
+            "example": "51-200"
+          },
+          "logo": {
+            "type": "string",
+            "description": "HTTPS URL to company logo (cloud storage/CDN).",
+            "example": "https://cdn.example.com/branding/logo.svg"
+          },
+          "website": {
+            "type": "string",
+            "example": "https://acme.com"
+          }
+        }
+      },
+      "CreateClientDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "example": "Acme Corp",
+            "description": "Company / tenant display name"
+          },
+          "planId": {
+            "type": "string",
+            "example": "clxxxxxxxxxxxxxxxxxxxxxxxx",
+            "description": "Plan from GET /billing/plans; trial subscription is created with this plan."
+          },
+          "slug": {
+            "type": "string",
+            "example": "acme-corp"
+          }
+        },
+        "required": [
+          "name",
+          "planId"
+        ]
+      },
+      "TenantMemberKind": {
+        "type": "string",
+        "enum": [
+          "STAFF",
+          "CLIENT_PORTAL"
+        ],
+        "description": "STAFF = internal team member; CLIENT_PORTAL = external client portal (same JWT role CLIENT; used for UI / policies)."
+      },
+      "InviteTeamDto": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "example": "teammate@acme.com",
+            "description": "Invitee email (must match signup email)"
+          },
+          "memberKind": {
+            "default": "STAFF",
+            "description": "STAFF = internal team member; CLIENT_PORTAL = external client portal (same JWT role CLIENT; used for UI / policies).",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TenantMemberKind"
+              }
+            ]
+          }
+        },
+        "required": [
+          "email"
+        ]
+      },
+      "CreateTeamMemberDto": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "example": "teammate@acme.com"
+          },
+          "memberKind": {
+            "default": "STAFF",
+            "description": "STAFF = internal team; CLIENT_PORTAL = client portal user (same role CLIENT).",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/TenantMemberKind"
+              }
+            ]
+          },
+          "password": {
+            "type": "string",
+            "minLength": 8,
+            "example": "SecureP@ss123"
+          },
+          "fullName": {
+            "type": "string",
+            "example": "John Doe"
+          },
+          "phone": {
+            "type": "string",
+            "example": "+1 415 555 0100"
+          },
+          "designation": {
+            "type": "string",
+            "example": "Engineering Manager"
+          },
+          "companySize": {
+            "type": "string",
+            "example": "11-50"
+          },
+          "country": {
+            "type": "string",
+            "example": "United States"
+          },
+          "timezone": {
+            "type": "string",
+            "example": "America/New_York"
+          },
+          "dateOfBirth": {
+            "type": "string",
+            "example": "1990-05-15"
+          },
+          "profileImage": {
+            "type": "string",
+            "example": "https://cdn.example.com/u/avatar.png"
+          }
+        },
+        "required": [
+          "email",
+          "password"
+        ]
+      },
+      "SelectPlanDto": {
+        "type": "object",
+        "properties": {
+          "planId": {
+            "type": "string",
+            "example": "clxxxxxxxxxxxxxxxxxxxxxxxx"
+          },
+          "billingCycle": {
+            "type": "string",
+            "enum": [
+              "MONTHLY",
+              "YEARLY"
+            ],
+            "example": "MONTHLY"
+          }
+        },
+        "required": [
+          "planId",
+          "billingCycle"
+        ]
+      },
+      "AddAddonDto": {
+        "type": "object",
+        "properties": {
+          "addOnId": {
+            "type": "string",
+            "example": "clxxxxxxxxxxxxxxxxxxxxxxxx"
+          },
+          "quantity": {
+            "type": "number",
+            "example": 1,
+            "default": 1
+          }
+        },
+        "required": [
+          "addOnId",
+          "quantity"
+        ]
+      },
+      "RemoveAddonDto": {
+        "type": "object",
+        "properties": {
+          "addOnId": {
+            "type": "string",
+            "example": "clxxxxxxxxxxxxxxxxxxxxxxxx"
+          }
+        },
+        "required": [
+          "addOnId"
+        ]
+      },
+      "CreateCheckoutSessionDto": {
+        "type": "object",
+        "properties": {
+          "planId": {
+            "type": "string",
+            "example": "clxxxxxxxxxxxxxxxxxxxxxxxx"
+          },
+          "billingCycle": {
+            "type": "string",
+            "enum": [
+              "MONTHLY",
+              "YEARLY"
+            ],
+            "example": "MONTHLY"
+          },
+          "successUrl": {
+            "type": "string",
+            "example": "http://localhost:3001/billing/success"
+          },
+          "cancelUrl": {
+            "type": "string",
+            "example": "http://localhost:3001/billing/cancel"
+          },
+          "addOnIds": {
+            "description": "Optional addon ids to include in checkout",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "planId",
+          "billingCycle",
+          "successUrl",
+          "cancelUrl"
+        ]
+      },
+      "StripeWebhookDto": {
+        "type": "object",
+        "properties": {
+          "eventId": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "data": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "eventId",
+          "type",
+          "data"
+        ]
+      },
+      "CreateSubtaskItemDto": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "example": "Gather bank statements"
+          },
+          "assignedToIds": {
+            "description": "Assign team members (same client)",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "dueDate": {
+            "type": "string"
+          },
+          "priority": {
+            "type": "string",
+            "enum": [
+              "LOW",
+              "MEDIUM",
+              "HIGH",
+              "URGENT"
+            ]
+          },
+          "orderIndex": {
+            "type": "number",
+            "example": 0
+          }
+        },
+        "required": [
+          "title"
+        ]
+      },
+      "CreateTaskDto": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "example": "Prepare sprint report"
+          },
+          "description": {
+            "type": "string",
+            "example": "Compile progress and blockers"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "TODO",
+              "IN_PROGRESS",
+              "REVIEW",
+              "COMPLETED"
+            ],
+            "example": "TODO"
+          },
+          "priority": {
+            "type": "string",
+            "enum": [
+              "LOW",
+              "MEDIUM",
+              "HIGH",
+              "URGENT"
+            ],
+            "example": "MEDIUM"
+          },
+          "dueDate": {
+            "type": "string",
+            "example": "2026-03-31T12:00:00.000Z"
+          },
+          "startDate": {
+            "type": "string",
+            "example": "2026-03-25T09:00:00.000Z"
+          },
+          "endDate": {
+            "type": "string",
+            "example": "2026-03-27T18:00:00.000Z"
+          },
+          "assignedTo": {
+            "type": "string",
+            "description": "Team member to assign (optional — task can stay unassigned until you assign later)",
+            "example": "cmember123"
+          },
+          "assignedToIds": {
+            "description": "Multiple assignees (optional). If set, replaces single `assignedTo`. Primary assignee is the first id (mirrors `assignedTo`).",
+            "example": [
+              "cmember1",
+              "cmember2"
+            ],
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "worksheetId": {
+            "type": "string",
+            "example": "cworksheet123"
+          },
+          "isLodgement": {
+            "type": "boolean",
+            "description": "Lodgement / tax workflow flag (legacy parity)"
+          },
+          "isRecurring": {
+            "type": "boolean",
+            "description": "When true, `recurrenceRule` drives the hourly `RecurringTasksJob` (spawn copies)."
+          },
+          "recurrenceRule": {
+            "type": "object",
+            "description": "JSON: `frequency` daily|weekly|monthly|yearly, optional `remaining` count (omit for unlimited), `lastRecurredAt` set by worker.",
+            "example": {
+              "frequency": "weekly",
+              "remaining": 12
+            }
+          },
+          "subtasks": {
+            "description": "Create subtasks in the same request",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CreateSubtaskItemDto"
+            }
+          }
+        },
+        "required": [
+          "title",
+          "worksheetId"
+        ]
+      },
+      "UpdateTaskDto": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "example": "Updated task title"
+          },
+          "description": {
+            "type": "string",
+            "example": "Updated task details"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "TODO",
+              "IN_PROGRESS",
+              "REVIEW",
+              "COMPLETED"
+            ],
+            "example": "IN_PROGRESS"
+          },
+          "priority": {
+            "type": "string",
+            "enum": [
+              "LOW",
+              "MEDIUM",
+              "HIGH",
+              "URGENT"
+            ],
+            "example": "HIGH"
+          },
+          "dueDate": {
+            "type": "string",
+            "example": "2026-04-05T12:00:00.000Z"
+          },
+          "startDate": {
+            "type": "string",
+            "example": "2026-03-25T09:00:00.000Z"
+          },
+          "endDate": {
+            "type": "string",
+            "example": "2026-03-27T18:00:00.000Z"
+          },
+          "assignedTo": {
+            "type": "string",
+            "example": "cuser123"
+          },
+          "assignedToIds": {
+            "description": "Replace all assignees. Empty array clears assignment. Ignores `assignedTo` when present.",
+            "example": [
+              "cuser1",
+              "cuser2"
+            ],
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "isBlocked": {
+            "type": "boolean",
+            "example": true
+          },
+          "internalApproval": {
+            "type": "boolean",
+            "example": true
+          },
+          "clientApproval": {
+            "type": "boolean",
+            "example": false
+          },
+          "isLodgement": {
+            "type": "boolean"
+          },
+          "isRecurring": {
+            "type": "boolean"
+          },
+          "recurrenceRule": {
+            "type": "object",
+            "description": "Replace recurrence metadata (JSON)"
+          }
+        }
+      },
+      "AddCommentDto": {
+        "type": "object",
+        "properties": {
+          "content": {
+            "type": "string",
+            "example": "I have completed the first draft."
+          }
+        },
+        "required": [
+          "content"
+        ]
+      },
+      "AddAttachmentDto": {
+        "type": "object",
+        "properties": {
+          "fileUrl": {
+            "type": "string",
+            "example": "https://cdn.portal360.com/files/screenshot.png"
+          },
+          "fileName": {
+            "type": "string",
+            "example": "screenshot.png"
+          },
+          "mimeType": {
+            "type": "string",
+            "example": "image/png"
+          },
+          "sizeBytes": {
+            "type": "number",
+            "example": 182993
+          }
+        },
+        "required": [
+          "fileUrl",
+          "fileName"
+        ]
+      },
+      "AddChecklistItemDto": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "example": "Gather all dependency updates"
+          }
+        },
+        "required": [
+          "text"
+        ]
+      },
+      "UpdateChecklistItemDto": {
+        "type": "object",
+        "properties": {
+          "isCompleted": {
+            "type": "boolean",
+            "example": true
+          }
+        },
+        "required": [
+          "isCompleted"
+        ]
+      },
+      "CreateSubtaskDto": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "example": "Gather bank statements"
+          },
+          "assignedToIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "dueDate": {
+            "type": "string"
+          },
+          "priority": {
+            "type": "string",
+            "enum": [
+              "LOW",
+              "MEDIUM",
+              "HIGH",
+              "URGENT"
+            ]
+          },
+          "orderIndex": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "title"
+        ]
+      },
+      "UpdateSubtaskDto": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "assignedToIds": {
+            "description": "Replace all subtask assignees",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "dueDate": {
+            "type": "string"
+          },
+          "priority": {
+            "type": "string",
+            "enum": [
+              "LOW",
+              "MEDIUM",
+              "HIGH",
+              "URGENT"
+            ]
+          },
+          "orderIndex": {
+            "type": "number"
+          },
+          "isComplete": {
+            "type": "boolean"
+          }
+        }
+      },
+      "CreateWorksheetDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "example": "Q2 Delivery Board"
+          },
+          "description": {
+            "type": "string",
+            "example": "Execution plan for Q2 roadmap items"
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "UpdateWorksheetDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "example": "Q2 Delivery Board - Updated"
+          },
+          "description": {
+            "type": "string",
+            "example": "Updated details for worksheet"
+          }
+        }
+      },
+      "CreateCrmLeadDto": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "example": "Enterprise rollout"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "NEW",
+              "CONTACTED",
+              "QUALIFIED",
+              "PROPOSAL",
+              "NEGOTIATION",
+              "CLOSED_WON",
+              "CLOSED_LOST"
+            ],
+            "example": "QUALIFIED"
+          },
+          "firstName": {
+            "type": "string"
+          },
+          "lastName": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string"
+          },
+          "phone": {
+            "type": "string"
+          },
+          "companyName": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "notes": {
+            "type": "string"
+          },
+          "assignedToUserId": {
+            "type": "string",
+            "description": "Assign to team user (same client)"
+          },
+          "industry": {
+            "type": "string"
+          },
+          "leadScore": {
+            "type": "number"
+          },
+          "tags": {
+            "example": [
+              "warm",
+              "enterprise"
+            ],
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "title"
+        ]
+      },
+      "UpdateCrmLeadDto": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "NEW",
+              "CONTACTED",
+              "QUALIFIED",
+              "PROPOSAL",
+              "NEGOTIATION",
+              "CLOSED_WON",
+              "CLOSED_LOST"
+            ]
+          },
+          "statusChangeNote": {
+            "type": "string",
+            "description": "Stored in status history when status changes"
+          },
+          "firstName": {
+            "type": "string"
+          },
+          "lastName": {
+            "type": "string"
+          },
+          "email": {
+            "type": "string"
+          },
+          "phone": {
+            "type": "string"
+          },
+          "companyName": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "notes": {
+            "type": "string"
+          },
+          "assignedToUserId": {
+            "type": "string"
+          },
+          "industry": {
+            "type": "string"
+          },
+          "leadScore": {
+            "type": "number"
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "nextFollowUpAt": {
+            "type": "string"
+          },
+          "lastContactedAt": {
+            "type": "string"
+          }
+        }
+      },
+      "CreatePlanDto": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "example": "starter"
+          },
+          "name": {
+            "type": "string",
+            "example": "Starter"
+          },
+          "description": {
+            "type": "string"
+          },
+          "monthlyPrice": {
+            "type": "number",
+            "example": 2900
+          },
+          "annualPrice": {
+            "type": "number",
+            "example": 29000
+          },
+          "limits": {
+            "type": "object",
+            "example": {
+              "users": "1-25",
+              "contacts": 1000
+            }
+          }
+        },
+        "required": [
+          "code",
+          "name",
+          "monthlyPrice",
+          "annualPrice"
+        ]
+      },
+      "UpdatePlanDto": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "example": "starter"
+          },
+          "name": {
+            "type": "string",
+            "example": "Starter"
+          },
+          "description": {
+            "type": "string"
+          },
+          "monthlyPrice": {
+            "type": "number",
+            "example": 2900
+          },
+          "annualPrice": {
+            "type": "number",
+            "example": 29000
+          },
+          "limits": {
+            "type": "object",
+            "example": {
+              "users": "1-25",
+              "contacts": 1000
+            }
+          }
+        }
+      },
+      "CreateAddonDto": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "example": "additional_clients"
+          },
+          "name": {
+            "type": "string",
+            "example": "Additional Users"
+          },
+          "price": {
+            "type": "number",
+            "example": 500
+          },
+          "unit": {
+            "type": "string",
+            "example": "per 25 clients"
+          },
+          "description": {
+            "type": "string",
+            "example": "$10 per 25 additional clients"
+          },
+          "planId": {
+            "type": "string",
+            "example": "clxxxxxxxxxxxxxxxxxxxxxxxx"
+          }
+        },
+        "required": [
+          "name",
+          "price",
+          "unit"
+        ]
+      },
+      "UpdateAddonDto": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "example": "additional_clients"
+          },
+          "name": {
+            "type": "string",
+            "example": "Additional Users"
+          },
+          "price": {
+            "type": "number",
+            "example": 500
+          },
+          "unit": {
+            "type": "string",
+            "example": "per 25 clients"
+          },
+          "description": {
+            "type": "string",
+            "example": "$10 per 25 additional clients"
+          },
+          "planId": {
+            "type": "string",
+            "example": "clxxxxxxxxxxxxxxxxxxxxxxxx"
+          }
+        }
+      },
+      "UpsertCmsContentDto": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "example": "homepage_hero"
+          },
+          "title": {
+            "type": "string",
+            "example": "Welcome to Portal360"
+          },
+          "body": {
+            "type": "string",
+            "example": "Body copy for website section"
+          },
+          "clientId": {
+            "type": "string",
+            "description": "null for global content, or specific client id"
+          },
+          "isActive": {
+            "type": "boolean",
+            "default": true
+          }
+        },
+        "required": [
+          "key",
+          "title",
+          "body"
+        ]
+      },
+      "CreateFolderDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "example": "Q1 client comms"
+          },
+          "description": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "UpdateCommunicationFolderDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          }
+        }
+      },
+      "AddFolderMemberDto": {
+        "type": "object",
+        "properties": {
+          "userId": {
+            "type": "string",
+            "description": "User id in the same client"
+          },
+          "role": {
+            "type": "string",
+            "example": "viewer"
+          }
+        },
+        "required": [
+          "userId"
+        ]
+      },
+      "CreateCommunicationFileDto": {
+        "type": "object",
+        "properties": {
+          "fileUrl": {
+            "type": "string",
+            "example": "https://storage.example.com/brief.pdf"
+          },
+          "fileName": {
+            "type": "string",
+            "example": "brief.pdf"
+          },
+          "mimeType": {
+            "type": "string"
+          },
+          "sizeBytes": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "fileUrl",
+          "fileName"
+        ]
+      },
+      "CreateFeedbackDto": {
+        "type": "object",
+        "properties": {
+          "message": {
+            "type": "string",
+            "example": "App crashes when saving a task on Safari"
+          },
+          "type": {
+            "type": "string",
+            "example": "bug",
+            "description": "e.g. bug, feature, general"
+          },
+          "imageUrls": {
+            "description": "Pre-uploaded image URLs (e.g. from your object storage)",
+            "example": [
+              "https://cdn.example.com/shot.png"
+            ],
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "message"
+        ]
+      }
+    }
+  }
+}

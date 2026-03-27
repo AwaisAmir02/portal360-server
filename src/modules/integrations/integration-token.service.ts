@@ -1,0 +1,120 @@
+import { Injectable, Logger } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import type { IntegrationConnection } from '@prisma/client';
+import {
+  decryptIntegrationSecret,
+  encryptIntegrationSecret,
+} from '../../common/crypto/integration-token.crypto';
+import { IntegrationsRepository } from './integrations.repository';
+import { MyobOAuthService } from './myob/myob-oauth.service';
+import { QuickbooksOAuthService } from './quickbooks/quickbooks-oauth.service';
+import { XeroOAuthService } from './xero/xero-oauth.service';
+
+const SKEW_MS = 5 * 60 * 1000;
+
+@Injectable()
+export class IntegrationTokenService {
+  private readonly logger = new Logger(IntegrationTokenService.name);
+
+  constructor(
+    private readonly integrations: IntegrationsRepository,
+    private readonly config: ConfigService,
+    private readonly xeroOAuth: XeroOAuthService,
+    private readonly myobOAuth: MyobOAuthService,
+    private readonly quickbooksOAuth: QuickbooksOAuthService,
+  ) {}
+
+  private encryptionKey(): string {
+    const key = this.config.get<string>('integrations.encryptionKey')?.trim();
+    if (!key) throw new Error('INTEGRATION_ENCRYPTION_KEY is not set');
+    return key;
+  }
+
+  async ensureXeroAccessToken(conn: IntegrationConnection): Promise<string> {
+    const key = this.encryptionKey();
+    let access = decryptIntegrationSecret(conn.accessTokenEnc, key);
+    const expires = conn.tokenExpiresAt ? conn.tokenExpiresAt.getTime() : 0;
+    if (expires > Date.now() + SKEW_MS) {
+      return access;
+    }
+    if (!conn.refreshTokenEnc) {
+      throw new Error('Xero refresh token missing; reconnect Xero.');
+    }
+    const refreshPlain = decryptIntegrationSecret(conn.refreshTokenEnc, key);
+    const t = await this.xeroOAuth.refreshAccessToken(refreshPlain);
+    access = t.access_token;
+    const refreshEnc = t.refresh_token
+      ? encryptIntegrationSecret(t.refresh_token, key)
+      : conn.refreshTokenEnc;
+    const accessEnc = encryptIntegrationSecret(access, key);
+    const expiresAt = new Date(Date.now() + (t.expires_in ?? 1800) * 1000);
+    await this.integrations.updateConnectionTokens(conn.id, {
+      accessTokenEnc: accessEnc,
+      refreshTokenEnc: refreshEnc,
+      tokenExpiresAt: expiresAt,
+    });
+    this.logger.log({ msg: 'xero_token_refreshed', connectionId: conn.id });
+    return access;
+  }
+
+  async ensureMyobAccessToken(conn: IntegrationConnection): Promise<string> {
+    const key = this.encryptionKey();
+    let access = decryptIntegrationSecret(conn.accessTokenEnc, key);
+    const expires = conn.tokenExpiresAt ? conn.tokenExpiresAt.getTime() : 0;
+    if (expires > Date.now() + SKEW_MS) {
+      return access;
+    }
+    if (!conn.refreshTokenEnc) {
+      throw new Error('MYOB refresh token missing; reconnect MYOB.');
+    }
+    const refreshPlain = decryptIntegrationSecret(conn.refreshTokenEnc, key);
+    const t = await this.myobOAuth.refreshAccessToken(refreshPlain);
+    access = t.access_token;
+    const refreshEnc = t.refresh_token
+      ? encryptIntegrationSecret(t.refresh_token, key)
+      : conn.refreshTokenEnc;
+    const accessEnc = encryptIntegrationSecret(access, key);
+    const expiresAt = new Date(Date.now() + (t.expires_in ?? 3600) * 1000);
+    await this.integrations.updateConnectionTokens(conn.id, {
+      accessTokenEnc: accessEnc,
+      refreshTokenEnc: refreshEnc,
+      tokenExpiresAt: expiresAt,
+    });
+    this.logger.log({ msg: 'myob_token_refreshed', connectionId: conn.id });
+    return access;
+  }
+
+  async ensureQuickbooksAccessToken(
+    conn: IntegrationConnection,
+  ): Promise<string> {
+    const key = this.encryptionKey();
+    let access = decryptIntegrationSecret(conn.accessTokenEnc, key);
+    const expires = conn.tokenExpiresAt ? conn.tokenExpiresAt.getTime() : 0;
+    if (expires > Date.now() + SKEW_MS) {
+      return access;
+    }
+    if (!conn.refreshTokenEnc) {
+      throw new Error(
+        'QuickBooks refresh token missing; reconnect QuickBooks.',
+      );
+    }
+    const refreshPlain = decryptIntegrationSecret(conn.refreshTokenEnc, key);
+    const t = await this.quickbooksOAuth.refreshAccessToken(refreshPlain);
+    access = t.access_token;
+    const refreshEnc = t.refresh_token
+      ? encryptIntegrationSecret(t.refresh_token, key)
+      : conn.refreshTokenEnc;
+    const accessEnc = encryptIntegrationSecret(access, key);
+    const expiresAt = new Date(Date.now() + (t.expires_in ?? 3600) * 1000);
+    await this.integrations.updateConnectionTokens(conn.id, {
+      accessTokenEnc: accessEnc,
+      refreshTokenEnc: refreshEnc,
+      tokenExpiresAt: expiresAt,
+    });
+    this.logger.log({
+      msg: 'quickbooks_token_refreshed',
+      connectionId: conn.id,
+    });
+    return access;
+  }
+}

@@ -1,0 +1,167 @@
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { Prisma, SubscriptionStatus, UserRole } from '@prisma/client';
+import { PrismaService } from '../../prisma/prisma.service';
+import { slugify } from '../../common/utils/slug.util';
+import type { AuthenticatedUser } from '../../common/interfaces/authenticated-user.interface';
+import { CreateClientDto } from './dto/create-client.dto';
+import { UpdateClientDto } from './dto/update-client.dto';
+
+@Injectable()
+export class ClientService {
+  constructor(private readonly prisma: PrismaService) {}
+
+  async getMe(user: AuthenticatedUser) {
+    if (!user.clientId) {
+      throw new ForbiddenException('No client context for this account');
+    }
+    const client = await this.prisma.client.findUnique({
+      where: { id: user.clientId },
+      include: {
+        owner: {
+          select: {
+            id: true,
+            email: true,
+            firstName: true,
+            lastName: true,
+            fullName: true,
+            role: true,
+          },
+        },
+        subscription: { include: { plan: { include: { features: true } } } },
+      },
+    });
+    if (!client) {
+      throw new NotFoundException('Client not found');
+    }
+    return client;
+  }
+
+  async create(user: AuthenticatedUser, dto: CreateClientDto) {
+    if (user.role !== UserRole.USER) {
+      throw new ForbiddenException(
+        'Only client owners (USER) can create a client',
+      );
+    }
+    if (user.clientId) {
+      throw new ConflictException('You already belong to a client');
+    }
+
+    const baseSlug = slugify(dto.slug ?? dto.name) || 'client';
+
+    const client = await this.prisma.$transaction(async (tx) => {
+      const plan = await tx.plan.findUnique({
+        where: { id: dto.planId.trim() },
+      });
+      if (!plan) {
+        throw new BadRequestException('Invalid planId');
+      }
+
+      let slug = baseSlug;
+      for (
+        let n = 0;
+        (await tx.client.findUnique({ where: { slug } })) !== null;
+        n++
+      ) {
+        slug = `${baseSlug}-${n + 1}`;
+      }
+
+      const now = new Date();
+      const periodEnd = new Date(now);
+      periodEnd.setUTCMonth(periodEnd.getUTCMonth() + 1);
+
+      const c = await tx.client.create({
+        data: {
+          name: dto.name,
+          slug,
+          ownerId: user.userId,
+        },
+      });
+      await tx.user.update({
+        where: { id: user.userId },
+        data: { clientId: c.id },
+      });
+      const subStatus =
+        plan.priceCents === 0
+          ? SubscriptionStatus.ACTIVE
+          : SubscriptionStatus.TRIALING;
+      await tx.subscription.create({
+        data: {
+          clientId: c.id,
+          planId: plan.id,
+          billingCycle: 'MONTHLY',
+          status: subStatus,
+          startDate: now,
+          endDate: periodEnd,
+          currentPeriodStart: now,
+          currentPeriodEnd: periodEnd,
+        },
+      });
+      return tx.client.findUniqueOrThrow({
+        where: { id: c.id },
+        include: {
+          subscription: { include: { plan: { include: { features: true } } } },
+        },
+      });
+    });
+
+    return client;
+  }
+
+  async updateCompany(actor: AuthenticatedUser, dto: UpdateClientDto) {
+    if (actor.role !== UserRole.USER) {
+      throw new ForbiddenException(
+        'Only the tenant owner can update company details',
+      );
+    }
+    if (!actor.clientId) {
+      throw new ForbiddenException('No client context');
+    }
+    const existing = await this.prisma.client.findFirst({
+      where: { id: actor.clientId, ownerId: actor.userId },
+    });
+    if (!existing) {
+      throw new ForbiddenException(
+        'Only the tenant owner can update company details',
+      );
+    }
+
+    const data: Prisma.ClientUpdateInput = {};
+    if (dto.companyName !== undefined) {
+      data.name = dto.companyName.trim();
+    }
+    if (dto.industry !== undefined) {
+      data.industry = dto.industry.trim() || null;
+    }
+    if (dto.companySize !== undefined) {
+      data.companySize = dto.companySize.trim() || null;
+    }
+    if (dto.logo !== undefined) {
+      data.logo = dto.logo.trim() || null;
+    }
+    if (dto.website !== undefined) {
+      data.website = dto.website.trim() || null;
+    }
+
+    return this.prisma.client.update({
+      where: { id: existing.id },
+      data,
+      include: {
+        owner: {
+          select: {
+            id: true,
+            email: true,
+            fullName: true,
+            role: true,
+          },
+        },
+        subscription: { include: { plan: { include: { features: true } } } },
+      },
+    });
+  }
+}

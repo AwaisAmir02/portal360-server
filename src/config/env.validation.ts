@@ -1,0 +1,163 @@
+import { plainToInstance } from 'class-transformer';
+import {
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+  MinLength,
+  validateSync,
+} from 'class-validator';
+
+class EnvironmentVariables {
+  @IsString()
+  @IsNotEmpty()
+  DATABASE_URL!: string;
+
+  @IsString()
+  @MinLength(32, {
+    message: 'JWT_ACCESS_SECRET must be at least 32 characters',
+  })
+  JWT_ACCESS_SECRET!: string;
+
+  @IsString()
+  @MinLength(32, {
+    message: 'JWT_REFRESH_SECRET must be at least 32 characters',
+  })
+  JWT_REFRESH_SECRET!: string;
+
+  @IsOptional()
+  @IsString()
+  REDIS_URL?: string;
+
+  @IsOptional()
+  @IsString()
+  REDIS_HOST?: string;
+
+  @IsOptional()
+  @IsString()
+  REDIS_PORT?: string;
+
+  @IsOptional()
+  @IsString()
+  REDIS_USERNAME?: string;
+
+  @IsOptional()
+  @IsString()
+  REDIS_PASSWORD?: string;
+
+  @IsOptional()
+  @IsString()
+  JWT_ACCESS_EXPIRES_IN?: string;
+
+  @IsOptional()
+  @IsString()
+  JWT_REFRESH_EXPIRES_IN?: string;
+
+  @IsOptional()
+  @IsString()
+  PORT?: string;
+
+  @IsOptional()
+  @IsString()
+  NODE_ENV?: string;
+
+  @IsOptional()
+  @IsString()
+  LOG_LEVEL?: string;
+
+  @IsOptional()
+  @IsString()
+  SENDGRID_API_KEY?: string;
+
+  @IsOptional()
+  @IsString()
+  SENDGRID_FROM_EMAIL?: string;
+
+  @IsOptional()
+  @IsString()
+  GOOGLE_CLIENT_ID?: string;
+
+  @IsOptional()
+  @IsString()
+  RESET_PASSWORD_BASE_URL?: string;
+
+  @IsOptional()
+  @IsString()
+  STRIPE_SECRET_KEY?: string;
+
+  @IsOptional()
+  @IsString()
+  STRIPE_PUBLISHABLE_KEY?: string;
+
+  @IsOptional()
+  @IsString()
+  STRIPE_WEBHOOK_SECRET?: string;
+
+  @IsOptional()
+  @IsString()
+  STRIPE_MODE?: string;
+
+  /** 64 hex chars — encrypts Xero/MYOB/QBO tokens in DB */
+  @IsOptional()
+  @IsString()
+  INTEGRATION_ENCRYPTION_KEY?: string;
+
+  @IsOptional()
+  @IsString()
+  XERO_CLIENT_ID?: string;
+
+  @IsOptional()
+  @IsString()
+  XERO_CLIENT_SECRET?: string;
+
+  @IsOptional()
+  @IsString()
+  XERO_REDIRECT_URI?: string;
+
+  @IsOptional()
+  @IsString()
+  MYOB_CLIENT_ID?: string;
+
+  @IsOptional()
+  @IsString()
+  MYOB_CLIENT_SECRET?: string;
+
+  @IsOptional()
+  @IsString()
+  MYOB_REDIRECT_URI?: string;
+
+  @IsOptional()
+  @IsString()
+  QUICKBOOKS_CLIENT_ID?: string;
+
+  @IsOptional()
+  @IsString()
+  QUICKBOOKS_CLIENT_SECRET?: string;
+
+  @IsOptional()
+  @IsString()
+  QUICKBOOKS_REDIRECT_URI?: string;
+
+  @IsOptional()
+  @IsString()
+  QUICKBOOKS_USE_SANDBOX?: string;
+
+  @IsOptional()
+  @IsString()
+  QUICKBOOKS_SCOPES?: string;
+}
+
+export function validateEnv(
+  config: Record<string, unknown>,
+): EnvironmentVariables {
+  const validated = plainToInstance(EnvironmentVariables, config, {
+    enableImplicitConversion: true,
+  });
+  const errors = validateSync(validated, { skipMissingProperties: false });
+  if (errors.length > 0) {
+    const messages = errors
+      .map((e) => Object.values(e.constraints ?? {}).join(', '))
+      .join('; ');
+    throw new Error(`Environment validation failed: ${messages}`);
+  }
+  return validated;
+}
