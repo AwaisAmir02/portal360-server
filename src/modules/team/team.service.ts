@@ -12,9 +12,9 @@ import { randomUUID } from 'crypto';
 import { assertNotClientPortal } from '../../common/utils/tenant-member-policy.util';
 import type { AuthenticatedUser } from '../../common/interfaces/authenticated-user.interface';
 import { PrismaService } from '../../prisma/prisma.service';
-import { QUEUE_EMAIL, QUEUE_NOTIFICATION } from '../../queue/queue.constants';
+import { RedisService } from '../../redis/redis.service';
+import { QUEUE_EMAIL } from '../../queue/queue.constants';
 import type { EmailJobData } from '../../queue/processors/email.processor';
-import type { NotificationJobData } from '../../queue/processors/notification.processor';
 import { PlanLimitsService } from '../billing/plan-limits.service';
 import { CreateTeamMemberDto } from './dto/create-team-member.dto';
 import { InviteTeamDto } from './dto/invite-team.dto';
@@ -24,9 +24,8 @@ export class TeamService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly planLimits: PlanLimitsService,
+    private readonly redis: RedisService,
     @InjectQueue(QUEUE_EMAIL) private readonly emailQueue: Queue<EmailJobData>,
-    @InjectQueue(QUEUE_NOTIFICATION)
-    private readonly notificationQueue: Queue<NotificationJobData>,
   ) {}
 
   async invite(actor: AuthenticatedUser, dto: InviteTeamDto) {
@@ -79,12 +78,16 @@ export class TeamService {
       payload: { inviteToken: token, clientId: actor.clientId },
     });
 
-    await this.notificationQueue.add('invite_sent', {
-      title: 'Invitation sent',
-      body: `Invite queued for ${email}`,
+    await this.redis.publishWs({
+      event: 'invite_sent',
       clientId: actor.clientId,
       userId: actor.userId,
-      meta: { email },
+      payload: {
+        title: 'Invitation sent',
+        body: `Invite queued for ${email}`,
+        event: 'invite_sent',
+        meta: { email },
+      },
     });
 
     return { invited: true, email, expiresAt };

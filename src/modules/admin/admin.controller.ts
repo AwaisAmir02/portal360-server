@@ -16,6 +16,7 @@ import { CreatePlanDto } from './dto/create-plan.dto';
 import { UpsertCmsContentDto } from './dto/upsert-cms-content.dto';
 import { UpdateAddonDto } from './dto/update-addon.dto';
 import { UpdatePlanDto } from './dto/update-plan.dto';
+import { TestNotificationsDto } from './dto/test-notifications.dto';
 
 @ApiTags('Admin')
 @ApiBearerAuth('access-token')
@@ -34,6 +35,16 @@ export class AdminController {
   @ApiOperation({ summary: 'List all users (ADMIN)' })
   users() {
     return this.adminService.listUsers();
+  }
+
+  @Post('notifications/test-broadcast')
+  @ApiOperation({
+    summary: 'Send test notifications to every active user (ADMIN)',
+    description:
+      'Publishes 5–10 Socket.IO `notification` events per user for in-app bell / OS notification testing.',
+  })
+  testNotifications(@Body() dto: TestNotificationsDto) {
+    return this.adminService.sendTestNotificationsToAllUsers(dto.countPerUser);
   }
 
   @Get('dashboard')

@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
+import { RedisService } from '../../redis/redis.service';
 import { CreateAddonDto } from './dto/create-addon.dto';
 import { CreatePlanDto } from './dto/create-plan.dto';
 import { UpsertCmsContentDto } from './dto/upsert-cms-content.dto';
@@ -8,7 +9,43 @@ import { UpdatePlanDto } from './dto/update-plan.dto';
 
 @Injectable()
 export class AdminService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly redis: RedisService,
+  ) {}
+
+  /**
+   * Sends test Socket.IO notifications (`notification` event) to every active user.
+   * Does not persist rows in `notification` table (WS-only smoke test).
+   */
+  async sendTestNotificationsToAllUsers(countPerUser?: number) {
+    const n = Math.min(15, Math.max(5, countPerUser ?? 8));
+    const users = await this.prisma.user.findMany({
+      where: { isActive: true },
+      select: { id: true, email: true },
+    });
+    let published = 0;
+    for (const u of users) {
+      for (let i = 1; i <= n; i++) {
+        await this.redis.publishWs({
+          event: 'notification',
+          userId: u.id,
+          payload: {
+            title: `Test ${i}/${n}`,
+            body: `Portal360 test ping — ${u.email}`,
+            event: 'notification',
+            meta: { test: true, index: i, total: n },
+          },
+        });
+        published += 1;
+      }
+    }
+    return {
+      users: users.length,
+      countPerUser: n,
+      published,
+    };
+  }
 
   listClients() {
     return this.prisma.client.findMany({

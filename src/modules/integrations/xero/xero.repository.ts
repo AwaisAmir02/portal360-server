@@ -2,16 +2,31 @@ import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { IntegrationsRepository } from '../integrations.repository';
 
+/**
+ * xero-node deserializes JSON to camelCase (`contactID`). Raw Xero API uses PascalCase (`ContactID`).
+ * Support both or every row is skipped and sync reports `totalUpserts: 0`.
+ */
 function extractXeroExternalId(row: Record<string, unknown>): string | null {
-  const id =
-    row.ContactID ||
-    row.AccountID ||
-    row.InvoiceID ||
-    row.BankTransactionID ||
-    row.CreditNoteID ||
-    row.PaymentID ||
-    row.ItemID;
-  return typeof id === 'string' ? id : null;
+  const candidates = [
+    row.contactID,
+    row.ContactID,
+    row.accountID,
+    row.AccountID,
+    row.invoiceID,
+    row.InvoiceID,
+    row.bankTransactionID,
+    row.BankTransactionID,
+    row.creditNoteID,
+    row.CreditNoteID,
+    row.paymentID,
+    row.PaymentID,
+    row.itemID,
+    row.ItemID,
+  ];
+  for (const id of candidates) {
+    if (typeof id === 'string' && id.trim()) return id.trim();
+  }
+  return null;
 }
 
 @Injectable()

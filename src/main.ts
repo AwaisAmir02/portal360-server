@@ -1,5 +1,5 @@
 import './load-env';
-import { Logger, ValidationPipe } from '@nestjs/common';
+import { Logger, RequestMethod, ValidationPipe } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { NestFactory } from '@nestjs/core';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
@@ -32,7 +32,16 @@ async function bootstrap() {
   }
   app.useWebSocketAdapter(wsAdapter);
 
-  app.setGlobalPrefix('api');
+  /**
+   * Xero pre-approved redirect URIs are often root paths (`/xero-callback`).
+   * Raw Express registration after `init()` runs *after* Nest's 404 — use prefix exclude + controller instead.
+   */
+  app.setGlobalPrefix('api', {
+    exclude: [
+      { path: 'xero-callback', method: RequestMethod.GET },
+      { path: 'xero/login-callback', method: RequestMethod.GET },
+    ],
+  });
   app.useGlobalPipes(
     new ValidationPipe({
       whitelist: true,
@@ -131,6 +140,7 @@ async function bootstrap() {
   });
 
   const port = config.get<number>('port', { infer: true }) ?? 3000;
+
   await app.listen(port);
 }
 

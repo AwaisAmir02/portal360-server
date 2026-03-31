@@ -2,17 +2,13 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
-  Optional,
 } from '@nestjs/common';
-import { InjectQueue } from '@nestjs/bullmq';
-import { Queue } from 'bullmq';
 import { Prisma, TaskStatus, UserRole } from '@prisma/client';
 import { RealtimeEventsService } from '../../common/services/realtime-events.service';
 import { assertNotClientPortal } from '../../common/utils/tenant-member-policy.util';
 import { AuthenticatedUser } from '../../common/interfaces/authenticated-user.interface';
 import { PrismaService } from '../../prisma/prisma.service';
-import { QUEUE_NOTIFICATION } from '../../queue/queue.constants';
-import { NotificationJobData } from '../../queue/processors/notification.processor';
+import { RedisService } from '../../redis/redis.service';
 import { CreateTaskDto } from './dto/create-task.dto';
 import { UpdateTaskDto } from './dto/update-task.dto';
 import { AddCommentDto } from './dto/add-comment.dto';
@@ -113,9 +109,7 @@ export class TasksService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly realtime: RealtimeEventsService,
-    @Optional()
-    @InjectQueue(QUEUE_NOTIFICATION)
-    private readonly notificationQueue?: Queue<NotificationJobData>,
+    private readonly redis: RedisService,
   ) {}
 
   private statsPulse(clientId: string) {
@@ -294,9 +288,19 @@ export class TasksService {
         meta: (data.meta ?? {}) as Prisma.InputJsonValue,
       },
     });
-    if (this.notificationQueue) {
-      await this.notificationQueue.add(data.event, data);
-    }
+    const wsPayload = {
+      title: data.title,
+      body: data.body,
+      event: data.event,
+      meta: data.meta ?? {},
+    };
+    /** Always publish — task notifications must not depend on a Bull worker process. */
+    await this.redis.publishWs({
+      event: data.event,
+      clientId: data.clientId,
+      userId: data.userId,
+      payload: wsPayload,
+    });
   }
 
   private async notifyUsers(
@@ -437,6 +441,7 @@ export class TasksService {
     return this.prisma.task.findMany({
       where: { AND: andParts },
       include: {
+        worksheet: { select: { id: true, name: true } },
         comments: true,
         attachments: true,
         checklistItems: true,
@@ -586,6 +591,16 @@ export class TasksService {
     if (actor.role !== UserRole.USER) {
       throw new ForbiddenException('Only USER can delete tasks');
     }
+    const deleteRecipients = this.assigneeUserIdsFromTask(task);
+    await this.notifyUsers(
+      'task_deleted',
+      'Task deleted',
+      `${task.title} was deleted`,
+      task.clientId,
+      deleteRecipients,
+      { taskId: task.id },
+      actor.userId,
+    );
     await this.prisma.task.update({
       where: { id: task.id },
       data: { isDeleted: true, deletedAt: new Date(), deletedBy: actor.userId },

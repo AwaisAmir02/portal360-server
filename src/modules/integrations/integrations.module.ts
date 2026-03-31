@@ -19,6 +19,7 @@ import { QuickbooksSyncService } from './quickbooks/quickbooks-sync.service';
 import { VerifymyController } from './verifymy/verifymy.controller';
 import { VerifymyService } from './verifymy/verifymy.service';
 import { XeroIntegrationController } from './xero/xero.controller';
+import { XeroOAuthRootController } from './xero/xero-oauth-root.controller';
 import { XeroIntegrationService } from './xero/xero-integration.service';
 import { XeroOAuthService } from './xero/xero-oauth.service';
 import { XeroRepository } from './xero/xero.repository';
@@ -27,6 +28,7 @@ import { XeroSyncService } from './xero/xero-sync.service';
 @Module({
   controllers: [
     IntegrationsController,
+    XeroOAuthRootController,
     XeroIntegrationController,
     MyobIntegrationController,
     QuickbooksIntegrationController,

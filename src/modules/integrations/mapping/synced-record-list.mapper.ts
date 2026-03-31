@@ -11,17 +11,21 @@ function xeroInvoiceSummary(
   externalId: string,
   p: Record<string, unknown>,
 ): SyncedRecordListSummary {
-  const contact = nestedRecord(p, 'Contact');
+  const contact =
+    nestedRecord(p, 'Contact') ?? nestedRecord(p, 'contact');
   const contactName = contact ? xeroContactDisplayName(contact) : undefined;
   return {
     provider: 'XERO',
     resourceType: 'Invoices',
     externalId,
-    label: pickString(p, 'InvoiceNumber') ?? externalId,
+    label:
+      pickString(p, 'InvoiceNumber') ??
+      pickString(p, 'invoiceNumber') ??
+      externalId,
     sublabel: contactName,
-    status: pickString(p, 'Status'),
-    amount: pickNumber(p, 'Total'),
-    currency: pickString(p, 'CurrencyCode'),
+    status: pickString(p, 'Status') ?? pickString(p, 'status'),
+    amount: pickNumber(p, 'Total') ?? pickNumber(p, 'total'),
+    currency: pickString(p, 'CurrencyCode') ?? pickString(p, 'currencyCode'),
   };
 }
 
@@ -34,8 +38,10 @@ function xeroContactSummary(
     resourceType: 'Contacts',
     externalId,
     label: xeroContactDisplayName(p),
-    sublabel: pickString(p, 'EmailAddress'),
-    status: pickString(p, 'ContactStatus'),
+    sublabel:
+      pickString(p, 'EmailAddress') ?? pickString(p, 'emailAddress'),
+    status:
+      pickString(p, 'ContactStatus') ?? pickString(p, 'contactStatus'),
   };
 }
 
@@ -43,14 +49,14 @@ function xeroAccountSummary(
   externalId: string,
   p: Record<string, unknown>,
 ): SyncedRecordListSummary {
-  const code = pickString(p, 'Code');
-  const name = pickString(p, 'Name') ?? 'Account';
+  const code = pickString(p, 'Code') ?? pickString(p, 'code');
+  const name = pickString(p, 'Name') ?? pickString(p, 'name') ?? 'Account';
   return {
     provider: 'XERO',
     resourceType: 'Accounts',
     externalId,
     label: code ? `${code} — ${name}` : name,
-    sublabel: pickString(p, 'Type'),
+    sublabel: pickString(p, 'Type') ?? pickString(p, 'type'),
   };
 }
 
@@ -61,18 +67,22 @@ function xeroGenericSummary(
 ): SyncedRecordListSummary {
   const label =
     pickString(p, 'Name') ||
+    pickString(p, 'name') ||
     pickString(p, 'Description') ||
+    pickString(p, 'description') ||
     pickString(p, 'ContactID') ||
+    pickString(p, 'contactID') ||
     pickString(p, 'InvoiceNumber') ||
+    pickString(p, 'invoiceNumber') ||
     externalId;
   return {
     provider: 'XERO',
     resourceType,
     externalId,
     label,
-    status: pickString(p, 'Status'),
-    amount: pickNumber(p, 'Total'),
-    currency: pickString(p, 'CurrencyCode'),
+    status: pickString(p, 'Status') ?? pickString(p, 'status'),
+    amount: pickNumber(p, 'Total') ?? pickNumber(p, 'total'),
+    currency: pickString(p, 'CurrencyCode') ?? pickString(p, 'currencyCode'),
   };
 }
 

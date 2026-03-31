@@ -1,11 +1,5 @@
-import {
-  BadRequestException,
-  Body,
-  Controller,
-  Get,
-  Post,
-  Query,
-} from '@nestjs/common';
+import { Body, Controller, Get, Post, Query, Res } from '@nestjs/common';
+import type { Response } from 'express';
 import {
   ApiBearerAuth,
   ApiBody,
@@ -20,6 +14,7 @@ import { CurrentUser } from '../../../common/decorators/current-user.decorator';
 import { Roles } from '../../../common/decorators/roles.decorator';
 import type { AuthenticatedUser } from '../../../common/interfaces/authenticated-user.interface';
 import { XeroCallbackDto } from './dto/xero-callback.dto';
+import { handleXeroOAuthBrowserCallback } from './xero-browser-callback.handler';
 import { XeroIntegrationService } from './xero-integration.service';
 
 @ApiTags('Integrations — Xero')
@@ -42,11 +37,19 @@ export class XeroIntegrationController {
   @ApiQuery({ name: 'code', required: true })
   @ApiQuery({ name: 'state', required: true })
   @ApiResponse({ status: 200, description: 'Connection stored' })
-  callbackGet(@Query('code') code?: string, @Query('state') state?: string) {
-    if (!code?.trim() || !state?.trim()) {
-      throw new BadRequestException('Missing code or state');
-    }
-    return this.xero.completeOAuth(code.trim(), state.trim());
+  async callbackGet(
+    @Res({ passthrough: false }) res: Response,
+    @Query('code') code?: string,
+    @Query('state') state?: string,
+    @Query('error') oauthError?: string,
+    @Query('error_description') oauthErrorDesc?: string,
+  ) {
+    await handleXeroOAuthBrowserCallback(res, this.xero, {
+      code,
+      state,
+      oauthError,
+      oauthErrorDesc,
+    });
   }
 
   @Public()

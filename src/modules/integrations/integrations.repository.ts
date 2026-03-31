@@ -2,6 +2,9 @@ import { Injectable } from '@nestjs/common';
 import { IntegrationProvider, Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 
+/** Avoid wrapping hundreds of upserts in one `$transaction` (default 5s interactive timeout on Neon). */
+const SYNCED_UPSERT_CONCURRENCY = 25;
+
 const CONNECTION_LIST_SELECT = {
   id: true,
   provider: true,
@@ -103,6 +106,8 @@ export class IntegrationsRepository {
 
   /**
    * Idempotent upserts for integration sync workers (batched per page).
+   * Each upsert runs in its own DB statement (no single long interactive transaction),
+   * so Prisma’s default 5s batch-tx timeout cannot expire on large contact/invoice pages.
    */
   async upsertSyncedRows(
     clientId: string,
@@ -111,7 +116,7 @@ export class IntegrationsRepository {
     rows: Array<{ externalId: string; payload: Prisma.InputJsonValue }>,
   ): Promise<number> {
     if (!rows.length) return 0;
-    const ops = rows.map((row) =>
+    const upsertOne = (row: (typeof rows)[0]) =>
       this.prisma.syncedExternalRecord.upsert({
         where: {
           clientId_provider_resourceType_externalId: {
@@ -132,10 +137,13 @@ export class IntegrationsRepository {
           payload: row.payload,
           syncedAt: new Date(),
         },
-      }),
-    );
-    await this.prisma.$transaction(ops);
-    return ops.length;
+      });
+
+    for (let i = 0; i < rows.length; i += SYNCED_UPSERT_CONCURRENCY) {
+      const slice = rows.slice(i, i + SYNCED_UPSERT_CONCURRENCY);
+      await Promise.all(slice.map((row) => upsertOne(row)));
+    }
+    return rows.length;
   }
 
   /** Connections that should be refreshed before `horizon` (typically now + 24h). */

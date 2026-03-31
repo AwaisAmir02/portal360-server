@@ -35,7 +35,10 @@ export class BillingService {
   }
 
   listAddons() {
-    return this.prisma.addOn.findMany({ orderBy: { price: 'asc' } });
+    return this.prisma.addOn.findMany({
+      where: { isActive: true },
+      orderBy: { price: 'asc' },
+    });
   }
 
   async getSubscription(actor: AuthenticatedUser) {

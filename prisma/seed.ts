@@ -1,5 +1,10 @@
 import 'dotenv/config';
-import { PrismaClient, UserRole } from '@prisma/client';
+import {
+  BillingCycle,
+  PrismaClient,
+  SubscriptionStatus,
+  UserRole,
+} from '@prisma/client';
 import { PrismaPg } from '@prisma/adapter-pg';
 import * as bcrypt from 'bcrypt';
 
@@ -9,6 +14,106 @@ if (!connectionString) {
 }
 
 const prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString }) });
+
+/**
+ * Tenant owner you can sign in with — subscription on the chosen plan (default: `free`).
+ * Env: SEED_DEMO_EMAIL, SEED_DEMO_PASSWORD, SEED_DEMO_PLAN_CODE
+ */
+async function seedDemoTenant() {
+  const demoEmail = process.env.SEED_DEMO_EMAIL ?? 'demo@portal360.local';
+  const demoPassword = process.env.SEED_DEMO_PASSWORD ?? 'Portal360Demo!';
+  const planCode = process.env.SEED_DEMO_PLAN_CODE ?? 'free';
+
+  const plan = await prisma.plan.findUnique({ where: { code: planCode } });
+  if (!plan) {
+    console.warn(`seed: plan "${planCode}" not found — skip demo tenant`);
+    return;
+  }
+
+  const passwordHash = await bcrypt.hash(demoPassword, 12);
+  const now = new Date();
+  const end = new Date(now);
+  end.setUTCMonth(end.getUTCMonth() + 1);
+
+  const subStatus =
+    plan.monthlyPrice === 0 && plan.priceCents === 0
+      ? SubscriptionStatus.ACTIVE
+      : SubscriptionStatus.TRIALING;
+
+  const existing = await prisma.user.findUnique({
+    where: { email: demoEmail },
+    include: { ownedClient: { include: { subscription: true } } },
+  });
+
+  if (existing) {
+    if (existing.role !== UserRole.USER || !existing.ownedClient) {
+      console.warn(
+        `seed: ${demoEmail} already exists but is not a USER tenant owner — skip demo update`,
+      );
+      return;
+    }
+    await prisma.subscription.update({
+      where: { clientId: existing.ownedClient.id },
+      data: {
+        planId: plan.id,
+        status: subStatus,
+        billingCycle: BillingCycle.MONTHLY,
+        startDate: now,
+        endDate: end,
+        currentPeriodStart: now,
+        currentPeriodEnd: end,
+      },
+    });
+    await prisma.user.update({
+      where: { id: existing.id },
+      data: { passwordHash },
+    });
+    console.log(
+      `Demo tenant refreshed: ${demoEmail} → plan "${planCode}" (${subStatus})`,
+    );
+    return;
+  }
+
+  await prisma.$transaction(async (tx) => {
+    const owner = await tx.user.create({
+      data: {
+        email: demoEmail,
+        passwordHash,
+        role: UserRole.USER,
+        firstName: 'Demo',
+        lastName: 'Owner',
+        profileCompleted: true,
+      },
+    });
+    const client = await tx.client.create({
+      data: {
+        name: 'Demo Workspace',
+        slug: 'demo-workspace',
+        ownerId: owner.id,
+      },
+    });
+    await tx.user.update({
+      where: { id: owner.id },
+      data: { clientId: client.id },
+    });
+    await tx.subscription.create({
+      data: {
+        clientId: client.id,
+        planId: plan.id,
+        billingCycle: BillingCycle.MONTHLY,
+        status: subStatus,
+        startDate: now,
+        endDate: end,
+        currentPeriodStart: now,
+        currentPeriodEnd: end,
+      },
+    });
+  });
+
+  console.log(
+    `Demo tenant created: ${demoEmail} / password: SEED_DEMO_PASSWORD or default "Portal360Demo!" / plan: ${planCode} (${subStatus})`,
+  );
+}
 
 async function main() {
   const plans = [
@@ -231,6 +336,12 @@ async function main() {
       unit: 'per 5 files',
       description: '$15 per 5 QuickBooks files',
     },
+    {
+      name: 'Additional Users',
+      price: 500,
+      unit: 'per user',
+      description: '$500 per additional user seat',
+    },
   ] as const;
   for (const addon of addOns) {
     await prisma.addOn.upsert({
@@ -265,7 +376,9 @@ async function main() {
     update: {},
   });
 
-  console.log('Seed complete: plans, add-ons, and platform admin.');
+  await seedDemoTenant();
+
+  console.log('Seed complete: plans, add-ons, platform admin, and demo tenant.');
   console.log(`Admin login: ${adminEmail} (password from SEED_ADMIN_PASSWORD or default in seed source)`);
 }
 

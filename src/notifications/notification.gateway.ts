@@ -49,11 +49,11 @@ export class NotificationGateway
         if (event?.startsWith('chat:')) {
           return;
         }
-        if (clientId) {
-          this.server.to(`client:${clientId}`).emit(event, payload);
-        }
+        /** User-targeted first — avoids duplicate emits when both rooms are set. */
         if (userId) {
           this.server.to(`user:${userId}`).emit(event, payload);
+        } else if (clientId) {
+          this.server.to(`client:${clientId}`).emit(event, payload);
         }
       },
     );

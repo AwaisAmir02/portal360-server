@@ -595,8 +595,9 @@ export class AuthService {
     };
     const accessSecret = this.config.getOrThrow<string>('jwt.accessSecret');
     const refreshSecret = this.config.getOrThrow<string>('jwt.refreshSecret');
+    // Keep users signed in for a longer default window unless env overrides it.
     const accessExpires =
-      this.config.get<string>('jwt.accessExpiresIn') ?? '15m';
+      this.config.get<string>('jwt.accessExpiresIn') ?? '7d';
     const refreshExpires =
       this.config.get<string>('jwt.refreshExpiresIn') ?? '7d';
     const refreshTtl = parseDurationToSeconds(refreshExpires);
