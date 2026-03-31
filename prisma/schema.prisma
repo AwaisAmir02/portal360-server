@@ -67,6 +67,13 @@ enum IntegrationProvider {
   QUICKBOOKS
 }
 
+/// PI Intelligence — map synced accounting contacts to CRM leads (or ignore).
+enum ExternalMappingStatus {
+  PENDING
+  MAPPED
+  IGNORED
+}
+
 /// Tenant / company. Created when a USER (owner) registers.
 model Client {
   id           String   @id @default(cuid())
@@ -85,11 +92,13 @@ model Client {
   cmsContents  CmsContent[]
   usages       Usage[]
   leads        CrmLead[]
+  crmContacts  CrmContact[]
   worksheets   Worksheet[]
   tasks        Task[]
   notifications Notification[]
   integrationConnections IntegrationConnection[]
   syncedExternalRecords  SyncedExternalRecord[]
+  externalContactMappings ExternalContactMapping[]
   communicationFolders   CommunicationFolder[]
   communicationFiles     CommunicationFile[]
   feedbacks              Feedback[]
@@ -185,6 +194,26 @@ model SyncedExternalRecord {
 
   @@unique([clientId, provider, resourceType, externalId])
   @@index([clientId, provider, resourceType])
+}
+
+/// Maps a synced external contact row to an internal CRM lead (Portal360 “client entity” for sales).
+model ExternalContactMapping {
+  id              String                  @id @default(cuid())
+  clientId        String
+  client          Client                  @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  provider        IntegrationProvider
+  resourceType    String
+  externalId      String
+  status          ExternalMappingStatus   @default(PENDING)
+  crmLeadId       String?
+  crmLead         CrmLead?                @relation(fields: [crmLeadId], references: [id], onDelete: SetNull)
+  notes           String?
+  createdByUserId String?
+  createdAt       DateTime                @default(now())
+  updatedAt       DateTime                @updatedAt
+
+  @@unique([clientId, provider, resourceType, externalId])
+  @@index([clientId, provider, status])
 }
 
 model TeamInvite {
@@ -306,6 +335,8 @@ model CrmLead {
   client    Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
   title     String
   status    CrmLeadStatus @default(NEW)
+  /// Order within a Kanban column (same status).
+  boardPosition Int @default(0)
   firstName  String?
   lastName   String?
   email      String?
@@ -320,12 +351,39 @@ model CrmLead {
   nextFollowUpAt  DateTime?
   lastContactedAt DateTime?
   statusHistory     Json?
+  /// Structured client/entity wizard payload (ABN, addresses, bank, custom fields, etc.).
+  extendedProfile   Json?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   @@index([clientId])
   @@index([email])
   @@index([clientId, status])
+  @@index([clientId, status, boardPosition])
+  externalContactMappings ExternalContactMapping[]
+  contacts CrmContact[]
+}
+
+/// CRM person (not the same as workspace User). Optional link to a deal/lead.
+model CrmContact {
+  id          String   @id @default(cuid())
+  clientId    String
+  client      Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  firstName   String?
+  lastName    String?
+  email       String?
+  phone       String?
+  jobTitle    String?
+  companyName String?
+  crmLeadId   String?
+  crmLead     CrmLead? @relation(fields: [crmLeadId], references: [id], onDelete: SetNull)
+  notes       String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([clientId])
+  @@index([email])
+  @@index([crmLeadId])
 }
 
 /// Shared workspace folder (communication center — legacy “folder share”).

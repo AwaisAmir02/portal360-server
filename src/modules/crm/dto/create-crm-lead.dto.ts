@@ -6,6 +6,7 @@ import {
   IsEmail,
   IsEnum,
   IsInt,
+  IsObject,
   IsOptional,
   IsString,
   MaxLength,
@@ -91,4 +92,12 @@ export class CreateCrmLeadDto {
   @IsArray()
   @IsString({ each: true })
   tags?: string[];
+
+  @ApiPropertyOptional({
+    description:
+      'Structured client/entity profile (wizard): business numbers, addresses, bank, custom fields, etc.',
+  })
+  @IsOptional()
+  @IsObject()
+  extendedProfile?: Record<string, unknown>;
 }

@@ -82,6 +82,16 @@ export class HttpExceptionFilter implements ExceptionFilter {
         status = HttpStatus.NOT_FOUND;
         message = 'Record not found';
         error = { type: 'database', code: exception.code };
+      } else if (exception.code === 'P2021' || exception.code === 'P2022') {
+        this.logger.warn(`Prisma ${exception.code}: ${exception.message}`);
+        status = HttpStatus.SERVICE_UNAVAILABLE;
+        message =
+          'Database schema is missing a required table or column. Run: npx prisma migrate deploy';
+        error = {
+          type: 'database',
+          code: exception.code,
+          meta: exception.meta,
+        };
       } else {
         this.logger.warn(`Prisma ${exception.code}: ${exception.message}`);
         status = HttpStatus.BAD_REQUEST;

@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   HttpStatus,
@@ -19,8 +20,11 @@ import { UserRole } from '@prisma/client';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
 import type { AuthenticatedUser } from '../../common/interfaces/authenticated-user.interface';
+import { CreateCrmContactDto } from './dto/create-crm-contact.dto';
 import { CreateCrmLeadDto } from './dto/create-crm-lead.dto';
 import { ListCrmLeadsQueryDto } from './dto/list-crm-leads-query.dto';
+import { ReorderCrmLeadsDto } from './dto/reorder-crm-leads.dto';
+import { UpdateCrmContactDto } from './dto/update-crm-contact.dto';
 import { UpdateCrmLeadDto } from './dto/update-crm-lead.dto';
 import { CrmService } from './crm.service';
 
@@ -86,5 +90,61 @@ export class CrmController {
     @Body() dto: UpdateCrmLeadDto,
   ) {
     return this.crmService.updateLead(user, id, dto);
+  }
+
+  @Roles(UserRole.USER)
+  @Post('leads/reorder')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Reorder leads within a Kanban column (sets status + board positions)',
+  })
+  reorderLeads(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: ReorderCrmLeadsDto,
+  ) {
+    return this.crmService.reorderLeadsInColumn(user, dto);
+  }
+
+  @Roles(UserRole.USER, UserRole.CLIENT)
+  @Get('contacts')
+  @ApiOperation({ summary: 'List CRM contacts (people), optional search q' })
+  listContacts(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query('q') q?: string,
+  ) {
+    return this.crmService.listContacts(user, q);
+  }
+
+  @Roles(UserRole.USER, UserRole.CLIENT)
+  @Post('contacts')
+  @HttpCode(HttpStatus.CREATED)
+  @ApiOperation({ summary: 'Create a CRM contact' })
+  createContact(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: CreateCrmContactDto,
+  ) {
+    return this.crmService.createContact(user, dto);
+  }
+
+  @Roles(UserRole.USER)
+  @Patch('contacts/:id')
+  @ApiOperation({ summary: 'Update a CRM contact' })
+  updateContact(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() dto: UpdateCrmContactDto,
+  ) {
+    return this.crmService.updateContact(user, id, dto);
+  }
+
+  @Roles(UserRole.USER)
+  @Delete('contacts/:id')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Delete a CRM contact' })
+  deleteContact(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+  ) {
+    return this.crmService.deleteContact(user, id);
   }
 }

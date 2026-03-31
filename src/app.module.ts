@@ -34,6 +34,7 @@ import { CommunicationModule } from './modules/communication/communication.modul
 import { DashboardModule } from './modules/dashboard/dashboard.module';
 import { FeedbackModule } from './modules/feedback/feedback.module';
 import { IntegrationsModule } from './modules/integrations/integrations.module';
+import { PiIntelligenceModule } from './modules/pi-intelligence/pi-intelligence.module';
 import { ReportsModule } from './modules/reports/reports.module';
 
 const e2eSkipQueues = process.env.E2E_SKIP_QUEUES === '1';
@@ -113,6 +114,7 @@ const queueImports: (Type<unknown> | DynamicModule)[] = e2eSkipQueues
     BillingModule,
     AdminModule,
     IntegrationsModule,
+    PiIntelligenceModule,
     CommunicationModule,
     DashboardModule,
     ReportsModule,

@@ -7,6 +7,7 @@ import {
   IsEmail,
   IsEnum,
   IsInt,
+  IsObject,
   IsOptional,
   IsString,
   MaxLength,
@@ -108,4 +109,19 @@ export class UpdateCrmLeadDto {
   @IsOptional()
   @IsDateString()
   lastContactedAt?: string;
+
+  @ApiPropertyOptional({
+    description: 'Kanban order within the same status column (0 = top)',
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  boardPosition?: number;
+
+  @ApiPropertyOptional({
+    description: 'Replace structured client/entity profile (JSON)',
+  })
+  @IsOptional()
+  @IsObject()
+  extendedProfile?: Record<string, unknown>;
 }
