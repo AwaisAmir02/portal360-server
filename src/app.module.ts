@@ -36,6 +36,7 @@ import { FeedbackModule } from './modules/feedback/feedback.module';
 import { IntegrationsModule } from './modules/integrations/integrations.module';
 import { PiIntelligenceModule } from './modules/pi-intelligence/pi-intelligence.module';
 import { ReportsModule } from './modules/reports/reports.module';
+import { ESignModule } from './modules/signature/esign.module'
 
 const e2eSkipQueues = process.env.E2E_SKIP_QUEUES === '1';
 
@@ -119,6 +120,7 @@ const queueImports: (Type<unknown> | DynamicModule)[] = e2eSkipQueues
     DashboardModule,
     ReportsModule,
     FeedbackModule,
+    ESignModule,
   ],
   controllers: [AppController],
   providers: [

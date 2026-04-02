@@ -74,6 +74,46 @@ enum ExternalMappingStatus {
   IGNORED
 }
 
+enum ESignDocumentStatus {
+  DRAFT
+  SENT
+  IN_PROGRESS
+  COMPLETED
+  DECLINED
+  EXPIRED
+  VOIDED
+}
+
+enum ESignFieldType {
+  SIGNATURE
+  INITIALS
+  DATE
+  TEXT
+  CHECKBOX
+}
+
+enum ESignSignerStatus {
+  PENDING
+  VIEWED
+  SIGNED
+  DECLINED
+  EXPIRED
+}
+
+enum ESignAuditAction {
+  DOCUMENT_CREATED
+  DOCUMENT_SENT
+  DOCUMENT_VIEWED
+  FIELD_SIGNED
+  DOCUMENT_SIGNED
+  DOCUMENT_DECLINED
+  DOCUMENT_COMPLETED
+  DOCUMENT_EXPIRED
+  REMINDER_SENT
+  DOCUMENT_VOIDED
+  NEXT_SIGNER_INVITED
+}
+
 /// Tenant / company. Created when a USER (owner) registers.
 model Client {
   id           String   @id @default(cuid())
@@ -103,6 +143,7 @@ model Client {
   communicationFiles     CommunicationFile[]
   feedbacks              Feedback[]
   tenantChatMessages     TenantChatMessage[]
+  eSignDocuments         ESignDocument[]
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 }
@@ -146,6 +187,8 @@ model User {
   foldersCreated     CommunicationFolder[]       @relation("FolderCreator")
   folderMemberships  CommunicationFolderMember[] @relation("FolderMemberUser")
   communicationFiles CommunicationFile[]       @relation("CommunicationFileUploader")
+  eSignDocumentsCreated ESignDocument[] @relation("ESignCreatedBy")
+  eSignDocumentsVoided  ESignDocument[] @relation("ESignVoidedBy")
   feedbacks          Feedback[]
   tenantChatMessages TenantChatMessage[]
   createdAt        DateTime  @default(now())
@@ -715,3 +758,128 @@ model TenantChatMessage {
 
   @@index([clientId, roomKey, createdAt])
 }
+
+model ESignDocument {
+  id                    String                @id @default(cuid())
+  documentId            String                @unique @default(cuid())
+  title                 String
+  description           String?               @default("")
+  status                ESignDocumentStatus   @default(DRAFT)
+
+  createdById           String
+  createdBy             User                  @relation("ESignCreatedBy", fields: [createdById], references: [id], onDelete: Cascade)
+  clientId              String
+  client                Client                @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  originalPdfBlobName   String?
+  originalPdfSize       Int?
+  signedPdfBlobName     String?
+  signedPdfGeneratedAt  DateTime?
+
+  signingOrder          Boolean               @default(false)
+  expiresAt             DateTime?
+  reminderDays          Int                   @default(3)
+  lastReminderSent      DateTime?
+  completedAt           DateTime?
+  voidedAt              DateTime?
+  voidedById            String?
+  voidedBy              User?                 @relation("ESignVoidedBy", fields: [voidedById], references: [id], onDelete: SetNull)
+  voidReason            String?
+
+  isDeleted             Boolean               @default(false)
+  deletedAt             DateTime?
+
+  fields                ESignField[]
+  signers               ESignSigner[]
+  auditTrail            ESignAuditEvent[]
+
+  createdAt             DateTime              @default(now())
+  updatedAt             DateTime              @updatedAt
+
+  @@index([createdById, status])
+  @@index([clientId])
+}
+
+model ESignField {
+  id          String          @id @default(cuid())
+  fieldId     String          @unique @default(cuid())
+  label       String
+  type        ESignFieldType  @default(SIGNATURE)
+  required    Boolean         @default(true)
+  assignedTo  String?         // signer email
+
+  // position
+  page        Int             @default(1)
+  x           Float?
+  y           Float?
+  width       Float?
+  height      Float?
+
+  documentId  String
+  document    ESignDocument   @relation(fields: [documentId], references: [id], onDelete: Cascade)
+
+  @@index([documentId])
+}
+
+model ESignSigner {
+  id            String            @id @default(cuid())
+  name          String
+  email         String
+  role          String            @default("signer")
+  order         Int               @default(1)
+  status        ESignSignerStatus @default(PENDING)
+  token         String            @unique @default(cuid())
+  tokenExpiry   DateTime?
+
+  signedAt      DateTime?
+  viewedAt      DateTime?
+  declinedAt    DateTime?
+  declineReason String?
+  ipAddress     String?
+  userAgent     String?
+
+  documentId    String
+  document      ESignDocument     @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  completedFields ESignCompletedField[]
+
+  createdAt     DateTime          @default(now())
+  updatedAt     DateTime          @updatedAt
+
+  @@index([documentId])
+  @@index([token])
+  @@index([email])
+}
+
+model ESignCompletedField {
+  id                String      @id @default(cuid())
+  fieldId           String
+  type              String
+  value             String?     @default("")
+  signatureDataUrl  String?     @default("")
+  page              Int?
+  x                 Float?
+  y                 Float?
+  width             Float?
+  height            Float?
+  appliedAt         DateTime    @default(now())
+
+  signerId          String
+  signer            ESignSigner @relation(fields: [signerId], references: [id], onDelete: Cascade)
+
+  @@index([signerId])
+}
+
+model ESignAuditEvent {
+  id         String           @id @default(cuid())
+  action     ESignAuditAction
+  actor      String?
+  actorIp    String?
+  details    String?
+  timestamp  DateTime         @default(now())
+
+  documentId String
+  document   ESignDocument    @relation(fields: [documentId], references: [id], onDelete: Cascade)
+
+  @@index([documentId, timestamp])
+}
+
