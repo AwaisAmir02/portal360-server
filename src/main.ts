@@ -78,6 +78,14 @@ async function bootstrap() {
     allowedHeaders: ['Authorization', 'Content-Type'],
   });
 
+  /** Public base URL for OpenAPI “Servers” (Try it out). Override in Azure: API_PUBLIC_URL */
+  const apiPublicUrl =
+    process.env.API_PUBLIC_URL?.trim().replace(/\/$/, '') ||
+    'https://portal360v2backend-chhyc3dccdcug6d9.australiaeast-01.azurewebsites.net';
+  const localSwaggerPort =
+    process.env.SWAGGER_LOCAL_PORT?.trim() ||
+    (config.get<number>('port', { infer: true }) ?? 3000);
+
   const swaggerConfig = new DocumentBuilder()
     .setTitle('Portal360 API')
     .setDescription(
@@ -127,9 +135,25 @@ async function bootstrap() {
     .addTag('Integrations — VerifyMy', 'VerifyMy configuration status')
     .addTag('Chat', 'Tenant chat history & posts')
     .addTag('Health', 'Operations & probes')
+    .addTag('CRM V2', 'Entities, contacts, ownership (v2 pipeline)')
+    .addTag('CRM Activities V2', 'Activities & tasks (v2)')
+    .addTag('CRM Settings V2', 'Custom fields & field protection (v2)')
+    .addTag('PI Intelligence', 'External accounting → CRM mapping')
+    .addTag('Reports', 'Exports & reporting')
+    .addTag('Calls', 'Portal call logs')
+    .addTag('Tasks', 'Work items & recurring jobs')
+    .addTag('Worksheets', 'Structured worksheets')
+    .addTag('Integrations — Gmail', 'Gmail OAuth & send')
+    .addTag('Integrations — Outlook / Microsoft 365', 'Outlook OAuth & send')
+    .addTag('Integrations — Email inbox', 'Unified inbox')
+    .addTag('Integrations — Email send', 'Send via connected mailbox')
+    .addServer(apiPublicUrl, 'Azure (production)')
+    .addServer(`http://127.0.0.1:${localSwaggerPort}`, 'Local API')
     .build();
 
-  const document = SwaggerModule.createDocument(app, swaggerConfig);
+  const document = SwaggerModule.createDocument(app, swaggerConfig, {
+    deepScanRoutes: true,
+  });
 
   // Also serve the OpenAPI JSON at stable URLs (useful for clients that
   // expect `.../docs/swagger.json` rather than reading it only from Swagger UI).
