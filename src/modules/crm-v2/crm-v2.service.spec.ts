@@ -11,9 +11,24 @@ describe('CrmV2Service', () => {
       service.addClientWizard(
         { userId: 'u1', clientId: 'c1', role: 'USER' as any, email: 'a@a.com' },
         {
-          entity: { entityName: 'A', entityType: 'COMPANY' as any },
-          contacts: [{ firstName: 'John' }],
-          ownerships: [{ ownerType: 'CONTACT' as any, ownerId: 'x', percentage: 120 }],
+          entity: {
+            entityName: 'A',
+            entityType: 'COMPANY' as any,
+            companyCategory: 'General',
+            email: 'entity@example.com',
+          },
+          contacts: [
+            {
+              firstName: 'John',
+              lastName: 'Doe',
+              email: 'john@example.com',
+              phone: '0400000000',
+              role: 'Director' as any,
+            },
+          ],
+          ownerships: [
+            { ownerType: 'CONTACT' as any, ownerId: 'x', ownershipPercentage: 120 },
+          ],
         },
       ),
     ).rejects.toBeInstanceOf(BadRequestException);

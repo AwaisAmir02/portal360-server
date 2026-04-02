@@ -17,7 +17,11 @@ export class RedisIoAdapter extends IoAdapter {
   }
 
   async connectToRedis(url: string): Promise<void> {
-    const pubClient = createClient({ url });
+    const useTls = url.startsWith('rediss://');
+    const pubClient = createClient({
+      url,
+      socket: useTls ? { tls: true, rejectUnauthorized: true } : undefined,
+    });
     const subClient = pubClient.duplicate();
     await Promise.all([pubClient.connect(), subClient.connect()]);
     this.redisAdapter = createAdapter(pubClient, subClient);

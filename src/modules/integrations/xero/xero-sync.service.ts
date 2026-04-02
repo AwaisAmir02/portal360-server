@@ -75,9 +75,8 @@ export class XeroSyncService {
       clientSecret:
         this.config.get<string>('integrations.xero.clientSecret')?.trim() ?? '',
       redirectUris: [
-        this.config.get<string>('integrations.xero.redirectUri')?.trim() ??
-          'http://localhost:4000/api/integrations/xero/callback',
-      ],
+        this.config.get<string>('integrations.xero.redirectUri')?.trim() ?? '',
+      ].filter(Boolean),
       scopes: (process.env.XERO_SCOPES?.trim() || DEFAULT_SCOPES).split(' '),
     });
     await xeroClient.initialize();

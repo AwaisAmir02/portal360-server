@@ -2,34 +2,27 @@ import { Controller, Get } from '@nestjs/common';
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { SkipThrottle } from '@nestjs/throttler';
 import { Public } from './common/decorators/public.decorator';
+import { HealthService } from './health/health.service';
 
 @ApiTags('Health')
 @Controller()
 export class AppController {
+  constructor(private readonly healthService: HealthService) {}
+
   @Public()
   @SkipThrottle()
   @Get('health')
-  @ApiOperation({ summary: 'Liveness probe' })
+  @ApiOperation({
+    summary: 'Readiness probe (PostgreSQL + Redis)',
+    description:
+      'Returns 200 when DB and Redis are reachable; 503 if degraded. Use for Azure App Service health checks.',
+  })
   @ApiResponse({
     status: 200,
-    description: 'Service is up',
-    schema: {
-      example: {
-        success: true,
-        message: 'Success',
-        data: {
-          status: 'ok',
-          service: 'portal360-backend',
-          timestamp: '2025-01-01T00:00:00.000Z',
-        },
-      },
-    },
+    description: 'All checks passed',
   })
+  @ApiResponse({ status: 503, description: 'Database or Redis unavailable' })
   health() {
-    return {
-      status: 'ok',
-      service: 'portal360-backend',
-      timestamp: new Date().toISOString(),
-    };
+    return this.healthService.getDetailedHealth();
   }
 }

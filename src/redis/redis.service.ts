@@ -1,7 +1,13 @@
-import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
+import {
+  Injectable,
+  Logger,
+  OnModuleDestroy,
+  OnModuleInit,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { RedisOptions } from 'ioredis';
 import Redis from 'ioredis';
+import { ioredisTlsOptionsFromUrl } from '../config/redis-connection.util';
 import { REDIS_CHANNEL_WS } from '../common/constants/redis.constants';
 
 export type Portal360WsMessage = {
@@ -17,6 +23,7 @@ function createRedisClient(connection: string | RedisOptions): Redis {
       lazyConnect: true,
       maxRetriesPerRequest: null,
       enableReadyCheck: true,
+      ...ioredisTlsOptionsFromUrl(connection),
     });
   }
   return new Redis({
@@ -28,7 +35,7 @@ function createRedisClient(connection: string | RedisOptions): Redis {
 }
 
 @Injectable()
-export class RedisService implements OnModuleDestroy {
+export class RedisService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(RedisService.name);
   readonly client: Redis;
   private readonly subscriber: Redis;
@@ -64,6 +71,22 @@ export class RedisService implements OnModuleDestroy {
     this.subscriber.on('error', (e) =>
       this.logger.warn(`Redis subscriber error: ${e.message}`),
     );
+  }
+
+  async onModuleInit(): Promise<void> {
+    if (process.env.E2E_SKIP_REDIS_CONNECT === '1') {
+      this.logger.log('Redis: connect skipped (E2E_SKIP_REDIS_CONNECT=1)');
+      return;
+    }
+    try {
+      await Promise.all([this.client.ping(), this.subscriber.ping()]);
+      this.logger.log('Redis connected');
+    } catch (e) {
+      this.logger.error(
+        `Redis connection failed: ${e instanceof Error ? e.message : String(e)}`,
+      );
+      throw e;
+    }
   }
 
   async onModuleDestroy(): Promise<void> {

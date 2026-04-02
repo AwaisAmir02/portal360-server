@@ -8,8 +8,10 @@ import type { RedisOptions } from 'ioredis';
 import { WinstonModule } from 'nest-winston';
 import * as winston from 'winston';
 import { AppController } from './app.controller';
+import { HealthService } from './health/health.service';
 import configuration from './config/configuration';
 import { validateEnv } from './config/env.validation';
+import { bullMqConnectionFromResolved } from './config/redis-connection.util';
 import { HttpExceptionFilter } from './common/filters/http-exception.filter';
 import { JwtAuthGuard } from './common/guards/jwt-auth.guard';
 import { RolesGuard } from './common/guards/roles.guard';
@@ -54,7 +56,7 @@ const queueImports: (Type<unknown> | DynamicModule)[] = e2eSkipQueues
             'redis.connection',
           );
           return {
-            connection: typeof conn === 'string' ? { url: conn } : conn,
+            connection: bullMqConnectionFromResolved(conn),
           };
         },
       }),
@@ -130,6 +132,7 @@ const queueImports: (Type<unknown> | DynamicModule)[] = e2eSkipQueues
   ],
   controllers: [AppController],
   providers: [
+    HealthService,
     { provide: APP_FILTER, useClass: HttpExceptionFilter },
     { provide: APP_INTERCEPTOR, useClass: RequestLoggingInterceptor },
     { provide: APP_INTERCEPTOR, useClass: TransformResponseInterceptor },

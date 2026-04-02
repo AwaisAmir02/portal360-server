@@ -10,6 +10,7 @@ import { RedisIoAdapter } from './redis/redis-io.adapter';
 async function bootstrap() {
   const app = await NestFactory.create(AppModule, { bufferLogs: true });
   app.useLogger(app.get(WINSTON_MODULE_NEST_PROVIDER));
+  app.enableShutdownHooks();
 
   const config = app.get(ConfigService);
   const redisConn = config.get<string | Record<string, unknown>>(
@@ -38,6 +39,7 @@ async function bootstrap() {
    */
   app.setGlobalPrefix('api', {
     exclude: [
+      { path: 'health', method: RequestMethod.GET },
       { path: 'xero-callback', method: RequestMethod.GET },
       { path: 'xero/login-callback', method: RequestMethod.GET },
     ],
@@ -53,11 +55,24 @@ async function bootstrap() {
 
   // Enable CORS for browser calls from the frontend dev server (e.g. :3000).
   // Fixes: `No 'Access-Control-Allow-Origin' header ... blocked by CORS policy`.
-  const corsOrigin =
-    process.env.CORS_ORIGIN?.trim() ||
-    'http://localhost:3000,http://127.0.0.1:3000';
+  const isProd = process.env.NODE_ENV === 'production';
+  const corsOriginEnv = process.env.CORS_ORIGIN?.trim();
+  const devOrigins = [
+    'http://localhost:3000',
+    'http://127.0.0.1:3000',
+  ];
+  const corsLogger = new Logger('Bootstrap');
+  if (isProd && !corsOriginEnv) {
+    corsLogger.warn(
+      'CORS_ORIGIN is unset — browser cross-origin API calls may fail until you set it to your frontend URL(s).',
+    );
+  }
   app.enableCors({
-    origin: corsOrigin.split(',').map((s) => s.trim()),
+    origin: corsOriginEnv
+      ? corsOriginEnv.split(',').map((s) => s.trim())
+      : isProd
+        ? false
+        : devOrigins,
     credentials: true,
     methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Authorization', 'Content-Type'],
@@ -136,9 +151,17 @@ async function bootstrap() {
     },
   });
 
-  const port = config.get<number>('port', { infer: true }) ?? 3000;
+  /** Azure App Service injects `PORT`; fallback matches `configuration` / `process.env.PORT`. */
+  const port =
+    Number.parseInt(process.env.PORT ?? '', 10) ||
+    config.get<number>('port', { infer: true }) ||
+    3000;
 
-  await app.listen(port);
+  await app.listen(port, '0.0.0.0');
+  const bootLogger = new Logger('Bootstrap');
+  bootLogger.log(
+    `Application listening on 0.0.0.0:${port} (NODE_ENV=${process.env.NODE_ENV ?? 'development'})`,
+  );
 }
 
 bootstrap().catch((err: unknown) => {

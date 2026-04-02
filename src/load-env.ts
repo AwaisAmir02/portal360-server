@@ -1,9 +1,18 @@
 /**
- * Load `.env` / `.env.local` with override so project files win over a stale
- * `DATABASE_URL` already set in the shell (e.g. old Prisma / IDE defaults).
+ * Optional local `.env` / `.env.local` for development only.
+ * Azure App Service and containers inject `process.env` — no file required in production.
  */
-import { config } from 'dotenv';
+import { existsSync } from 'fs';
 import { resolve } from 'path';
+import { config } from 'dotenv';
 
-config({ path: resolve(process.cwd(), '.env'), override: true });
-config({ path: resolve(process.cwd(), '.env.local'), override: true });
+if (process.env.NODE_ENV !== 'production') {
+  const envPath = resolve(process.cwd(), '.env');
+  const localPath = resolve(process.cwd(), '.env.local');
+  if (existsSync(envPath)) {
+    config({ path: envPath, override: true });
+  }
+  if (existsSync(localPath)) {
+    config({ path: localPath, override: true });
+  }
+}

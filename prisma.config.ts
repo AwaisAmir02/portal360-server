@@ -1,14 +1,21 @@
 /**
  * Prisma 7+: connection URL lives here (not in schema.prisma — see prisma/schema.prisma).
- * Loads `.env` from project root so CLI (migrate, generate, seed) sees DATABASE_URL.
+ * Optional `.env` in development; CI/Azure use `DATABASE_URL` from the environment.
  */
+import { existsSync } from 'fs';
 import path from 'path';
 import dotenv from 'dotenv';
 
-// `override: true` so `.env` wins over a stale `DATABASE_URL` in the shell (e.g. old
-// `db.prisma.io` from another tool). `.env.local` loaded second so it can override `.env`.
-dotenv.config({ path: path.resolve(process.cwd(), '.env'), override: true });
-dotenv.config({ path: path.resolve(process.cwd(), '.env.local'), override: true });
+if (process.env.NODE_ENV !== 'production') {
+  const envPath = path.resolve(process.cwd(), '.env');
+  const localPath = path.resolve(process.cwd(), '.env.local');
+  if (existsSync(envPath)) {
+    dotenv.config({ path: envPath, override: true });
+  }
+  if (existsSync(localPath)) {
+    dotenv.config({ path: localPath, override: true });
+  }
+}
 
 import { defineConfig, env } from 'prisma/config';
 

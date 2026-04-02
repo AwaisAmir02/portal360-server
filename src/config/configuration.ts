@@ -24,9 +24,7 @@ export default () => {
     },
     auth: {
       googleClientId: process.env.GOOGLE_CLIENT_ID ?? '',
-      resetPasswordBaseUrl:
-        process.env.RESET_PASSWORD_BASE_URL ??
-        'https://yourdomain.com/reset-password',
+      resetPasswordBaseUrl: process.env.RESET_PASSWORD_BASE_URL ?? '',
     },
     log: {
       level: process.env.LOG_LEVEL ?? 'info',
