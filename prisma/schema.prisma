@@ -60,11 +60,75 @@ enum CrmLeadStatus {
   CLOSED_LOST
 }
 
+/// Dynamic CRM custom field value types.
+enum CrmCustomFieldType {
+  TEXT
+  NUMBER
+  BOOLEAN
+  DROPDOWN
+}
+
+/// Which CRM resource a custom field attaches to.
+enum CrmCustomFieldResourceType {
+  LEAD
+  CONTACT
+  CLIENT
+}
+
+enum CrmEntityTypeV2 {
+  COMPANY
+  INDIVIDUAL
+  TRUST
+}
+
+enum CrmEntityStatusV2 {
+  ACTIVE
+  INACTIVE
+}
+
+enum CrmBasFrequencyV2 {
+  MONTHLY
+  QUARTERLY
+  ANNUALLY
+}
+
+enum CrmOwnershipOwnerTypeV2 {
+  CONTACT
+  ENTITY
+}
+
+enum CrmActivityTypeV2 {
+  TASK
+  MEETING
+  NOTE
+  EMAIL_LOG
+}
+
+enum CrmActivityStatusV2 {
+  OPEN
+  COMPLETED
+  CANCELED
+}
+
+enum CrmCustomFieldAttachToV2 {
+  ENTITY
+  CONTACT
+}
+
+enum CrmCustomFieldTypeV2 {
+  TEXT
+  NUMBER
+  DROPDOWN
+  BOOLEAN
+}
+
 /// Accounting / integration providers (one row per client per provider).
 enum IntegrationProvider {
   XERO
   MYOB
   QUICKBOOKS
+  GMAIL
+  OUTLOOK
 }
 
 /// PI Intelligence — map synced accounting contacts to CRM leads (or ignore).
@@ -103,6 +167,18 @@ model Client {
   communicationFiles     CommunicationFile[]
   feedbacks              Feedback[]
   tenantChatMessages     TenantChatMessage[]
+  crmCustomFieldDefinitions CrmCustomFieldDefinition[]
+  crmCustomFieldValues      CrmCustomFieldValue[]
+  crmV2Entities             CrmEntityV2[]
+  crmV2Contacts             CrmContactV2[]
+  crmV2Ownerships           CrmOwnershipV2[]
+  crmV2Activities           CrmActivityV2[]
+  crmV2CustomFields         CrmCustomFieldV2[]
+  crmV2CustomFieldValues    CrmCustomFieldValueV2[]
+  crmV2SavedFilters         CrmSavedFilterV2[]
+  crmV2FieldPolicies        CrmFieldProtectionPolicyV2[]
+  crmV2FieldRevealAudits    CrmFieldRevealAuditV2[]
+  portalCallLogs           PortalCallLog[]
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 }
@@ -148,6 +224,11 @@ model User {
   communicationFiles CommunicationFile[]       @relation("CommunicationFileUploader")
   feedbacks          Feedback[]
   tenantChatMessages TenantChatMessage[]
+  crmV2EntitiesCreated       CrmEntityV2[] @relation("CrmV2EntityCreator")
+  crmV2ContactsCreated       CrmContactV2[] @relation("CrmV2ContactCreator")
+  crmV2ActivitiesCreated     CrmActivityV2[] @relation("CrmV2ActivityCreator")
+  crmV2FieldRevealAudits     CrmFieldRevealAuditV2[]
+  portalCallLogs             PortalCallLog[]
   createdAt        DateTime  @default(now())
   updatedAt        DateTime  @updatedAt
 
@@ -337,6 +418,12 @@ model CrmLead {
   status    CrmLeadStatus @default(NEW)
   /// Order within a Kanban column (same status).
   boardPosition Int @default(0)
+  /// When true, treated as a draft in multi-step flows.
+  isDraft   Boolean @default(false)
+  /// Optional parent lead for hierarchy (e.g. child entities under a group).
+  parentLeadId String?
+  parentLead   CrmLead? @relation("CrmLeadParent", fields: [parentLeadId], references: [id])
+  childLeads   CrmLead[] @relation("CrmLeadParent")
   firstName  String?
   lastName   String?
   email      String?
@@ -362,6 +449,7 @@ model CrmLead {
   @@index([clientId, status, boardPosition])
   externalContactMappings ExternalContactMapping[]
   contacts CrmContact[]
+  customFieldValues CrmCustomFieldValue[]
 }
 
 /// CRM person (not the same as workspace User). Optional link to a deal/lead.
@@ -384,6 +472,54 @@ model CrmContact {
   @@index([clientId])
   @@index([email])
   @@index([crmLeadId])
+  customFieldValues CrmCustomFieldValue[]
+}
+
+/// Per-tenant CRM custom field definition (e.g. \"Industry segment\", \"Group\", etc.).
+model CrmCustomFieldDefinition {
+  id          String                    @id @default(cuid())
+  clientId    String
+  client      Client                    @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  resourceType CrmCustomFieldResourceType
+  /// Stable key used in APIs and expressions; unique per client + resourceType.
+  name        String
+  /// Human-friendly label shown in UI.
+  label       String
+  type        CrmCustomFieldType
+  /// Optional configuration (e.g. dropdown options, validation rules).
+  options     Json?
+  isActive    Boolean                   @default(true)
+  createdAt   DateTime                  @default(now())
+  updatedAt   DateTime                  @updatedAt
+  values      CrmCustomFieldValue[]
+
+  @@unique([clientId, resourceType, name])
+  @@index([clientId, resourceType])
+}
+
+/// Concrete value for a custom field, attached to one CRM record (lead/contact/client).
+model CrmCustomFieldValue {
+  id        String   @id @default(cuid())
+  clientId  String
+  client    Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  fieldId   String
+  field     CrmCustomFieldDefinition @relation(fields: [fieldId], references: [id], onDelete: Cascade)
+  /// Only one of these resource foreign keys should be set for a given row.
+  leadId    String?
+  lead      CrmLead? @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  contactId String?
+  contact   CrmContact? @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  /// Reserved for future entity/client-level attachment.
+  clientEntityId String?
+  valueString    String?
+  valueNumber    Float?
+  valueBoolean   Boolean?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([clientId, fieldId])
+  @@index([leadId])
+  @@index([contactId])
 }
 
 /// Shared workspace folder (communication center — legacy “folder share”).
@@ -714,4 +850,285 @@ model TenantChatMessage {
   createdAt DateTime @default(now())
 
   @@index([clientId, roomKey, createdAt])
+}
+
+model CrmEntityV2 {
+  id                    String            @id @default(cuid())
+  clientId              String
+  client                Client            @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  entityName            String
+  tradingName           String?
+  entityType            CrmEntityTypeV2
+  companyCategory       String?
+  email                 String?
+  phone                 String?
+  currency              String            @default("AUD")
+  description           String?
+  status                CrmEntityStatusV2 @default(ACTIVE)
+  abn                   String?
+  acn                   String?
+  tfn                   String?
+  payg                  String?
+  incorporationDate     DateTime?
+  street                String?
+  suburb                String?
+  state                 String?
+  postcode              String?
+  country               String            @default("Australia")
+  financialYearStart    DateTime?
+  financialYearEnd      DateTime?
+  financialYearType     String?           @default("Standard (1 Jul – 30 Jun)")
+  bankName              String?
+  accountName           String?
+  bsb                   String?
+  accountNumber         String?
+  basEnabled            Boolean           @default(false)
+  basFrequency          CrmBasFrequencyV2?
+  basRegistrationDate   DateTime?
+  asicRegistrationDate  DateTime?
+  asicLastRenewalDate   DateTime?
+  asicNextRenewalDate   DateTime?
+  asicRenewalDate       DateTime?
+  payrollEnabled        Boolean           @default(false)
+  payrollState          String?
+  payrollNumber         String?
+  workcoverEnabled      Boolean           @default(false)
+  workcoverState        String?
+  workcoverPolicyNumber String?
+  payrollTaxState       String?
+  payrollTaxNumber      String?
+  workCoverState        String?
+  workCoverPolicyNumber String?
+  shareClass            String?
+  totalShares           Int?
+  paidUpValue           Decimal?          @db.Decimal(18, 2)
+  parentEntityId        String?
+  parentEntity          CrmEntityV2?      @relation("CrmV2EntityHierarchy", fields: [parentEntityId], references: [id], onDelete: SetNull)
+  childEntities         CrmEntityV2[]     @relation("CrmV2EntityHierarchy")
+  createdById           String
+  tenantId              String?
+  createdBy             User              @relation("CrmV2EntityCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  contacts              CrmContactV2[]
+  ownerships            CrmOwnershipV2[]
+  ownedEntityLinks      CrmOwnershipV2[]    @relation("CrmV2OwnerEntity")
+  activities            CrmActivityV2[]
+  customFieldValues     CrmCustomFieldValueV2[]
+  createdAt             DateTime          @default(now())
+  updatedAt             DateTime          @updatedAt
+
+  @@index([clientId, status, updatedAt])
+  @@index([clientId, entityName])
+  @@index([clientId, parentEntityId])
+  @@index([abn])
+  @@index([acn])
+}
+
+model CrmContactV2 {
+  id               String      @id @default(cuid())
+  clientId         String
+  client           Client      @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  entityId         String
+  entity           CrmEntityV2 @relation(fields: [entityId], references: [id], onDelete: Cascade)
+  firstName        String
+  lastName         String
+  email            String
+  phone            String
+  role             String?
+  tfn              String?
+  din              String?
+  isPrimaryContact Boolean     @default(false)
+  hasPortalAccess  Boolean     @default(false)
+  portalPassword   String?
+  createdById      String
+  createdBy        User        @relation("CrmV2ContactCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  activities       CrmActivityV2[]
+  ownerships       CrmOwnershipV2[] @relation("CrmV2ContactOwnership")
+  customFieldValues CrmCustomFieldValueV2[]
+  createdAt        DateTime    @default(now())
+  updatedAt        DateTime    @updatedAt
+
+  @@index([clientId, entityId, isPrimaryContact])
+  @@index([clientId, email])
+}
+
+model CrmOwnershipV2 {
+  id              String                  @id @default(cuid())
+  clientId        String
+  client          Client                  @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  entityId        String
+  entity          CrmEntityV2             @relation(fields: [entityId], references: [id], onDelete: Cascade)
+  ownerType       CrmOwnershipOwnerTypeV2
+  ownerContactId  String?
+  ownerContact    CrmContactV2?           @relation("CrmV2ContactOwnership", fields: [ownerContactId], references: [id], onDelete: SetNull)
+  ownerEntityId   String?
+  ownerEntity     CrmEntityV2?            @relation("CrmV2OwnerEntity", fields: [ownerEntityId], references: [id], onDelete: SetNull)
+  ownershipPercentage Decimal?            @db.Decimal(5, 2)
+  percentage      Decimal?                @db.Decimal(5, 2)
+  shares          Int?
+  shareClass      String?
+  createdAt       DateTime                @default(now())
+  updatedAt       DateTime                @updatedAt
+
+  @@index([clientId, entityId])
+  @@index([clientId, ownerType, ownerContactId])
+  @@index([clientId, ownerType, ownerEntityId])
+}
+
+model CrmActivityV2 {
+  id            String              @id @default(cuid())
+  clientId      String
+  client        Client              @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  entityId      String
+  entity        CrmEntityV2         @relation(fields: [entityId], references: [id], onDelete: Cascade)
+  contactId     String?
+  contact       CrmContactV2?       @relation(fields: [contactId], references: [id], onDelete: SetNull)
+  type          CrmActivityTypeV2
+  title         String
+  description   String?
+  dueDate       DateTime?
+  notes         String?
+  meetingDate   DateTime?
+  subject       String?
+  body          String?
+  content       String?
+  status        CrmActivityStatusV2 @default(OPEN)
+  happenedAt    DateTime            @default(now())
+  metadata      Json?
+  createdById   String
+  createdBy     User                @relation("CrmV2ActivityCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  createdAt     DateTime            @default(now())
+  updatedAt     DateTime            @updatedAt
+
+  @@index([clientId, entityId, happenedAt])
+  @@index([clientId, entityId, type])
+  @@index([clientId, contactId])
+}
+
+model CrmCustomFieldV2 {
+  id          String                 @id @default(cuid())
+  clientId    String
+  client      Client                 @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  attachTo    CrmCustomFieldAttachToV2
+  appliesTo   CrmCustomFieldAttachToV2?
+  name        String
+  label       String
+  type        CrmCustomFieldTypeV2
+  options     Json?
+  isMasked    Boolean                @default(false)
+  isRequired  Boolean                @default(false)
+  isActive    Boolean                @default(true)
+  values      CrmCustomFieldValueV2[]
+  createdAt   DateTime               @default(now())
+  updatedAt   DateTime               @updatedAt
+
+  @@unique([clientId, attachTo, name])
+  @@index([clientId, attachTo, isActive])
+}
+
+model CrmCustomFieldValueV2 {
+  id           String         @id @default(cuid())
+  clientId     String
+  client       Client         @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  fieldId      String
+  field        CrmCustomFieldV2 @relation(fields: [fieldId], references: [id], onDelete: Cascade)
+  entityId     String?
+  entity       CrmEntityV2?   @relation(fields: [entityId], references: [id], onDelete: Cascade)
+  contactId    String?
+  contact      CrmContactV2?  @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  valueString  String?
+  valueNumber  Float?
+  valueBoolean Boolean?
+  value        String?
+  valueJson    Json?
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+
+  @@index([clientId, fieldId])
+  @@index([clientId, entityId])
+  @@index([clientId, contactId])
+}
+
+model CrmSavedFilterV2 {
+  id         String                 @id @default(cuid())
+  clientId   String
+  client     Client                 @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  name       String
+  attachTo   CrmCustomFieldAttachToV2 @default(ENTITY)
+  filterJson Json
+  isDefault  Boolean                @default(false)
+  createdAt  DateTime               @default(now())
+  updatedAt  DateTime               @updatedAt
+
+  @@unique([clientId, name, attachTo])
+  @@index([clientId, attachTo])
+}
+
+model CrmFieldProtectionPolicyV2 {
+  id            String                 @id @default(cuid())
+  clientId      String
+  client        Client                 @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  attachTo      CrmCustomFieldAttachToV2
+  fieldKey      String
+  isProtected   Boolean                @default(true)
+  requirePassword Boolean              @default(true)
+  createdAt     DateTime               @default(now())
+  updatedAt     DateTime               @updatedAt
+
+  @@unique([clientId, attachTo, fieldKey])
+  @@index([clientId, attachTo])
+}
+
+model CrmFieldRevealAuditV2 {
+  id          String                 @id @default(cuid())
+  clientId    String
+  client      Client                 @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  userId      String
+  user        User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  attachTo    CrmCustomFieldAttachToV2
+  fieldKey    String
+  entityId    String?
+  contactId   String?
+  revealedAt  DateTime               @default(now())
+  reason      String?
+
+  @@index([clientId, userId, revealedAt])
+  @@index([clientId, attachTo, fieldKey])
+}
+
+/// Per-user call history (WhatsApp-style list) for workspace audio/video calls.
+enum PortalCallKind {
+  audio
+  video
+}
+
+enum PortalCallDirection {
+  outgoing
+  incoming
+}
+
+enum PortalCallOutcome {
+  completed
+  missed
+  cancelled
+  failed
+}
+
+model PortalCallLog {
+  id           String              @id @default(cuid())
+  clientId     String
+  client       Client              @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  userId       String
+  user         User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  peerUserId   String?
+  peerName     String
+  roomId       String
+  kind         PortalCallKind
+  direction    PortalCallDirection
+  outcome      PortalCallOutcome
+  startedAt    DateTime
+  endedAt      DateTime            @default(now())
+  durationSec  Int?
+
+  @@index([clientId, userId, startedAt])
+  @@index([roomId])
 }

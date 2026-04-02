@@ -224,11 +224,20 @@ export class AuthService {
       throw new BadRequestException('Invalid or expired reset token');
     }
 
+    const before = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { id: true, email: true, clientId: true, memberKind: true },
+    });
+    if (!before) {
+      throw new BadRequestException('Invalid or expired reset token');
+    }
+
     const passwordHash = await bcrypt.hash(dto.newPassword, 12);
     await this.prisma.user.update({
       where: { id: userId },
       data: { passwordHash },
     });
+    await this.syncCrmContactPortalPasswordFromUser(before, passwordHash);
     await this.redis.del(key);
     await this.revokeAllRefreshSessions(userId);
     return { reset: true };
@@ -251,8 +260,36 @@ export class AuthService {
       where: { id: userId },
       data: { passwordHash },
     });
+    await this.syncCrmContactPortalPasswordFromUser(user, passwordHash);
     await this.revokeAllRefreshSessions(userId);
     return { changed: true };
+  }
+
+  private async syncCrmContactPortalPasswordFromUser(
+    user: {
+      email: string;
+      clientId: string | null;
+      memberKind: TenantMemberKind | null;
+    },
+    passwordHash: string,
+  ): Promise<void> {
+    if (user.memberKind !== TenantMemberKind.CLIENT_PORTAL || !user.clientId) {
+      return;
+    }
+    const links = await this.prisma.crmContactV2.findMany({
+      where: {
+        clientId: user.clientId,
+        hasPortalAccess: true,
+        email: { equals: user.email, mode: 'insensitive' },
+      },
+      select: { id: true },
+    });
+    for (const row of links) {
+      await this.prisma.crmContactV2.update({
+        where: { id: row.id },
+        data: { portalPassword: passwordHash },
+      });
+    }
   }
 
   async sendOtp(dto: SendOtpDto) {

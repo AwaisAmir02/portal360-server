@@ -4,10 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import {
-  ExternalMappingStatus,
-  IntegrationProvider,
-} from '@prisma/client';
+import { ExternalMappingStatus, IntegrationProvider } from '@prisma/client';
 import { assertNotClientPortal } from '../../common/utils/tenant-member-policy.util';
 import type { AuthenticatedUser } from '../../common/interfaces/authenticated-user.interface';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -98,9 +95,7 @@ export class PiIntelligenceService {
         page,
         pageSize,
         total,
-        items: rows.map((r) =>
-          this.serializeRecord(r, provider, null),
-        ),
+        items: rows.map((r) => this.serializeRecord(r, provider, null)),
       };
     }
 

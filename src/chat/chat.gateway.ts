@@ -1,4 +1,10 @@
-import { Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import {
+  forwardRef,
+  Inject,
+  Logger,
+  OnModuleDestroy,
+  OnModuleInit,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import {
@@ -40,6 +46,7 @@ export class ChatGateway
     private readonly jwt: JwtService,
     private readonly config: ConfigService,
     private readonly redis: RedisService,
+    @Inject(forwardRef(() => ChatService))
     private readonly chatService: ChatService,
   ) {}
 
@@ -55,6 +62,10 @@ export class ChatGateway
         }
         const { event, clientId, payload } = msg;
         if (!event?.startsWith('chat:') || !clientId) {
+          return;
+        }
+        /** `chat:message` is emitted in-process from {@link ChatService}; Redis only for typing etc. */
+        if (event === 'chat:message') {
           return;
         }
         this.server.to(`client:${clientId}`).emit(event, payload);
@@ -100,6 +111,27 @@ export class ChatGateway
     this.logger.log({ msg: 'chat_ws_disconnected', id: client.id });
   }
 
+  emitChatMessage(
+    clientId: string,
+    payload: {
+      id: string;
+      userId: string;
+      text: string;
+      roomKey: string;
+      sentAt: string;
+      user: { id: string; email: string; fullName: string | null };
+    },
+  ): void {
+    try {
+      if (!this.server) return;
+      this.server.to(`client:${clientId}`).emit('chat:message', payload);
+    } catch (e) {
+      this.logger.warn(
+        `emitChatMessage failed: ${e instanceof Error ? e.message : String(e)}`,
+      );
+    }
+  }
+
   @SubscribeMessage('chat:send')
   async send(
     @ConnectedSocket() client: Socket,
@@ -127,17 +159,25 @@ export class ChatGateway
   @SubscribeMessage('chat:typing')
   typing(
     @ConnectedSocket() client: Socket,
-    @MessageBody() body: { typing?: boolean },
+    @MessageBody()
+    body: { typing?: boolean; roomKey?: string; displayName?: string },
   ) {
     const clientId = client.data['clientId'] as string | null | undefined;
     const userId = client.data['userId'] as string | undefined;
     if (!clientId || !userId) {
       return { ok: false as const };
     }
-    void this.redis.publishWs({
-      event: 'chat:typing',
-      clientId,
-      payload: { userId, typing: body?.typing === true },
+    const roomKey = (body?.roomKey ?? 'general').trim() || 'general';
+    const displayName =
+      typeof body?.displayName === 'string'
+        ? body.displayName.trim().slice(0, 120)
+        : undefined;
+    /** Same-process fan-out; excludes sender (Teams-style typing). */
+    client.to(`client:${clientId}`).emit('chat:typing', {
+      userId,
+      typing: body?.typing === true,
+      roomKey,
+      displayName,
     });
     return { ok: true as const };
   }

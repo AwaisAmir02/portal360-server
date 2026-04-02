@@ -143,6 +143,46 @@ class EnvironmentVariables {
 
   @IsOptional()
   @IsString()
+  GMAIL_OAUTH_CLIENT_ID?: string;
+
+  @IsOptional()
+  @IsString()
+  GMAIL_OAUTH_CLIENT_SECRET?: string;
+
+  @IsOptional()
+  @IsString()
+  GMAIL_OAUTH_REDIRECT_URI?: string;
+
+  @IsOptional()
+  @IsString()
+  GMAIL_OAUTH_SCOPES?: string;
+
+  @IsOptional()
+  @IsString()
+  OUTLOOK_OAUTH_CLIENT_ID?: string;
+
+  @IsOptional()
+  @IsString()
+  OUTLOOK_OAUTH_CLIENT_SECRET?: string;
+
+  @IsOptional()
+  @IsString()
+  OUTLOOK_OAUTH_REDIRECT_URI?: string;
+
+  @IsOptional()
+  @IsString()
+  OUTLOOK_OAUTH_TENANT?: string;
+
+  @IsOptional()
+  @IsString()
+  OUTLOOK_OAUTH_SCOPES?: string;
+
+  @IsOptional()
+  @IsString()
+  INTEGRATION_OAUTH_BROWSER_REDIRECT_BASE?: string;
+
+  @IsOptional()
+  @IsString()
   QUICKBOOKS_SCOPES?: string;
 }
 

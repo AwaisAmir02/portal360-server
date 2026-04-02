@@ -96,10 +96,7 @@ async function bootstrap() {
     .addTag('CRM', 'Leads scoped to current client')
     .addTag('Dashboard', 'Aggregates & trends (`metrics=full`)')
     .addTag('Feedback', 'In-app feedback + optional SaaS forward')
-    .addTag(
-      'File Center',
-      'Shared folders & file metadata (client workspace)',
-    )
+    .addTag('File Center', 'Shared folders & file metadata (client workspace)')
     .addTag('Billing', 'Plans catalog & subscription / usage')
     .addTag('Admin', 'Platform-wide management APIs')
     .addTag(

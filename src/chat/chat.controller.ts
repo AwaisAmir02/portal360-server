@@ -33,7 +33,8 @@ export class ChatController {
   @Roles(UserRole.USER, UserRole.CLIENT)
   @Post('messages')
   @ApiOperation({
-    summary: 'Post chat message (persists + Socket.IO `chat:message` to tenant)',
+    summary:
+      'Post chat message (persists + Socket.IO `chat:message` to tenant)',
   })
   @ApiResponse({ status: 201 })
   post(

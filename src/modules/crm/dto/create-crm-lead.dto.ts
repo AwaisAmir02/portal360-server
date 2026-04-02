@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { CrmLeadStatus } from '@prisma/client';
+import { CrmCustomFieldResourceType, CrmLeadStatus } from '@prisma/client';
 import { Type } from 'class-transformer';
 import {
   IsArray,
@@ -12,6 +12,36 @@ import {
   MaxLength,
   MinLength,
 } from 'class-validator';
+
+class CreateCrmLeadCustomFieldValueDto {
+  @ApiProperty({ example: 'fld_industry_segment' })
+  @IsString()
+  @MaxLength(120)
+  fieldId!: string;
+
+  @ApiPropertyOptional({
+    description:
+      'String value when field type is TEXT or DROPDOWN (stores option key).',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(8000)
+  valueString?: string;
+
+  @ApiPropertyOptional({
+    description: 'Numeric value when field type is NUMBER.',
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  valueNumber?: number;
+
+  @ApiPropertyOptional({
+    description: 'Boolean value when field type is BOOLEAN.',
+  })
+  @IsOptional()
+  valueBoolean?: boolean;
+}
 
 export class CreateCrmLeadDto {
   @ApiProperty({ example: 'Enterprise rollout' })
@@ -100,4 +130,28 @@ export class CreateCrmLeadDto {
   @IsOptional()
   @IsObject()
   extendedProfile?: Record<string, unknown>;
+
+  @ApiPropertyOptional({
+    description:
+      'When true, lead is treated as a draft in multi-step flows (e.g. Add Client wizard).',
+  })
+  @IsOptional()
+  isDraft?: boolean;
+
+  @ApiPropertyOptional({
+    description:
+      'Optional parent lead id for hierarchy (e.g. child entity under a group). Must belong to same client.',
+  })
+  @IsOptional()
+  @IsString()
+  parentLeadId?: string;
+
+  @ApiPropertyOptional({
+    type: [CreateCrmLeadCustomFieldValueDto],
+    description:
+      'Custom field values attached to this lead (TEXT/NUMBER/BOOLEAN/DROPDOWN).',
+  })
+  @IsOptional()
+  @IsArray()
+  customFieldValues?: CreateCrmLeadCustomFieldValueDto[];
 }

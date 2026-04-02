@@ -14,6 +14,30 @@ import {
   MinLength,
 } from 'class-validator';
 
+export class UpdateCrmLeadCustomFieldValueDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  fieldId?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(8000)
+  valueString?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  valueNumber?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  valueBoolean?: boolean;
+}
+
 export class UpdateCrmLeadDto {
   @ApiPropertyOptional()
   @IsOptional()
@@ -124,4 +148,28 @@ export class UpdateCrmLeadDto {
   @IsOptional()
   @IsObject()
   extendedProfile?: Record<string, unknown>;
+
+  @ApiPropertyOptional({
+    description:
+      'Toggle draft flag when multi-step client wizard is completed.',
+  })
+  @IsOptional()
+  isDraft?: boolean;
+
+  @ApiPropertyOptional({
+    description:
+      'Update parent lead for hierarchy (null to clear). Must belong to same client.',
+  })
+  @IsOptional()
+  @IsString()
+  parentLeadId?: string;
+
+  @ApiPropertyOptional({
+    type: [UpdateCrmLeadCustomFieldValueDto],
+    description:
+      'Upsert custom field values for this lead. Values omitted here are left unchanged.',
+  })
+  @IsOptional()
+  @IsArray()
+  customFieldValues?: UpdateCrmLeadCustomFieldValueDto[];
 }

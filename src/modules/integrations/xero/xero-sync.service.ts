@@ -49,7 +49,9 @@ export class XeroSyncService {
     // Xero SDK expects a "token set" on the client.
     // We already refresh access tokens via `IntegrationTokenService`, but we still
     // provide the refresh token into the SDK so it can manage token lifecycles if needed.
-    const encryptionKey = this.config.get<string>('integrations.encryptionKey')?.trim();
+    const encryptionKey = this.config
+      .get<string>('integrations.encryptionKey')
+      ?.trim();
     if (!encryptionKey) {
       throw new Error('INTEGRATION_ENCRYPTION_KEY is not set');
     }
@@ -61,14 +63,20 @@ export class XeroSyncService {
       ? decryptIntegrationSecret(connFresh.refreshTokenEnc, encryptionKey)
       : null;
     const expires_in = connFresh?.tokenExpiresAt
-      ? Math.max(0, Math.floor((connFresh.tokenExpiresAt.getTime() - Date.now()) / 1000))
+      ? Math.max(
+          0,
+          Math.floor((connFresh.tokenExpiresAt.getTime() - Date.now()) / 1000),
+        )
       : 1800;
 
     const xeroClient = new XeroClient({
-      clientId: this.config.get<string>('integrations.xero.clientId')?.trim() ?? '',
-      clientSecret: this.config.get<string>('integrations.xero.clientSecret')?.trim() ?? '',
+      clientId:
+        this.config.get<string>('integrations.xero.clientId')?.trim() ?? '',
+      clientSecret:
+        this.config.get<string>('integrations.xero.clientSecret')?.trim() ?? '',
       redirectUris: [
-        this.config.get<string>('integrations.xero.redirectUri')?.trim() ?? 'http://localhost:4000/api/integrations/xero/callback',
+        this.config.get<string>('integrations.xero.redirectUri')?.trim() ??
+          'http://localhost:4000/api/integrations/xero/callback',
       ],
       scopes: (process.env.XERO_SCOPES?.trim() || DEFAULT_SCOPES).split(' '),
     });
@@ -78,7 +86,9 @@ export class XeroSyncService {
       refresh_token: refreshPlain ?? undefined,
       expires_in,
       token_type: 'Bearer',
-      scope: (process.env.XERO_SCOPES?.trim() || DEFAULT_SCOPES).split(' ').filter(Boolean),
+      scope: (process.env.XERO_SCOPES?.trim() || DEFAULT_SCOPES)
+        .split(' ')
+        .filter(Boolean),
     } as any);
 
     let totalUpserts = 0;

@@ -1,6 +1,10 @@
 import 'dotenv/config';
 import {
   BillingCycle,
+  CrmEntityStatusV2,
+  CrmEntityTypeV2,
+  CrmLeadStatus,
+  CrmOwnershipOwnerTypeV2,
   PrismaClient,
   SubscriptionStatus,
   UserRole,
@@ -112,6 +116,186 @@ async function seedDemoTenant() {
 
   console.log(
     `Demo tenant created: ${demoEmail} / password: SEED_DEMO_PASSWORD or default "Portal360Demo!" / plan: ${planCode} (${subStatus})`,
+  );
+}
+
+async function seedDemoCrmData() {
+  const demoEmail = process.env.SEED_DEMO_EMAIL ?? 'demo@portal360.local';
+  const demoUser = await prisma.user.findUnique({
+    where: { email: demoEmail },
+    include: { ownedClient: true },
+  });
+  if (!demoUser?.ownedClient) {
+    console.warn('seed: demo owner/client missing — skip CRM demo data');
+    return;
+  }
+  const clientId = demoUser.ownedClient.id;
+  const createdById = demoUser.id;
+
+  const v2TableRows = await prisma.$queryRaw<Array<{ exists: boolean }>>`
+    SELECT EXISTS (
+      SELECT 1
+      FROM information_schema.tables
+      WHERE table_schema = 'public' AND table_name = 'CrmEntityV2'
+    ) as "exists"
+  `;
+  const hasCrmV2Tables = Boolean(v2TableRows?.[0]?.exists);
+
+  // Reset demo tenant CRM v1 data first.
+  await prisma.$transaction([
+    prisma.crmContact.deleteMany({ where: { clientId } }),
+    prisma.crmLead.deleteMany({ where: { clientId } }),
+  ]);
+
+  if (hasCrmV2Tables) {
+    await prisma.$transaction([
+      prisma.crmOwnershipV2.deleteMany({ where: { clientId } }),
+      prisma.crmContactV2.deleteMany({ where: { clientId } }),
+      prisma.crmEntityV2.deleteMany({ where: { clientId } }),
+    ]);
+  } else {
+    console.warn('seed: CRM v2 tables not found, skipping entity/contact v2 seed');
+  }
+
+  const entitySeeds = [
+    'Acme Advisory Pty Ltd',
+    'BlueRock Finance Pty Ltd',
+    'Harbor Tax Group',
+    'Summit Holdings Trust',
+    'Northlane Consulting',
+    'Vertex Capital Pty Ltd',
+    'Riverview Trading',
+    'Prime Ledger Co',
+    'Orchid Advisory Trust',
+    'Silverline Operations',
+    'Atlas Group Pty Ltd',
+    'Nova Business Services',
+  ];
+
+  const createdEntities: Array<{ id: string; entityName: string }> = [];
+  let createdContactsCount = 0;
+  if (hasCrmV2Tables) {
+    for (let i = 0; i < entitySeeds.length; i += 1) {
+      const name = entitySeeds[i];
+      const row = await prisma.crmEntityV2.create({
+        data: {
+          clientId,
+          tenantId: clientId,
+          createdById,
+          entityName: name,
+          tradingName: `${name.split(' ')[0]} Trading`,
+          entityType:
+            i % 3 === 0
+              ? CrmEntityTypeV2.COMPANY
+              : i % 3 === 1
+                ? CrmEntityTypeV2.INDIVIDUAL
+                : CrmEntityTypeV2.TRUST,
+          companyCategory: 'Pty Ltd',
+          email: `entity${i + 1}@portal360.demo`,
+          phone: `+61410000${String(i + 10).padStart(2, '0')}`,
+          currency: 'AUD',
+          status: i % 4 === 0 ? CrmEntityStatusV2.INACTIVE : CrmEntityStatusV2.ACTIVE,
+          abn: `12${String(345678901 + i).padStart(9, '0')}`.slice(0, 11),
+          acn: String(123456780 + i),
+          street: `${10 + i} George St`,
+          suburb: 'Sydney',
+          state: 'NSW',
+          postcode: '2000',
+          country: 'Australia',
+        },
+      });
+      createdEntities.push({ id: row.id, entityName: row.entityName });
+    }
+
+    // Basic parent hierarchy for tree view.
+    for (let i = 3; i < createdEntities.length; i += 1) {
+      await prisma.crmEntityV2.update({
+        where: { id: createdEntities[i].id },
+        data: { parentEntityId: createdEntities[Math.floor(i / 3)].id },
+      });
+    }
+
+    for (let i = 0; i < createdEntities.length; i += 1) {
+      const entity = createdEntities[i];
+      await prisma.crmContactV2.create({
+        data: {
+          clientId,
+          entityId: entity.id,
+          createdById,
+          firstName: `Contact${i + 1}`,
+          lastName: 'Manager',
+          email: `contact${i + 1}@portal360.demo`,
+          phone: `+61420000${String(i + 10).padStart(2, '0')}`,
+          role: i % 2 === 0 ? 'Director' : 'Accountant',
+          isPrimaryContact: true,
+        },
+      });
+      createdContactsCount += 1;
+    }
+
+    // Ownership links for hierarchy/manager stats.
+    for (let i = 1; i < createdEntities.length; i += 1) {
+      await prisma.crmOwnershipV2.create({
+        data: {
+          clientId,
+          entityId: createdEntities[i].id,
+          ownerType: CrmOwnershipOwnerTypeV2.ENTITY,
+          ownerEntityId: createdEntities[Math.max(0, i - 1)].id,
+          ownershipPercentage: 25 + (i % 3) * 10,
+          shareClass: 'Ordinary',
+        },
+      });
+    }
+  }
+
+  const leadStatuses: CrmLeadStatus[] = [
+    CrmLeadStatus.NEW,
+    CrmLeadStatus.CONTACTED,
+    CrmLeadStatus.QUALIFIED,
+    CrmLeadStatus.PROPOSAL,
+    CrmLeadStatus.NEGOTIATION,
+    CrmLeadStatus.CLOSED_WON,
+    CrmLeadStatus.CLOSED_LOST,
+  ];
+
+  for (let i = 0; i < 15; i += 1) {
+    const status = leadStatuses[i % leadStatuses.length];
+    const companyRef =
+      createdEntities.length > 0
+        ? createdEntities[i % createdEntities.length].entityName
+        : entitySeeds[i % entitySeeds.length];
+    const lead = await prisma.crmLead.create({
+      data: {
+        clientId,
+        title: `Lead Opportunity ${i + 1}`,
+        status,
+        boardPosition: i,
+        firstName: `Lead${i + 1}`,
+        lastName: 'Prospect',
+        email: `lead${i + 1}@portal360.demo`,
+        phone: `+61430000${String(i + 10).padStart(2, '0')}`,
+        companyName: companyRef,
+        source: i % 2 === 0 ? 'Referral' : 'Website',
+        industry: i % 2 === 0 ? 'Accounting' : 'Retail',
+        notes: 'Auto-seeded demo lead for CRM UI review.',
+      },
+    });
+
+    await prisma.crmContact.create({
+      data: {
+        clientId,
+        crmLeadId: lead.id,
+        firstName: `Lead${i + 1}`,
+        lastName: 'Contact',
+        email: `leadcontact${i + 1}@portal360.demo`,
+        phone: `+61450000${String(i + 10).padStart(2, '0')}`,
+        companyName: companyRef,
+      },
+    });
+  }
+
+  console.log(
+    `Demo CRM seeded for ${demoEmail}: ${createdEntities.length} entities, ${createdContactsCount} contacts, 15 leads.`,
   );
 }
 
@@ -377,8 +561,9 @@ async function main() {
   });
 
   await seedDemoTenant();
+  await seedDemoCrmData();
 
-  console.log('Seed complete: plans, add-ons, platform admin, and demo tenant.');
+  console.log('Seed complete: plans, add-ons, platform admin, demo tenant, and CRM demo data.');
   console.log(`Admin login: ${adminEmail} (password from SEED_ADMIN_PASSWORD or default in seed source)`);
 }
 

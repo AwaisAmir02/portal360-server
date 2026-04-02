@@ -1,8 +1,4 @@
-import {
-  ForbiddenException,
-  Injectable,
-  Logger,
-} from '@nestjs/common';
+import { ForbiddenException, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { UserRole } from '@prisma/client';
 import type { AuthenticatedUser } from '../../common/interfaces/authenticated-user.interface';
@@ -57,7 +53,10 @@ export class FeedbackService {
           });
         }
       } catch (e) {
-        this.logger.warn({ msg: 'feedback_saas_forward_error', err: String(e) });
+        this.logger.warn({
+          msg: 'feedback_saas_forward_error',
+          err: String(e),
+        });
       }
     }
 

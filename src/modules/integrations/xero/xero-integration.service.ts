@@ -122,7 +122,10 @@ export class XeroIntegrationService {
    * Queue a background job when BullMQ is available; otherwise run one full sync inline
    * (e.g. dev without Redis worker).
    */
-  private async scheduleInitialSync(clientId: string, userId: string): Promise<void> {
+  private async scheduleInitialSync(
+    clientId: string,
+    userId: string,
+  ): Promise<void> {
     try {
       if (this.syncQueue) {
         const jobId = `XERO:${clientId}:${randomUUID()}`;

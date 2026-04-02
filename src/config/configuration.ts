@@ -19,7 +19,7 @@ export default () => {
     jwt: {
       accessSecret: process.env.JWT_ACCESS_SECRET ?? '',
       refreshSecret: process.env.JWT_REFRESH_SECRET ?? '',
-      accessExpiresIn: process.env.JWT_ACCESS_EXPIRES_IN ?? '15m',
+      accessExpiresIn: process.env.JWT_ACCESS_EXPIRES_IN ?? '7d',
       refreshExpiresIn: process.env.JWT_REFRESH_EXPIRES_IN ?? '7d',
     },
     auth: {
@@ -71,6 +71,25 @@ export default () => {
         apiKey: process.env.VERIFYMY_API_KEY ?? '',
         clientId: process.env.VERIFYMY_CLIENT_ID ?? '',
       },
+      gmail: {
+        clientId: process.env.GMAIL_OAUTH_CLIENT_ID ?? '',
+        clientSecret: process.env.GMAIL_OAUTH_CLIENT_SECRET ?? '',
+        redirectUri: process.env.GMAIL_OAUTH_REDIRECT_URI ?? '',
+        /** Space-separated scopes; default includes send + read profile. */
+        scopes: process.env.GMAIL_OAUTH_SCOPES ?? '',
+      },
+      outlook: {
+        clientId: process.env.OUTLOOK_OAUTH_CLIENT_ID ?? '',
+        clientSecret: process.env.OUTLOOK_OAUTH_CLIENT_SECRET ?? '',
+        redirectUri: process.env.OUTLOOK_OAUTH_REDIRECT_URI ?? '',
+        tenant: process.env.OUTLOOK_OAUTH_TENANT ?? 'common',
+        scopes: process.env.OUTLOOK_OAUTH_SCOPES ?? '',
+      },
     },
+    /** After Gmail/Outlook OAuth, browser redirect (e.g. `https://app.example.com`). Falls back to XERO_OAUTH_BROWSER_REDIRECT_BASE. */
+    oauthBrowserRedirectBase:
+      process.env.INTEGRATION_OAUTH_BROWSER_REDIRECT_BASE ??
+      process.env.XERO_OAUTH_BROWSER_REDIRECT_BASE ??
+      '',
   };
 };

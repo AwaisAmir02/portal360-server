@@ -41,8 +41,7 @@ export class RecurringTasksJob {
       const rule = parseRule(t.recurrenceRule);
       if (!rule?.frequency) continue;
       const remaining = rule.remaining;
-      const unlimited =
-        remaining === undefined || remaining === null;
+      const unlimited = remaining === undefined || remaining === null;
       if (!unlimited && remaining <= 0) continue;
 
       const intervalMs = MS[rule.frequency];
@@ -86,8 +85,7 @@ export class RecurringTasksJob {
             });
           }
 
-          const nextRemaining =
-            unlimited ? undefined : (remaining as number) - 1;
+          const nextRemaining = unlimited ? undefined : remaining - 1;
           const nextRule: RecurrenceRuleJson = {
             ...rule,
             lastRecurredAt: new Date().toISOString(),

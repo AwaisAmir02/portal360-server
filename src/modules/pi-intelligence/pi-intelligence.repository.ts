@@ -6,14 +6,14 @@ import {
 } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 
-export const PI_CONTACT_RESOURCE_TYPES: Record<
-  IntegrationProvider,
-  string[]
-> = {
-  XERO: ['Contacts'],
-  MYOB: ['Contact_Customer', 'Contact_Supplier'],
-  QUICKBOOKS: ['Customer'],
-};
+export const PI_CONTACT_RESOURCE_TYPES: Record<IntegrationProvider, string[]> =
+  {
+    XERO: ['Contacts'],
+    MYOB: ['Contact_Customer', 'Contact_Supplier'],
+    QUICKBOOKS: ['Customer'],
+    GMAIL: [],
+    OUTLOOK: [],
+  };
 
 @Injectable()
 export class PiIntelligenceRepository {
@@ -116,10 +116,7 @@ export class PiIntelligenceRepository {
         provider,
         resourceType: { in: types },
         status: {
-          in: [
-            ExternalMappingStatus.MAPPED,
-            ExternalMappingStatus.IGNORED,
-          ],
+          in: [ExternalMappingStatus.MAPPED, ExternalMappingStatus.IGNORED],
         },
       },
       select: { resourceType: true, externalId: true },

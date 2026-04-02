@@ -6,6 +6,8 @@ import {
   encryptIntegrationSecret,
 } from '../../common/crypto/integration-token.crypto';
 import { IntegrationsRepository } from './integrations.repository';
+import { GmailOAuthService } from './email/gmail-oauth.service';
+import { OutlookOAuthService } from './email/outlook-oauth.service';
 import { MyobOAuthService } from './myob/myob-oauth.service';
 import { QuickbooksOAuthService } from './quickbooks/quickbooks-oauth.service';
 import { XeroOAuthService } from './xero/xero-oauth.service';
@@ -22,6 +24,8 @@ export class IntegrationTokenService {
     private readonly xeroOAuth: XeroOAuthService,
     private readonly myobOAuth: MyobOAuthService,
     private readonly quickbooksOAuth: QuickbooksOAuthService,
+    private readonly gmailOAuth: GmailOAuthService,
+    private readonly outlookOAuth: OutlookOAuthService,
   ) {}
 
   private encryptionKey(): string {
@@ -115,6 +119,60 @@ export class IntegrationTokenService {
       msg: 'quickbooks_token_refreshed',
       connectionId: conn.id,
     });
+    return access;
+  }
+
+  async ensureGmailAccessToken(conn: IntegrationConnection): Promise<string> {
+    const key = this.encryptionKey();
+    let access = decryptIntegrationSecret(conn.accessTokenEnc, key);
+    const expires = conn.tokenExpiresAt ? conn.tokenExpiresAt.getTime() : 0;
+    if (expires > Date.now() + SKEW_MS) {
+      return access;
+    }
+    if (!conn.refreshTokenEnc) {
+      throw new Error('Gmail refresh token missing; reconnect Gmail.');
+    }
+    const refreshPlain = decryptIntegrationSecret(conn.refreshTokenEnc, key);
+    const t = await this.gmailOAuth.refreshAccessToken(refreshPlain);
+    access = t.access_token;
+    const refreshEnc = t.refresh_token
+      ? encryptIntegrationSecret(t.refresh_token, key)
+      : conn.refreshTokenEnc;
+    const accessEnc = encryptIntegrationSecret(access, key);
+    const expiresAt = new Date(Date.now() + (t.expires_in ?? 3600) * 1000);
+    await this.integrations.updateConnectionTokens(conn.id, {
+      accessTokenEnc: accessEnc,
+      refreshTokenEnc: refreshEnc,
+      tokenExpiresAt: expiresAt,
+    });
+    this.logger.log({ msg: 'gmail_token_refreshed', connectionId: conn.id });
+    return access;
+  }
+
+  async ensureOutlookAccessToken(conn: IntegrationConnection): Promise<string> {
+    const key = this.encryptionKey();
+    let access = decryptIntegrationSecret(conn.accessTokenEnc, key);
+    const expires = conn.tokenExpiresAt ? conn.tokenExpiresAt.getTime() : 0;
+    if (expires > Date.now() + SKEW_MS) {
+      return access;
+    }
+    if (!conn.refreshTokenEnc) {
+      throw new Error('Outlook refresh token missing; reconnect Outlook.');
+    }
+    const refreshPlain = decryptIntegrationSecret(conn.refreshTokenEnc, key);
+    const t = await this.outlookOAuth.refreshAccessToken(refreshPlain);
+    access = t.access_token;
+    const refreshEnc = t.refresh_token
+      ? encryptIntegrationSecret(t.refresh_token, key)
+      : conn.refreshTokenEnc;
+    const accessEnc = encryptIntegrationSecret(access, key);
+    const expiresAt = new Date(Date.now() + (t.expires_in ?? 3600) * 1000);
+    await this.integrations.updateConnectionTokens(conn.id, {
+      accessTokenEnc: accessEnc,
+      refreshTokenEnc: refreshEnc,
+      tokenExpiresAt: expiresAt,
+    });
+    this.logger.log({ msg: 'outlook_token_refreshed', connectionId: conn.id });
     return access;
   }
 }
