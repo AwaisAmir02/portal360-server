@@ -3,8 +3,9 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { UserRole } from '@prisma/client';
+import { TenantMemberKind, UserRole } from '@prisma/client';
 import { AuthenticatedUser } from '../../common/interfaces/authenticated-user.interface';
+import { resolveTenantMemberKind } from '../../common/utils/tenant-member-policy.util';
 import { PrismaService } from '../../prisma/prisma.service';
 import { PlanLimitsService } from '../billing/plan-limits.service';
 import { CreateWorksheetDto } from './dto/create-worksheet.dto';
@@ -43,6 +44,30 @@ export class WorksheetsService {
   async list(actor: AuthenticatedUser) {
     const clientId = this.requireClient(actor);
     if (actor.role === UserRole.CLIENT) {
+      const kind = await resolveTenantMemberKind(actor, this.prisma);
+      if (kind === TenantMemberKind.CLIENT_PORTAL) {
+        const email = actor.email.trim().toLowerCase();
+        const contact = await this.prisma.crmContactV2.findFirst({
+          where: {
+            clientId,
+            hasPortalAccess: true,
+            email: { equals: email, mode: 'insensitive' },
+          },
+          include: { entity: { select: { entityName: true } } },
+        });
+        if (!contact?.entity?.entityName) {
+          return [];
+        }
+        const prefix = `${contact.entity.entityName} / `;
+        return this.prisma.worksheet.findMany({
+          where: {
+            clientId,
+            isDeleted: false,
+            name: { startsWith: prefix },
+          },
+          orderBy: { createdAt: 'desc' },
+        });
+      }
       return this.prisma.worksheet.findMany({
         where: {
           clientId,

@@ -1,0 +1,81 @@
+-- CreateEnum
+CREATE TYPE "CrmCustomFieldType" AS ENUM ('TEXT', 'NUMBER', 'BOOLEAN', 'DROPDOWN');
+
+-- CreateEnum
+CREATE TYPE "CrmCustomFieldResourceType" AS ENUM ('LEAD', 'CONTACT', 'CLIENT');
+
+-- AlterTable
+ALTER TABLE "CrmLead" ADD COLUMN     "isDraft" BOOLEAN NOT NULL DEFAULT false,
+ADD COLUMN     "parentLeadId" TEXT;
+
+-- CreateTable
+CREATE TABLE "CrmCustomFieldDefinition" (
+    "id" TEXT NOT NULL,
+    "clientId" TEXT NOT NULL,
+    "resourceType" "CrmCustomFieldResourceType" NOT NULL,
+    "name" TEXT NOT NULL,
+    "label" TEXT NOT NULL,
+    "type" "CrmCustomFieldType" NOT NULL,
+    "options" JSONB,
+    "isActive" BOOLEAN NOT NULL DEFAULT true,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" TIMESTAMP(3) NOT NULL,
+
+    CONSTRAINT "CrmCustomFieldDefinition_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "CrmCustomFieldValue" (
+    "id" TEXT NOT NULL,
+    "clientId" TEXT NOT NULL,
+    "fieldId" TEXT NOT NULL,
+    "leadId" TEXT,
+    "contactId" TEXT,
+    "clientEntityId" TEXT,
+    "valueString" TEXT,
+    "valueNumber" DOUBLE PRECISION,
+    "valueBoolean" BOOLEAN,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" TIMESTAMP(3) NOT NULL,
+
+    CONSTRAINT "CrmCustomFieldValue_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateIndex
+CREATE INDEX "CrmCustomFieldDefinition_clientId_resourceType_idx" ON "CrmCustomFieldDefinition"("clientId", "resourceType");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "CrmCustomFieldDefinition_clientId_resourceType_name_key" ON "CrmCustomFieldDefinition"("clientId", "resourceType", "name");
+
+-- CreateIndex
+CREATE INDEX "CrmCustomFieldValue_clientId_fieldId_idx" ON "CrmCustomFieldValue"("clientId", "fieldId");
+
+-- CreateIndex
+CREATE INDEX "CrmCustomFieldValue_leadId_idx" ON "CrmCustomFieldValue"("leadId");
+
+-- CreateIndex
+CREATE INDEX "CrmCustomFieldValue_contactId_idx" ON "CrmCustomFieldValue"("contactId");
+
+-- AddForeignKey
+ALTER TABLE "CrmLead" ADD CONSTRAINT "CrmLead_parentLeadId_fkey" FOREIGN KEY ("parentLeadId") REFERENCES "CrmLead"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "CrmCustomFieldDefinition" ADD CONSTRAINT "CrmCustomFieldDefinition_clientId_fkey" FOREIGN KEY ("clientId") REFERENCES "Client"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "CrmCustomFieldValue" ADD CONSTRAINT "CrmCustomFieldValue_clientId_fkey" FOREIGN KEY ("clientId") REFERENCES "Client"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "CrmCustomFieldValue" ADD CONSTRAINT "CrmCustomFieldValue_fieldId_fkey" FOREIGN KEY ("fieldId") REFERENCES "CrmCustomFieldDefinition"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "CrmCustomFieldValue" ADD CONSTRAINT "CrmCustomFieldValue_leadId_fkey" FOREIGN KEY ("leadId") REFERENCES "CrmLead"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "CrmCustomFieldValue" ADD CONSTRAINT "CrmCustomFieldValue_contactId_fkey" FOREIGN KEY ("contactId") REFERENCES "CrmContact"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- RenameIndex
+ALTER INDEX "ExternalContactMapping_clientId_provider_resourceType_externalI" RENAME TO "ExternalContactMapping_clientId_provider_resourceType_exter_key";
+
+-- RenameIndex
+ALTER INDEX "SyncedExternalRecord_clientId_provider_resourceType_externalId_" RENAME TO "SyncedExternalRecord_clientId_provider_resourceType_externa_key";

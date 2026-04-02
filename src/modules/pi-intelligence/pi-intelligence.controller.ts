@@ -75,7 +75,9 @@ export class PiIntelligenceController {
   /** Spec alias: same as `providers/:provider/contacts`. */
   @Roles(UserRole.USER)
   @Get('integrations/:provider/contacts')
-  @ApiOperation({ summary: 'Alias of GET /pi-intelligence/providers/:provider/contacts' })
+  @ApiOperation({
+    summary: 'Alias of GET /pi-intelligence/providers/:provider/contacts',
+  })
   @ApiParam({ name: 'provider', enum: ['xero', 'myob', 'quickbooks'] })
   listContactsAlias(
     @CurrentUser() actor: AuthenticatedUser,

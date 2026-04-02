@@ -10,6 +10,7 @@ import { RedisIoAdapter } from './redis/redis-io.adapter';
 async function bootstrap() {
   const app = await NestFactory.create(AppModule, { bufferLogs: true });
   app.useLogger(app.get(WINSTON_MODULE_NEST_PROVIDER));
+  app.enableShutdownHooks();
 
   const config = app.get(ConfigService);
   const redisConn = config.get<string | Record<string, unknown>>(
@@ -38,6 +39,7 @@ async function bootstrap() {
    */
   app.setGlobalPrefix('api', {
     exclude: [
+      { path: 'health', method: RequestMethod.GET },
       { path: 'xero-callback', method: RequestMethod.GET },
       { path: 'xero/login-callback', method: RequestMethod.GET },
     ],
@@ -53,15 +55,36 @@ async function bootstrap() {
 
   // Enable CORS for browser calls from the frontend dev server (e.g. :3000).
   // Fixes: `No 'Access-Control-Allow-Origin' header ... blocked by CORS policy`.
-  const corsOrigin =
-    process.env.CORS_ORIGIN?.trim() ||
-    'http://localhost:3000,http://127.0.0.1:3000';
+  const isProd = process.env.NODE_ENV === 'production';
+  const corsOriginEnv = process.env.CORS_ORIGIN?.trim();
+  const devOrigins = [
+    'http://localhost:3000',
+    'http://127.0.0.1:3000',
+  ];
+  const corsLogger = new Logger('Bootstrap');
+  if (isProd && !corsOriginEnv) {
+    corsLogger.warn(
+      'CORS_ORIGIN is unset — browser cross-origin API calls may fail until you set it to your frontend URL(s).',
+    );
+  }
   app.enableCors({
-    origin: corsOrigin.split(',').map((s) => s.trim()),
+    origin: corsOriginEnv
+      ? corsOriginEnv.split(',').map((s) => s.trim())
+      : isProd
+        ? false
+        : devOrigins,
     credentials: true,
     methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Authorization', 'Content-Type'],
   });
+
+  /** Public base URL for OpenAPI “Servers” (Try it out). Override in Azure: API_PUBLIC_URL */
+  const apiPublicUrl =
+    process.env.API_PUBLIC_URL?.trim().replace(/\/$/, '') ||
+    'https://portal360v2backend-chhyc3dccdcug6d9.australiaeast-01.azurewebsites.net';
+  const localSwaggerPort =
+    process.env.SWAGGER_LOCAL_PORT?.trim() ||
+    (config.get<number>('port', { infer: true }) ?? 3000);
 
   const swaggerConfig = new DocumentBuilder()
     .setTitle('Portal360 API')
@@ -96,10 +119,7 @@ async function bootstrap() {
     .addTag('CRM', 'Leads scoped to current client')
     .addTag('Dashboard', 'Aggregates & trends (`metrics=full`)')
     .addTag('Feedback', 'In-app feedback + optional SaaS forward')
-    .addTag(
-      'File Center',
-      'Shared folders & file metadata (client workspace)',
-    )
+    .addTag('File Center', 'Shared folders & file metadata (client workspace)')
     .addTag('Billing', 'Plans catalog & subscription / usage')
     .addTag('Admin', 'Platform-wide management APIs')
     .addTag(
@@ -115,9 +135,25 @@ async function bootstrap() {
     .addTag('Integrations — VerifyMy', 'VerifyMy configuration status')
     .addTag('Chat', 'Tenant chat history & posts')
     .addTag('Health', 'Operations & probes')
+    .addTag('CRM V2', 'Entities, contacts, ownership (v2 pipeline)')
+    .addTag('CRM Activities V2', 'Activities & tasks (v2)')
+    .addTag('CRM Settings V2', 'Custom fields & field protection (v2)')
+    .addTag('PI Intelligence', 'External accounting → CRM mapping')
+    .addTag('Reports', 'Exports & reporting')
+    .addTag('Calls', 'Portal call logs')
+    .addTag('Tasks', 'Work items & recurring jobs')
+    .addTag('Worksheets', 'Structured worksheets')
+    .addTag('Integrations — Gmail', 'Gmail OAuth & send')
+    .addTag('Integrations — Outlook / Microsoft 365', 'Outlook OAuth & send')
+    .addTag('Integrations — Email inbox', 'Unified inbox')
+    .addTag('Integrations — Email send', 'Send via connected mailbox')
+    .addServer(apiPublicUrl, 'Azure (production)')
+    .addServer(`http://127.0.0.1:${localSwaggerPort}`, 'Local API')
     .build();
 
-  const document = SwaggerModule.createDocument(app, swaggerConfig);
+  const document = SwaggerModule.createDocument(app, swaggerConfig, {
+    deepScanRoutes: true,
+  });
 
   // Also serve the OpenAPI JSON at stable URLs (useful for clients that
   // expect `.../docs/swagger.json` rather than reading it only from Swagger UI).
@@ -139,9 +175,17 @@ async function bootstrap() {
     },
   });
 
-  const port = config.get<number>('port', { infer: true }) ?? 3000;
+  /** Azure App Service injects `PORT`; fallback matches `configuration` / `process.env.PORT`. */
+  const port =
+    Number.parseInt(process.env.PORT ?? '', 10) ||
+    config.get<number>('port', { infer: true }) ||
+    3000;
 
-  await app.listen(port);
+  await app.listen(port, '0.0.0.0');
+  const bootLogger = new Logger('Bootstrap');
+  bootLogger.log(
+    `Application listening on 0.0.0.0:${port} (NODE_ENV=${process.env.NODE_ENV ?? 'development'})`,
+  );
 }
 
 bootstrap().catch((err: unknown) => {

@@ -35,7 +35,9 @@ export class FeedbackController {
 
   @Roles(UserRole.USER)
   @Get()
-  @ApiOperation({ summary: 'List feedback for the current client (owner only)' })
+  @ApiOperation({
+    summary: 'List feedback for the current client (owner only)',
+  })
   listForClient(@CurrentUser() user: AuthenticatedUser) {
     return this.feedbackService.listForClient(user);
   }

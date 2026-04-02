@@ -28,9 +28,17 @@ import { IntegrationsService } from './integrations.service';
 
 function parseProviderParam(raw: string): IntegrationProvider {
   const p = raw.toUpperCase();
-  if (p === 'XERO' || p === 'MYOB' || p === 'QUICKBOOKS') return p;
+  if (
+    p === 'XERO' ||
+    p === 'MYOB' ||
+    p === 'QUICKBOOKS' ||
+    p === 'GMAIL' ||
+    p === 'OUTLOOK'
+  ) {
+    return p as IntegrationProvider;
+  }
   throw new BadRequestException(
-    `Invalid provider: ${raw} (use XERO, MYOB, or QUICKBOOKS)`,
+    `Invalid provider: ${raw} (use XERO, MYOB, QUICKBOOKS, GMAIL, or OUTLOOK)`,
   );
 }
 
@@ -74,9 +82,15 @@ export class IntegrationsController {
     if (!resourceType?.trim()) {
       throw new BadRequestException('Query parameter resourceType is required');
     }
+    const p = parseProviderParam(providerRaw ?? '');
+    if (p === 'GMAIL' || p === 'OUTLOOK') {
+      throw new BadRequestException(
+        'Synced external records are not available for Gmail or Outlook.',
+      );
+    }
     return this.integrations.listSyncedRecords(
       actor,
-      parseProviderParam(providerRaw ?? ''),
+      p,
       resourceType.trim(),
       page ? Number.parseInt(page, 10) || 1 : 1,
       pageSize ? Number.parseInt(pageSize, 10) || 50 : 50,
@@ -86,7 +100,10 @@ export class IntegrationsController {
   @Roles(UserRole.USER)
   @Delete(':provider')
   @ApiOperation({ summary: 'Disconnect an integration for the current client' })
-  @ApiParam({ name: 'provider', enum: ['XERO', 'MYOB', 'QUICKBOOKS'] })
+  @ApiParam({
+    name: 'provider',
+    enum: ['XERO', 'MYOB', 'QUICKBOOKS', 'GMAIL', 'OUTLOOK'],
+  })
   @ApiResponse({ status: 200, description: 'Disconnect result' })
   disconnect(
     @CurrentUser() actor: AuthenticatedUser,
@@ -110,11 +127,13 @@ export class IntegrationsController {
     @Param('provider') provider: string,
     @Body() body: EnqueueIntegrationSyncDto,
   ) {
+    const p = parseProviderParam(provider);
+    if (p === 'GMAIL' || p === 'OUTLOOK') {
+      throw new BadRequestException(
+        'Background sync is not used for Gmail or Outlook (use mailbox send API instead).',
+      );
+    }
     const jobType = body?.jobType ?? 'full';
-    return this.integrations.enqueueSync(
-      actor,
-      parseProviderParam(provider),
-      jobType,
-    );
+    return this.integrations.enqueueSync(actor, p, jobType);
   }
 }

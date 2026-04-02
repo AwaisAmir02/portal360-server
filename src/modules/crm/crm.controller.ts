@@ -21,10 +21,15 @@ import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
 import type { AuthenticatedUser } from '../../common/interfaces/authenticated-user.interface';
 import { CreateCrmContactDto } from './dto/create-crm-contact.dto';
+import { CreateCrmCustomFieldDto } from './dto/create-crm-custom-field.dto';
 import { CreateCrmLeadDto } from './dto/create-crm-lead.dto';
+import { CreateCrmLeadMeetingDto } from './dto/create-crm-lead-meeting.dto';
+import { CreateCrmLeadNoteDto } from './dto/create-crm-lead-note.dto';
+import { ListCrmCustomFieldsQueryDto } from './dto/list-crm-custom-fields-query.dto';
 import { ListCrmLeadsQueryDto } from './dto/list-crm-leads-query.dto';
 import { ReorderCrmLeadsDto } from './dto/reorder-crm-leads.dto';
 import { UpdateCrmContactDto } from './dto/update-crm-contact.dto';
+import { UpdateCrmCustomFieldDto } from './dto/update-crm-custom-field.dto';
 import { UpdateCrmLeadDto } from './dto/update-crm-lead.dto';
 import { CrmService } from './crm.service';
 
@@ -33,6 +38,40 @@ import { CrmService } from './crm.service';
 @Controller('crm')
 export class CrmController {
   constructor(private readonly crmService: CrmService) {}
+
+  @Roles(UserRole.USER, UserRole.CLIENT)
+  @Get('custom-fields')
+  @ApiOperation({
+    summary: 'List CRM custom field definitions for tenant',
+  })
+  listCustomFields(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query() query: ListCrmCustomFieldsQueryDto,
+  ) {
+    return this.crmService.listCustomFields(user, query.resourceType);
+  }
+
+  @Roles(UserRole.USER)
+  @Post('custom-fields')
+  @HttpCode(HttpStatus.CREATED)
+  @ApiOperation({ summary: 'Create CRM custom field definition' })
+  createCustomField(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: CreateCrmCustomFieldDto,
+  ) {
+    return this.crmService.createCustomField(user, dto);
+  }
+
+  @Roles(UserRole.USER)
+  @Patch('custom-fields/:id')
+  @ApiOperation({ summary: 'Update CRM custom field definition' })
+  updateCustomField(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() dto: UpdateCrmCustomFieldDto,
+  ) {
+    return this.crmService.updateCustomField(user, id, dto);
+  }
 
   @Roles(UserRole.USER, UserRole.CLIENT)
   @Get('leads')
@@ -58,6 +97,13 @@ export class CrmController {
     @Query() query: ListCrmLeadsQueryDto,
   ) {
     return this.crmService.listLeads(user, query);
+  }
+
+  @Roles(UserRole.USER, UserRole.CLIENT)
+  @Get('stats')
+  @ApiOperation({ summary: 'Get CRM dashboard stats for current tenant' })
+  getStats(@CurrentUser() user: AuthenticatedUser) {
+    return this.crmService.getStats(user);
   }
 
   @Roles(UserRole.USER, UserRole.CLIENT)
@@ -92,11 +138,54 @@ export class CrmController {
     return this.crmService.updateLead(user, id, dto);
   }
 
+  @Roles(UserRole.USER, UserRole.CLIENT)
+  @Get('leads/:id/activities')
+  @ApiOperation({ summary: 'Get lead activity timeline (tasks, notes, meetings)' })
+  listLeadActivities(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+  ) {
+    return this.crmService.listLeadActivities(user, id);
+  }
+
+  @Roles(UserRole.USER)
+  @Post('leads/:id/notes')
+  @HttpCode(HttpStatus.CREATED)
+  @ApiOperation({ summary: 'Add a note to lead activity timeline' })
+  addLeadNote(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() dto: CreateCrmLeadNoteDto,
+  ) {
+    return this.crmService.addLeadNote(user, id, dto);
+  }
+
+  @Roles(UserRole.USER)
+  @Post('leads/:id/meetings')
+  @HttpCode(HttpStatus.CREATED)
+  @ApiOperation({ summary: 'Add a meeting to lead activity timeline' })
+  addLeadMeeting(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() dto: CreateCrmLeadMeetingDto,
+  ) {
+    return this.crmService.addLeadMeeting(user, id, dto);
+  }
+
+  @Roles(UserRole.USER)
+  @Delete('leads/:id')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Delete a lead' })
+  deleteLead(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
+    return this.crmService.deleteLead(user, id);
+  }
+
   @Roles(UserRole.USER)
   @Post('leads/reorder')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
-    summary: 'Reorder leads within a Kanban column (sets status + board positions)',
+    summary:
+      'Reorder leads within a Kanban column (sets status + board positions)',
   })
   reorderLeads(
     @CurrentUser() user: AuthenticatedUser,
@@ -108,10 +197,7 @@ export class CrmController {
   @Roles(UserRole.USER, UserRole.CLIENT)
   @Get('contacts')
   @ApiOperation({ summary: 'List CRM contacts (people), optional search q' })
-  listContacts(
-    @CurrentUser() user: AuthenticatedUser,
-    @Query('q') q?: string,
-  ) {
+  listContacts(@CurrentUser() user: AuthenticatedUser, @Query('q') q?: string) {
     return this.crmService.listContacts(user, q);
   }
 

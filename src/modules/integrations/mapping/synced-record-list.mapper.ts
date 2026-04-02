@@ -11,8 +11,7 @@ function xeroInvoiceSummary(
   externalId: string,
   p: Record<string, unknown>,
 ): SyncedRecordListSummary {
-  const contact =
-    nestedRecord(p, 'Contact') ?? nestedRecord(p, 'contact');
+  const contact = nestedRecord(p, 'Contact') ?? nestedRecord(p, 'contact');
   const contactName = contact ? xeroContactDisplayName(contact) : undefined;
   return {
     provider: 'XERO',
@@ -38,10 +37,8 @@ function xeroContactSummary(
     resourceType: 'Contacts',
     externalId,
     label: xeroContactDisplayName(p),
-    sublabel:
-      pickString(p, 'EmailAddress') ?? pickString(p, 'emailAddress'),
-    status:
-      pickString(p, 'ContactStatus') ?? pickString(p, 'contactStatus'),
+    sublabel: pickString(p, 'EmailAddress') ?? pickString(p, 'emailAddress'),
+    status: pickString(p, 'ContactStatus') ?? pickString(p, 'contactStatus'),
   };
 }
 

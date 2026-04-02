@@ -24,9 +24,8 @@ export class IntegrationTokenRefreshJob {
     }
 
     const horizon = new Date(Date.now() + 24 * 60 * 60 * 1000);
-    const list = await this.repo.findManyConnectionsForProactiveTokenRefresh(
-      horizon,
-    );
+    const list =
+      await this.repo.findManyConnectionsForProactiveTokenRefresh(horizon);
 
     let ok = 0;
     let failed = 0;
@@ -41,6 +40,12 @@ export class IntegrationTokenRefreshJob {
             break;
           case IntegrationProvider.QUICKBOOKS:
             await this.tokens.ensureQuickbooksAccessToken(conn);
+            break;
+          case IntegrationProvider.GMAIL:
+            await this.tokens.ensureGmailAccessToken(conn);
+            break;
+          case IntegrationProvider.OUTLOOK:
+            await this.tokens.ensureOutlookAccessToken(conn);
             break;
           default:
             continue;

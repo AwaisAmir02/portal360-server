@@ -8,8 +8,10 @@ import type { RedisOptions } from 'ioredis';
 import { WinstonModule } from 'nest-winston';
 import * as winston from 'winston';
 import { AppController } from './app.controller';
+import { HealthService } from './health/health.service';
 import configuration from './config/configuration';
 import { validateEnv } from './config/env.validation';
+import { bullMqConnectionFromResolved } from './config/redis-connection.util';
 import { HttpExceptionFilter } from './common/filters/http-exception.filter';
 import { JwtAuthGuard } from './common/guards/jwt-auth.guard';
 import { RolesGuard } from './common/guards/roles.guard';
@@ -30,6 +32,7 @@ import { UsersModule } from './modules/users/users.module';
 import { WorksheetsModule } from './modules/worksheets/worksheets.module';
 import { AdminModule } from './modules/admin/admin.module';
 import { ChatModule } from './chat/chat.module';
+import { CallsModule } from './calls/calls.module';
 import { CommunicationModule } from './modules/communication/communication.module';
 import { DashboardModule } from './modules/dashboard/dashboard.module';
 import { FeedbackModule } from './modules/feedback/feedback.module';
@@ -37,6 +40,9 @@ import { IntegrationsModule } from './modules/integrations/integrations.module';
 import { PiIntelligenceModule } from './modules/pi-intelligence/pi-intelligence.module';
 import { ReportsModule } from './modules/reports/reports.module';
 import { ESignModule } from './modules/signature/esign.module'
+import { CrmV2Module } from './modules/crm-v2/crm-v2.module';
+import { CrmActivitiesV2Module } from './modules/crm-activities-v2/crm-activities-v2.module';
+import { CrmSettingsV2Module } from './modules/crm-settings-v2/crm-settings-v2.module';
 
 const e2eSkipQueues = process.env.E2E_SKIP_QUEUES === '1';
 
@@ -51,7 +57,7 @@ const queueImports: (Type<unknown> | DynamicModule)[] = e2eSkipQueues
             'redis.connection',
           );
           return {
-            connection: typeof conn === 'string' ? { url: conn } : conn,
+            connection: bullMqConnectionFromResolved(conn),
           };
         },
       }),
@@ -105,6 +111,7 @@ const queueImports: (Type<unknown> | DynamicModule)[] = e2eSkipQueues
     PrismaModule,
     ...(e2eSkipQueues ? [] : [NotificationsModule]),
     ChatModule,
+    CallsModule,
     AuthModule,
     UsersModule,
     ClientModule,
@@ -112,6 +119,9 @@ const queueImports: (Type<unknown> | DynamicModule)[] = e2eSkipQueues
     TasksModule,
     WorksheetsModule,
     CrmModule,
+    CrmV2Module,
+    CrmActivitiesV2Module,
+    CrmSettingsV2Module,
     BillingModule,
     AdminModule,
     IntegrationsModule,
@@ -124,6 +134,7 @@ const queueImports: (Type<unknown> | DynamicModule)[] = e2eSkipQueues
   ],
   controllers: [AppController],
   providers: [
+    HealthService,
     { provide: APP_FILTER, useClass: HttpExceptionFilter },
     { provide: APP_INTERCEPTOR, useClass: RequestLoggingInterceptor },
     { provide: APP_INTERCEPTOR, useClass: TransformResponseInterceptor },

@@ -403,6 +403,16 @@ export class TasksService {
       { taskId: task.id, worksheetId: worksheet.id },
     );
 
+    if (assigneeIds.length === 0) {
+      await this.pushNotification({
+        event: 'task_created',
+        title: 'New task',
+        body: `${task.title} was created`,
+        clientId,
+        meta: { taskId: task.id, worksheetId: worksheet.id },
+      });
+    }
+
     this.statsPulse(clientId);
     return task;
   }

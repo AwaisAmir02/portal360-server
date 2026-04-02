@@ -1,12 +1,15 @@
 import {
   BadRequestException,
   ForbiddenException,
+  Inject,
   Injectable,
+  forwardRef,
 } from '@nestjs/common';
 import { UserRole } from '@prisma/client';
 import type { AuthenticatedUser } from '../common/interfaces/authenticated-user.interface';
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
+import { ChatGateway } from './chat.gateway';
 import type { ListChatQueryDto } from './dto/list-chat-query.dto';
 import type { PostChatMessageDto } from './dto/post-chat-message.dto';
 
@@ -19,6 +22,8 @@ export class ChatService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly redis: RedisService,
+    @Inject(forwardRef(() => ChatGateway))
+    private readonly chatGateway: ChatGateway,
   ) {}
 
   private requireClient(actor: AuthenticatedUser): string {
@@ -103,16 +108,30 @@ export class ChatService {
       user: { id: string; email: string; fullName: string | null };
     },
   ) {
+    const chatPayload = {
+      id: row.id,
+      userId: row.userId,
+      text: row.body,
+      roomKey: row.roomKey,
+      sentAt: row.createdAt.toISOString(),
+      user: row.user,
+    };
+    /** Direct Socket.IO emit (reliable on single node; Redis pub/sub can lag or miss in dev). */
+    this.chatGateway.emitChatMessage(clientId, chatPayload);
+    const preview =
+      row.body.length > 160 ? `${row.body.slice(0, 157)}…` : row.body;
+    const fromName =
+      row.user.fullName?.trim() ||
+      row.user.email?.split('@')[0] ||
+      'Someone';
     await this.redis.publishWs({
-      event: 'chat:message',
+      event: 'notification',
       clientId,
       payload: {
-        id: row.id,
-        userId: row.userId,
-        text: row.body,
-        roomKey: row.roomKey,
-        sentAt: row.createdAt.toISOString(),
-        user: row.user,
+        title: 'Team chat',
+        body: `${fromName}: ${preview}`,
+        event: 'chat_message',
+        meta: { roomKey: row.roomKey },
       },
     });
   }

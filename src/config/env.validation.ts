@@ -30,22 +30,6 @@ class EnvironmentVariables {
 
   @IsOptional()
   @IsString()
-  REDIS_HOST?: string;
-
-  @IsOptional()
-  @IsString()
-  REDIS_PORT?: string;
-
-  @IsOptional()
-  @IsString()
-  REDIS_USERNAME?: string;
-
-  @IsOptional()
-  @IsString()
-  REDIS_PASSWORD?: string;
-
-  @IsOptional()
-  @IsString()
   JWT_ACCESS_EXPIRES_IN?: string;
 
   @IsOptional()
@@ -143,6 +127,46 @@ class EnvironmentVariables {
 
   @IsOptional()
   @IsString()
+  GMAIL_OAUTH_CLIENT_ID?: string;
+
+  @IsOptional()
+  @IsString()
+  GMAIL_OAUTH_CLIENT_SECRET?: string;
+
+  @IsOptional()
+  @IsString()
+  GMAIL_OAUTH_REDIRECT_URI?: string;
+
+  @IsOptional()
+  @IsString()
+  GMAIL_OAUTH_SCOPES?: string;
+
+  @IsOptional()
+  @IsString()
+  OUTLOOK_OAUTH_CLIENT_ID?: string;
+
+  @IsOptional()
+  @IsString()
+  OUTLOOK_OAUTH_CLIENT_SECRET?: string;
+
+  @IsOptional()
+  @IsString()
+  OUTLOOK_OAUTH_REDIRECT_URI?: string;
+
+  @IsOptional()
+  @IsString()
+  OUTLOOK_OAUTH_TENANT?: string;
+
+  @IsOptional()
+  @IsString()
+  OUTLOOK_OAUTH_SCOPES?: string;
+
+  @IsOptional()
+  @IsString()
+  INTEGRATION_OAUTH_BROWSER_REDIRECT_BASE?: string;
+
+  @IsOptional()
+  @IsString()
   QUICKBOOKS_SCOPES?: string;
 }
 
@@ -159,5 +183,16 @@ export function validateEnv(
       .join('; ');
     throw new Error(`Environment validation failed: ${messages}`);
   }
+
+  if (
+    process.env.NODE_ENV === 'production' &&
+    process.env.SKIP_ENV_VALIDATION !== '1' &&
+    !process.env.REDIS_URL?.trim()
+  ) {
+    throw new Error(
+      'REDIS_URL is required in production (Azure Redis: rediss://:accesskey@host:6380)',
+    );
+  }
+
   return validated;
 }

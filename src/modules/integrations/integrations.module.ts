@@ -18,6 +18,16 @@ import { QuickbooksRepository } from './quickbooks/quickbooks.repository';
 import { QuickbooksSyncService } from './quickbooks/quickbooks-sync.service';
 import { VerifymyController } from './verifymy/verifymy.controller';
 import { VerifymyService } from './verifymy/verifymy.service';
+import { EmailInboxController } from './email/email-inbox.controller';
+import { EmailInboxService } from './email/email-inbox.service';
+import { EmailSendController } from './email/email-send.controller';
+import { EmailSendService } from './email/email-send.service';
+import { GmailIntegrationController } from './email/gmail.controller';
+import { GmailIntegrationService } from './email/gmail-integration.service';
+import { GmailOAuthService } from './email/gmail-oauth.service';
+import { OutlookIntegrationController } from './email/outlook.controller';
+import { OutlookIntegrationService } from './email/outlook-integration.service';
+import { OutlookOAuthService } from './email/outlook-oauth.service';
 import { XeroIntegrationController } from './xero/xero.controller';
 import { XeroOAuthRootController } from './xero/xero-oauth-root.controller';
 import { XeroIntegrationService } from './xero/xero-integration.service';
@@ -32,6 +42,10 @@ import { XeroSyncService } from './xero/xero-sync.service';
     XeroIntegrationController,
     MyobIntegrationController,
     QuickbooksIntegrationController,
+    GmailIntegrationController,
+    OutlookIntegrationController,
+    EmailSendController,
+    EmailInboxController,
     VerifymyController,
   ],
   providers: [
@@ -45,6 +59,12 @@ import { XeroSyncService } from './xero/xero-sync.service';
     XeroOAuthService,
     MyobOAuthService,
     QuickbooksOAuthService,
+    GmailOAuthService,
+    OutlookOAuthService,
+    GmailIntegrationService,
+    OutlookIntegrationService,
+    EmailSendService,
+    EmailInboxService,
     QuickbooksRepository,
     QuickbooksSyncService,
     XeroRepository,

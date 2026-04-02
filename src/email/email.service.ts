@@ -21,7 +21,7 @@ export class EmailService {
     this.resetBaseUrl =
       this.config.get<string>('auth.resetPasswordBaseUrl') ??
       process.env.RESET_PASSWORD_BASE_URL ??
-      'https://yourdomain.com/reset-password';
+      '';
     this.isConfigured = apiKey.length > 0;
     if (this.isConfigured) {
       sgMail.setApiKey(apiKey);

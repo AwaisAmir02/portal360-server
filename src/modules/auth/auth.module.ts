@@ -15,8 +15,11 @@ import { JwtAccessStrategy } from './strategies/jwt-access.strategy';
       useFactory: (config: ConfigService) => ({
         secret: config.getOrThrow<string>('jwt.accessSecret'),
         signOptions: {
-          expiresIn: (config.get<string>('jwt.accessExpiresIn') ??
-            '15m') as any,
+          /**
+           * Access token lifetime.
+           * Falls back to 7 days if jwt.accessExpiresIn is not set in config/env.
+           */
+          expiresIn: (config.get<string>('jwt.accessExpiresIn') ?? '7d') as any,
         },
       }),
     }),
