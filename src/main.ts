@@ -1,4 +1,5 @@
 import './load-env';
+import { assertProductionEnvOrExit } from './bootstrap-env';
 import { Logger, RequestMethod, ValidationPipe } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { NestFactory } from '@nestjs/core';
@@ -8,6 +9,13 @@ import { AppModule } from './app.module';
 import { RedisIoAdapter } from './redis/redis-io.adapter';
 
 async function bootstrap() {
+  assertProductionEnvOrExit();
+
+  const boot = new Logger('Bootstrap');
+  boot.log(
+    `Starting NestJS (NODE_ENV=${process.env.NODE_ENV ?? 'undefined'}, PORT=${process.env.PORT ?? 'unset'})`,
+  );
+
   const app = await NestFactory.create(AppModule, { bufferLogs: true });
   app.useLogger(app.get(WINSTON_MODULE_NEST_PROVIDER));
   app.enableShutdownHooks();
@@ -82,9 +90,17 @@ async function bootstrap() {
   const apiPublicUrl =
     process.env.API_PUBLIC_URL?.trim().replace(/\/$/, '') ||
     'https://portal360v2backend-chhyc3dccdcug6d9.australiaeast-01.azurewebsites.net';
+
+  /** Azure sets `PORT` (e.g. 8080). Local dev may omit it — use config, or 8080 in production. */
+  const parsedPort = Number.parseInt(process.env.PORT ?? '', 10);
+  const port =
+    Number.isFinite(parsedPort) && parsedPort > 0
+      ? parsedPort
+      : process.env.NODE_ENV === 'production'
+        ? 8080
+        : (config.get<number>('port', { infer: true }) ?? 3000);
   const localSwaggerPort =
-    process.env.SWAGGER_LOCAL_PORT?.trim() ||
-    (config.get<number>('port', { infer: true }) ?? 3000);
+    process.env.SWAGGER_LOCAL_PORT?.trim() || String(port);
 
   const swaggerConfig = new DocumentBuilder()
     .setTitle('Portal360 API')
@@ -175,16 +191,9 @@ async function bootstrap() {
     },
   });
 
-  /** Azure App Service injects `PORT`; fallback matches `configuration` / `process.env.PORT`. */
-  const port =
-    Number.parseInt(process.env.PORT ?? '', 10) ||
-    config.get<number>('port', { infer: true }) ||
-    3000;
-
   await app.listen(port, '0.0.0.0');
-  const bootLogger = new Logger('Bootstrap');
-  bootLogger.log(
-    `Application listening on 0.0.0.0:${port} (NODE_ENV=${process.env.NODE_ENV ?? 'development'})`,
+  boot.log(
+    `HTTP server listening on http://0.0.0.0:${port} (health: GET /health, API prefix: /api)`,
   );
 }
 
