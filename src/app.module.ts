@@ -36,12 +36,15 @@ import { CallsModule } from './calls/calls.module';
 import { CommunicationModule } from './modules/communication/communication.module';
 import { DashboardModule } from './modules/dashboard/dashboard.module';
 import { FeedbackModule } from './modules/feedback/feedback.module';
+import { UserPersonalFilesModule } from './modules/user-personal-files/user-personal-files.module';
 import { IntegrationsModule } from './modules/integrations/integrations.module';
 import { PiIntelligenceModule } from './modules/pi-intelligence/pi-intelligence.module';
 import { ReportsModule } from './modules/reports/reports.module';
 import { CrmV2Module } from './modules/crm-v2/crm-v2.module';
 import { CrmActivitiesV2Module } from './modules/crm-activities-v2/crm-activities-v2.module';
 import { CrmSettingsV2Module } from './modules/crm-settings-v2/crm-settings-v2.module';
+import { ChecklistTemplatesModule } from './modules/checklist-templates/checklist-templates.module';
+import { TaskTemplatesModule } from './modules/task-templates/task-templates.module';
 
 const e2eSkipQueues = process.env.E2E_SKIP_QUEUES === '1';
 
@@ -108,7 +111,7 @@ const queueImports: (Type<unknown> | DynamicModule)[] = e2eSkipQueues
     ...queueImports,
     RedisModule,
     PrismaModule,
-    ...(e2eSkipQueues ? [] : [NotificationsModule]),
+    NotificationsModule,
     ChatModule,
     CallsModule,
     AuthModule,
@@ -116,6 +119,8 @@ const queueImports: (Type<unknown> | DynamicModule)[] = e2eSkipQueues
     ClientModule,
     ...(e2eSkipQueues ? [] : [TeamModule]),
     TasksModule,
+    ChecklistTemplatesModule,
+    TaskTemplatesModule,
     WorksheetsModule,
     CrmModule,
     CrmV2Module,
@@ -129,6 +134,7 @@ const queueImports: (Type<unknown> | DynamicModule)[] = e2eSkipQueues
     DashboardModule,
     ReportsModule,
     FeedbackModule,
+    UserPersonalFilesModule,
   ],
   controllers: [AppController],
   providers: [

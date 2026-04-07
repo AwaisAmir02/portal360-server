@@ -30,6 +30,26 @@ class EnvironmentVariables {
 
   @IsOptional()
   @IsString()
+  REDIS_HOST?: string;
+
+  @IsOptional()
+  @IsString()
+  REDIS_PORT?: string;
+
+  @IsOptional()
+  @IsString()
+  REDIS_USERNAME?: string;
+
+  @IsOptional()
+  @IsString()
+  REDIS_PASSWORD?: string;
+
+  @IsOptional()
+  @IsString()
+  REDIS_TLS?: string;
+
+  @IsOptional()
+  @IsString()
   JWT_ACCESS_EXPIRES_IN?: string;
 
   @IsOptional()
@@ -157,6 +177,11 @@ class EnvironmentVariables {
   @IsString()
   OUTLOOK_OAUTH_TENANT?: string;
 
+  /** @deprecated Prefer OUTLOOK_OAUTH_TENANT — still accepted in configuration.ts */
+  @IsOptional()
+  @IsString()
+  OUTLOOK_TENANT_ID?: string;
+
   @IsOptional()
   @IsString()
   OUTLOOK_OAUTH_SCOPES?: string;
@@ -187,10 +212,13 @@ export function validateEnv(
   if (
     process.env.NODE_ENV === 'production' &&
     process.env.SKIP_ENV_VALIDATION !== '1' &&
-    !process.env.REDIS_URL?.trim()
+    !process.env.REDIS_URL?.trim() &&
+    !(
+      process.env.REDIS_HOST?.trim() && process.env.REDIS_PORT?.trim()
+    )
   ) {
     throw new Error(
-      'REDIS_URL is required in production (Azure Redis: rediss://:accesskey@host:6380)',
+      'Production requires REDIS_URL (recommended) or REDIS_HOST + REDIS_PORT (e.g. Azure Redis TLS)',
     );
   }
 

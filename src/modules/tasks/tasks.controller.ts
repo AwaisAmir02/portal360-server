@@ -50,6 +50,16 @@ export class TasksController {
     return this.tasksService.list(actor, query);
   }
 
+  @Roles(UserRole.USER)
+  @Post(':id/duplicate')
+  @ApiOperation({
+    summary:
+      'Duplicate task (same worksheet; copies title with “ (copy)”, description, checklist lines)',
+  })
+  duplicate(@CurrentUser() actor: AuthenticatedUser, @Param('id') id: string) {
+    return this.tasksService.duplicate(actor, id);
+  }
+
   @Roles(UserRole.USER, UserRole.CLIENT)
   @Get(':id')
   @ApiOperation({

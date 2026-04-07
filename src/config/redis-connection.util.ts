@@ -1,9 +1,9 @@
 import type { RedisOptions } from 'ioredis';
 
 /**
- * Redis for Portal360 — Azure Cache for Redis uses TLS (`rediss://`, port 6380).
- * Use `REDIS_URL` only (no REDIS_HOST/PORT). In development, falls back to local Redis
- * when `REDIS_URL` is unset.
+ * Redis for Portal360 — prefer `REDIS_URL` (Azure `rediss://…:6380`, Upstash, etc.).
+ * If unset, `REDIS_HOST` + `REDIS_PORT` (+ optional user/password) are supported for Redis Cloud / legacy setups.
+ * Local dev fallback: `redis://127.0.0.1:6379` when nothing else is set.
  */
 export function resolveRedisConnection(
   env: NodeJS.ProcessEnv,
@@ -13,9 +13,48 @@ export function resolveRedisConnection(
     return url;
   }
 
+  const host = env.REDIS_HOST?.trim();
+  const portRaw = env.REDIS_PORT?.trim();
+  if (host && portRaw) {
+    const port = parseInt(portRaw, 10);
+    if (!Number.isFinite(port)) {
+      throw new Error(
+        'REDIS_PORT must be a valid number when REDIS_HOST is set',
+      );
+    }
+    const username = env.REDIS_USERNAME?.trim();
+    const password = env.REDIS_PASSWORD?.trim();
+    const useTls =
+      env.REDIS_TLS === '1' ||
+      env.REDIS_TLS === 'true' ||
+      port === 6380;
+    const opts: RedisOptions = {
+      host,
+      port,
+      lazyConnect: true,
+      maxRetriesPerRequest: null,
+      enableReadyCheck: true,
+      connectTimeout: 10_000,
+      retryStrategy: (times: number) => {
+        if (times > 10) return null;
+        return Math.min(times * 200, 3000);
+      },
+    };
+    if (username) {
+      opts.username = username;
+    }
+    if (password) {
+      opts.password = password;
+    }
+    if (useTls) {
+      opts.tls = { rejectUnauthorized: true };
+    }
+    return opts;
+  }
+
   if (env.NODE_ENV === 'production') {
     throw new Error(
-      'REDIS_URL is required in production (e.g. rediss://:key@host:6380 for Azure Redis TLS)',
+      'REDIS_URL is required in production (e.g. rediss://:key@host:6380 for Azure Redis TLS), or set REDIS_HOST + REDIS_PORT',
     );
   }
 

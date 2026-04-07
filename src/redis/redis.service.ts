@@ -17,6 +17,8 @@ export type Portal360WsMessage = {
   payload: Record<string, unknown>;
 };
 
+export type LocalNotificationEmitter = (msg: Portal360WsMessage) => void;
+
 function createRedisClient(connection: string | RedisOptions): Redis {
   if (typeof connection === 'string') {
     return new Redis(connection, {
@@ -44,6 +46,7 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     Set<(ch: string, msg: string) => void>
   >();
   private readonly subscribedChannels = new Set<string>();
+  private localNotificationEmit?: LocalNotificationEmitter;
 
   constructor(private readonly config: ConfigService) {
     const connection = this.config.getOrThrow<string | RedisOptions>(
@@ -129,13 +132,28 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
   }
 
   async publishWs(message: Portal360WsMessage): Promise<void> {
-    await this.client.publish(REDIS_CHANNEL_WS, JSON.stringify(message));
+    try {
+      await this.client.publish(REDIS_CHANNEL_WS, JSON.stringify(message));
+    } catch (e) {
+      this.logger.warn(
+        `publishWs failed (${e instanceof Error ? e.message : String(e)}); attempting local emit`,
+      );
+      this.localNotificationEmit?.(message);
+    }
   }
 
-  subscribeChannel(
+  /**
+   * Same-process fallback when Redis publish fails (e.g. transient connection loss).
+   * Set by {@link NotificationGateway} to dispatch to Socket.IO without pub/sub.
+   */
+  setLocalNotificationEmitter(fn: LocalNotificationEmitter | undefined): void {
+    this.localNotificationEmit = fn;
+  }
+
+  async subscribeChannelAsync(
     channel: string,
     handler: (channel: string, message: string) => void,
-  ): () => void {
+  ): Promise<() => void> {
     let set = this.messageHandlers.get(channel);
     if (!set) {
       set = new Set();
@@ -144,10 +162,19 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     set.add(handler);
     if (!this.subscribedChannels.has(channel)) {
       this.subscribedChannels.add(channel);
-      void this.subscriber.subscribe(channel).catch((e) => {
-        this.logger.error(`Subscribe failed: ${(e as Error).message}`);
+      try {
+        await this.subscriber.subscribe(channel);
+      } catch (e) {
         this.subscribedChannels.delete(channel);
-      });
+        set.delete(handler);
+        if (set.size === 0) {
+          this.messageHandlers.delete(channel);
+        }
+        this.logger.error(
+          `Subscribe failed: ${e instanceof Error ? e.message : String(e)}`,
+        );
+        throw e;
+      }
     }
     return () => {
       const s = this.messageHandlers.get(channel);

@@ -70,8 +70,14 @@ export default () => {
         clientId: process.env.VERIFYMY_CLIENT_ID ?? '',
       },
       gmail: {
-        clientId: process.env.GMAIL_OAUTH_CLIENT_ID ?? '',
-        clientSecret: process.env.GMAIL_OAUTH_CLIENT_SECRET ?? '',
+        clientId:
+          process.env.GMAIL_OAUTH_CLIENT_ID?.trim() ||
+          process.env.GOOGLE_CLIENT_ID?.trim() ||
+          '',
+        clientSecret:
+          process.env.GMAIL_OAUTH_CLIENT_SECRET?.trim() ||
+          process.env.GOOGLE_CLIENT_SECRET?.trim() ||
+          '',
         redirectUri: process.env.GMAIL_OAUTH_REDIRECT_URI ?? '',
         /** Space-separated scopes; default includes send + read profile. */
         scopes: process.env.GMAIL_OAUTH_SCOPES ?? '',
@@ -80,7 +86,11 @@ export default () => {
         clientId: process.env.OUTLOOK_OAUTH_CLIENT_ID ?? '',
         clientSecret: process.env.OUTLOOK_OAUTH_CLIENT_SECRET ?? '',
         redirectUri: process.env.OUTLOOK_OAUTH_REDIRECT_URI ?? '',
-        tenant: process.env.OUTLOOK_OAUTH_TENANT ?? 'common',
+        /** `OUTLOOK_OAUTH_TENANT` (preferred) or legacy `OUTLOOK_TENANT_ID`. */
+        tenant:
+          process.env.OUTLOOK_OAUTH_TENANT?.trim() ||
+          process.env.OUTLOOK_TENANT_ID?.trim() ||
+          'common',
         scopes: process.env.OUTLOOK_OAUTH_SCOPES ?? '',
       },
     },

@@ -7,6 +7,7 @@ import { Prisma, TaskStatus, UserRole } from '@prisma/client';
 import { RealtimeEventsService } from '../../common/services/realtime-events.service';
 import { assertNotClientPortal } from '../../common/utils/tenant-member-policy.util';
 import { AuthenticatedUser } from '../../common/interfaces/authenticated-user.interface';
+import { PlanLimitsService } from '../billing/plan-limits.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { RedisService } from '../../redis/redis.service';
 import { CreateTaskDto } from './dto/create-task.dto';
@@ -110,6 +111,7 @@ export class TasksService {
     private readonly prisma: PrismaService,
     private readonly realtime: RealtimeEventsService,
     private readonly redis: RedisService,
+    private readonly planLimits: PlanLimitsService,
   ) {}
 
   private statsPulse(clientId: string) {
@@ -332,6 +334,7 @@ export class TasksService {
     if (actor.role !== UserRole.USER) {
       throw new ForbiddenException('Only USER can create tasks');
     }
+    await this.planLimits.assertCanCreateTask(clientId);
     const worksheet = await this.prisma.worksheet.findFirst({
       where: { id: dto.worksheetId.trim(), clientId, isDeleted: false },
     });
@@ -340,11 +343,28 @@ export class TasksService {
     const assigneeIds = this.resolveCreateAssigneeIds(dto);
     await this.validateAssigneeUsers(clientId, assigneeIds);
 
+    let description = dto.description?.trim();
+    let templateIdForChecklist = dto.checklistTemplateId?.trim();
+    if (dto.taskTemplateId?.trim()) {
+      const tt = await this.prisma.taskTemplate.findFirst({
+        where: { id: dto.taskTemplateId.trim(), clientId },
+        select: { description: true, checklistTemplateId: true },
+      });
+      if (tt) {
+        if (!description && tt.description?.trim()) {
+          description = tt.description.trim();
+        }
+        if (!templateIdForChecklist && tt.checklistTemplateId) {
+          templateIdForChecklist = tt.checklistTemplateId;
+        }
+      }
+    }
+
     const task = await this.prisma.$transaction(async (tx) => {
       const created = await tx.task.create({
         data: {
           title: dto.title.trim(),
-          description: dto.description?.trim(),
+          description,
           status: dto.status ?? TaskStatus.TODO,
           priority: dto.priority ?? 'MEDIUM',
           dueDate: dto.dueDate ? new Date(dto.dueDate) : undefined,
@@ -372,6 +392,22 @@ export class TasksService {
           created.id,
           dto.subtasks,
         );
+      }
+      if (templateIdForChecklist) {
+        const tpl = await tx.checklistTemplate.findFirst({
+          where: { id: templateIdForChecklist, clientId },
+        });
+        if (tpl) {
+          const raw = tpl.items;
+          const arr = Array.isArray(raw) ? raw : [];
+          for (const line of arr) {
+            if (typeof line === 'string' && line.trim()) {
+              await tx.checklistItem.create({
+                data: { taskId: created.id, text: line.trim() },
+              });
+            }
+          }
+        }
       }
       return tx.task.findFirstOrThrow({
         where: { id: created.id },
@@ -412,6 +448,82 @@ export class TasksService {
         meta: { taskId: task.id, worksheetId: worksheet.id },
       });
     }
+
+    this.statsPulse(clientId);
+    return task;
+  }
+
+  async duplicate(actor: AuthenticatedUser, id: string) {
+    const clientId = this.requireClient(actor);
+    if (actor.role !== UserRole.USER) {
+      throw new ForbiddenException('Only USER can duplicate tasks');
+    }
+    await this.planLimits.assertCanCreateTask(clientId);
+    const source = await this.prisma.task.findFirst({
+      where: { id, clientId, isDeleted: false },
+      include: {
+        checklistItems: { orderBy: { createdAt: 'asc' } },
+      },
+    });
+    if (!source) throw new NotFoundException('Task not found');
+
+    const base = source.title.trim();
+    const suffix = ' (copy)';
+    const newTitle =
+      base.length + suffix.length > 200
+        ? `${base.slice(0, Math.max(0, 200 - suffix.length))}${suffix}`
+        : `${base}${suffix}`;
+
+    const task = await this.prisma.$transaction(async (tx) => {
+      const created = await tx.task.create({
+        data: {
+          title: newTitle,
+          description: source.description,
+          status: TaskStatus.TODO,
+          priority: source.priority,
+          worksheetId: source.worksheetId,
+          createdBy: actor.userId,
+          clientId,
+        },
+      });
+      for (const it of source.checklistItems) {
+        await tx.checklistItem.create({
+          data: {
+            taskId: created.id,
+            text: it.text,
+            isCompleted: false,
+          },
+        });
+      }
+      return tx.task.findFirstOrThrow({
+        where: { id: created.id },
+        include: taskReturnInclude,
+      });
+    });
+
+    await this.createLog({
+      taskId: task.id,
+      action: 'create',
+      performedBy: actor.userId,
+      changes: {
+        duplicatedFrom: id,
+        title: task.title,
+        status: task.status,
+        priority: task.priority,
+      },
+    });
+
+    await this.pushNotification({
+      event: 'task_created',
+      title: 'Task duplicated',
+      body: `${task.title} was created from a copy`,
+      clientId,
+      meta: {
+        taskId: task.id,
+        worksheetId: task.worksheetId,
+        duplicatedFrom: id,
+      },
+    });
 
     this.statsPulse(clientId);
     return task;

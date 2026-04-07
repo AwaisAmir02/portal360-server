@@ -1,6 +1,7 @@
 import { Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
+import { PortalCallKind } from '@prisma/client';
 import {
   ConnectedSocket,
   MessageBody,
@@ -13,16 +14,21 @@ import {
 import { Server, Socket } from 'socket.io';
 import { JwtPayload } from '../common/interfaces/jwt-payload.interface';
 import { RedisService } from '../redis/redis.service';
+import { CallsService } from './calls.service';
 
 type InviteBody = {
   roomId?: string;
   kind?: 'audio' | 'video';
   fromName?: string;
+  /** When set, only this user receives the invite + signals (1:1). */
+  targetUserId?: string;
 };
 
 type SignalBody = {
   roomId?: string;
   data?: unknown;
+  /** Other party’s user id — required for targeted 1:1 routing. */
+  toUserId?: string;
 };
 
 /**
@@ -42,6 +48,7 @@ export class CallsGateway implements OnGatewayConnection, OnGatewayDisconnect {
     private readonly jwt: JwtService,
     private readonly config: ConfigService,
     private readonly redis: RedisService,
+    private readonly callsService: CallsService,
   ) {}
 
   async handleConnection(client: Socket): Promise<void> {
@@ -101,7 +108,27 @@ export class CallsGateway implements OnGatewayConnection, OnGatewayDisconnect {
       fromUserId: userId,
       fromName,
     };
-    client.to(`client:${clientId}`).emit('incoming_call', payload);
+    const targetId = body.targetUserId?.trim();
+
+    if (targetId) {
+      const sockets = await this.server.in(`user:${targetId}`).fetchSockets();
+      this.server.to(`user:${targetId}`).emit('incoming_call', payload);
+      if (sockets.length === 0) {
+        const startedAt = new Date();
+        await this.callsService.recordMissedIncomingForOfflinePeer({
+          clientId,
+          targetUserId: targetId,
+          fromUserId: userId,
+          fromName,
+          roomId,
+          kind: kind === 'audio' ? PortalCallKind.audio : PortalCallKind.video,
+          startedAt,
+        });
+      }
+    } else {
+      client.to(`client:${clientId}`).emit('incoming_call', payload);
+    }
+
     await this.redis.publishWs({
       event: 'notification',
       clientId,
@@ -109,7 +136,7 @@ export class CallsGateway implements OnGatewayConnection, OnGatewayDisconnect {
         title: 'Incoming call',
         body: `${fromName} — ${kind === 'video' ? 'Video' : 'Audio'} call`,
         event: 'incoming_call',
-        meta: { roomId, kind, fromUserId: userId },
+        meta: { roomId, kind, fromUserId: userId, targetUserId: targetId },
       },
     });
     return { ok: true as const };
@@ -122,21 +149,40 @@ export class CallsGateway implements OnGatewayConnection, OnGatewayDisconnect {
     if (!clientId || !userId || !body?.roomId?.trim()) {
       return { ok: false as const };
     }
-    client.to(`client:${clientId}`).emit('call_signal', {
-      roomId: body.roomId.trim(),
-      fromUserId: userId,
-      data: body.data,
-    });
+    const roomId = body.roomId.trim();
+    const toUserId = body.toUserId?.trim();
+    if (toUserId) {
+      this.server.to(`user:${toUserId}`).emit('call_signal', {
+        roomId,
+        fromUserId: userId,
+        data: body.data,
+      });
+    } else {
+      client.to(`client:${clientId}`).emit('call_signal', {
+        roomId,
+        fromUserId: userId,
+        data: body.data,
+      });
+    }
     return { ok: true as const };
   }
 
   @SubscribeMessage('end')
-  end(@ConnectedSocket() client: Socket, @MessageBody() body: { roomId?: string }) {
+  end(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() body: { roomId?: string; toUserId?: string },
+  ) {
     const clientId = client.data['clientId'] as string | undefined;
     if (!clientId || !body?.roomId?.trim()) {
       return { ok: false as const };
     }
-    client.to(`client:${clientId}`).emit('call_ended', { roomId: body.roomId.trim() });
+    const roomId = body.roomId.trim();
+    const toUserId = body.toUserId?.trim();
+    if (toUserId) {
+      this.server.to(`user:${toUserId}`).emit('call_ended', { roomId });
+    } else {
+      client.to(`client:${clientId}`).emit('call_ended', { roomId });
+    }
     return { ok: true as const };
   }
 }

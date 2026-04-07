@@ -179,6 +179,8 @@ model Client {
   crmV2FieldPolicies        CrmFieldProtectionPolicyV2[]
   crmV2FieldRevealAudits    CrmFieldRevealAuditV2[]
   portalCallLogs           PortalCallLog[]
+  checklistTemplates     ChecklistTemplate[]
+  taskTemplates          TaskTemplate[]
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 }
@@ -229,11 +231,53 @@ model User {
   crmV2ActivitiesCreated     CrmActivityV2[] @relation("CrmV2ActivityCreator")
   crmV2FieldRevealAudits     CrmFieldRevealAuditV2[]
   portalCallLogs             PortalCallLog[]
+  userPersonalFolders        UserPersonalFolder[]
+  userPersonalFiles          UserPersonalFile[]
+  checklistTemplatesCreated  ChecklistTemplate[] @relation("ChecklistTemplateCreator")
+  taskTemplatesCreated       TaskTemplate[] @relation("TaskTemplateCreator")
   createdAt        DateTime  @default(now())
   updatedAt        DateTime  @updatedAt
 
   @@index([clientId])
   @@index([email])
+}
+
+/// Personal workspace folders (sidebar File Center) — per-user tree, not client CommunicationFolder.
+model UserPersonalFolder {
+  id         String   @id @default(cuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  parentId   String?
+  parent     UserPersonalFolder?  @relation("UserPersonalFolderTree", fields: [parentId], references: [id], onDelete: Cascade)
+  children   UserPersonalFolder[]   @relation("UserPersonalFolderTree")
+  name       String
+  /// UI accent: slate | orange | red | amber | emerald | violet
+  colorKey   String   @default("slate")
+  tags       String[] @default([])
+  isFavorite Boolean  @default(false)
+  sortOrder  Int      @default(0)
+  files      UserPersonalFile[]
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([userId])
+  @@index([userId, parentId])
+}
+
+model UserPersonalFile {
+  id        String             @id @default(cuid())
+  userId    String
+  user      User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  folderId  String
+  folder    UserPersonalFolder @relation(fields: [folderId], references: [id], onDelete: Cascade)
+  fileName  String
+  fileUrl   String
+  mimeType  String?
+  sizeBytes Int?
+  createdAt DateTime           @default(now())
+  updatedAt DateTime           @updatedAt
+
+  @@index([userId, folderId])
 }
 
 /// OAuth connection for Xero / MYOB / QuickBooks — tokens stored encrypted at rest.
@@ -754,6 +798,41 @@ model ChecklistItem {
   updatedAt   DateTime @updatedAt
 
   @@index([taskId])
+}
+
+/// Reusable checklist line lists for tasks (managed in Settings → Tasks).
+model ChecklistTemplate {
+  id        String   @id @default(cuid())
+  clientId  String
+  client    Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  name      String
+  /// JSON array of strings (checklist lines).
+  items     Json
+  createdBy String
+  creator   User     @relation("ChecklistTemplateCreator", fields: [createdBy], references: [id], onDelete: Cascade)
+  taskTemplates TaskTemplate[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([clientId])
+}
+
+/// Preset task title/description + optional checklist template (Settings → Tasks).
+model TaskTemplate {
+  id                  String             @id @default(cuid())
+  clientId            String
+  client              Client             @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  name                String
+  title               String
+  description         String?
+  checklistTemplateId String?
+  checklistTemplate   ChecklistTemplate? @relation(fields: [checklistTemplateId], references: [id], onDelete: SetNull)
+  createdBy           String
+  creator             User               @relation("TaskTemplateCreator", fields: [createdBy], references: [id], onDelete: Cascade)
+  createdAt           DateTime           @default(now())
+  updatedAt           DateTime           @updatedAt
+
+  @@index([clientId])
 }
 
 model Attachment {

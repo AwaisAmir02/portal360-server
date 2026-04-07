@@ -35,8 +35,11 @@ export class NotificationGateway
     private readonly redis: RedisService,
   ) {}
 
-  onModuleInit(): void {
-    this.unsubscribeRedis = this.redis.subscribeChannel(
+  async onModuleInit(): Promise<void> {
+    this.redis.setLocalNotificationEmitter((msg) =>
+      this.dispatchFromRedis(msg),
+    );
+    this.unsubscribeRedis = await this.redis.subscribeChannelAsync(
       REDIS_CHANNEL_WS,
       (_ch, raw) => {
         let msg: Portal360WsMessage;
@@ -45,22 +48,27 @@ export class NotificationGateway
         } catch {
           return;
         }
-        const { event, clientId, userId, payload } = msg;
-        if (event?.startsWith('chat:')) {
-          return;
-        }
-        /** User-targeted first — avoids duplicate emits when both rooms are set. */
-        if (userId) {
-          this.server.to(`user:${userId}`).emit(event, payload);
-        } else if (clientId) {
-          this.server.to(`client:${clientId}`).emit(event, payload);
-        }
+        this.dispatchFromRedis(msg);
       },
     );
   }
 
   onModuleDestroy(): void {
+    this.redis.setLocalNotificationEmitter(undefined);
     this.unsubscribeRedis?.();
+  }
+
+  private dispatchFromRedis(msg: Portal360WsMessage): void {
+    const { event, clientId, userId, payload } = msg;
+    if (event?.startsWith('chat:')) {
+      return;
+    }
+    /** User-targeted first — avoids duplicate emits when both rooms are set. */
+    if (userId) {
+      this.server.to(`user:${userId}`).emit(event, payload);
+    } else if (clientId) {
+      this.server.to(`client:${clientId}`).emit(event, payload);
+    }
   }
 
   async handleConnection(client: Socket): Promise<void> {

@@ -1,4 +1,5 @@
 import { ForbiddenException, Injectable } from '@nestjs/common';
+import { PortalCallKind } from '@prisma/client';
 import type { AuthenticatedUser } from '../common/interfaces/authenticated-user.interface';
 import { PrismaService } from '../prisma/prisma.service';
 import { PostCallLogDto } from './dto/post-call-log.dto';
@@ -64,5 +65,51 @@ export class CallsService {
       select: { id: true },
     });
     return { ok: true as const, id: row.id };
+  }
+
+  /**
+   * Server-side missed call for a specific user when they are offline (no `/calls` socket).
+   * Used by CallsGateway after a targeted invite.
+   */
+  async recordMissedIncomingForOfflinePeer(params: {
+    clientId: string;
+    targetUserId: string;
+    fromUserId: string;
+    fromName: string;
+    roomId: string;
+    kind: PortalCallKind;
+    startedAt: Date;
+  }) {
+    const [caller, callee] = await Promise.all([
+      this.prisma.user.findFirst({
+        where: { id: params.fromUserId, clientId: params.clientId },
+        select: { id: true },
+      }),
+      this.prisma.user.findFirst({
+        where: { id: params.targetUserId, clientId: params.clientId },
+        select: { id: true },
+      }),
+    ]);
+    if (!caller || !callee) {
+      return { ok: false as const, error: 'invalid_peers' };
+    }
+    const endedAt = new Date();
+    await this.prisma.portalCallLog.create({
+      data: {
+        clientId: params.clientId,
+        userId: params.targetUserId,
+        peerUserId: params.fromUserId,
+        peerName: params.fromName.trim().slice(0, 200),
+        roomId: params.roomId.trim().slice(0, 80),
+        kind: params.kind,
+        direction: 'incoming',
+        outcome: 'missed',
+        startedAt: params.startedAt,
+        endedAt,
+        durationSec: null,
+      },
+      select: { id: true },
+    });
+    return { ok: true as const };
   }
 }

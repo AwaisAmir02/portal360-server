@@ -211,7 +211,13 @@ export class DashboardService {
         where: { clientId, isActive: true },
       }),
       this.prisma.notification.count({
-        where: { userId: actor.userId, readAt: null },
+        where: {
+          readAt: null,
+          OR: [
+            { userId: actor.userId },
+            { userId: null, clientId },
+          ],
+        },
       }),
       this.prisma.integrationConnection.count({
         where: { clientId },

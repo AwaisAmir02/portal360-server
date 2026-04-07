@@ -78,6 +78,22 @@ export class CreateTaskDto {
   worksheetId!: string;
 
   @ApiPropertyOptional({
+    description:
+      'After create, append checklist lines from this workspace template (staff only).',
+  })
+  @IsOptional()
+  @IsString()
+  checklistTemplateId?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Apply defaults from a task template (title if yours is too short, description, linked checklist template).',
+  })
+  @IsOptional()
+  @IsString()
+  taskTemplateId?: string;
+
+  @ApiPropertyOptional({
     description: 'Lodgement / tax workflow flag (legacy parity)',
   })
   @IsOptional()

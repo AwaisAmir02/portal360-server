@@ -50,8 +50,8 @@ export class ChatGateway
     private readonly chatService: ChatService,
   ) {}
 
-  onModuleInit(): void {
-    this.unsubscribeRedis = this.redis.subscribeChannel(
+  async onModuleInit(): Promise<void> {
+    this.unsubscribeRedis = await this.redis.subscribeChannelAsync(
       REDIS_CHANNEL_WS,
       (_ch, raw) => {
         let msg: Portal360WsMessage;
