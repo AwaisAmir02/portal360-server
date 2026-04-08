@@ -11,6 +11,26 @@ export class AppController {
 
   @Public()
   @SkipThrottle()
+  @Get('livez')
+  @ApiOperation({
+    summary: 'Liveness probe',
+    description:
+      'Returns 200 when the NestJS process is running. Use for Azure warmup and container liveness.',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Process is alive',
+  })
+  livez() {
+    return {
+      status: 'ok' as const,
+      service: 'portal360-backend',
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  @Public()
+  @SkipThrottle()
   @Get('health')
   @ApiOperation({
     summary: 'Readiness probe (PostgreSQL + Redis)',

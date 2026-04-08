@@ -48,6 +48,7 @@ async function bootstrap() {
   app.setGlobalPrefix('api', {
     exclude: [
       { path: 'health', method: RequestMethod.GET },
+      { path: 'livez', method: RequestMethod.GET },
       { path: 'xero-callback', method: RequestMethod.GET },
       { path: 'xero/login-callback', method: RequestMethod.GET },
     ],
@@ -190,7 +191,7 @@ async function bootstrap() {
 
   await app.listen(port, '0.0.0.0');
   boot.log(
-    `HTTP server listening on http://0.0.0.0:${port} (health: GET /health, API prefix: /api)`,
+    `HTTP server listening on http://0.0.0.0:${port} (livez: GET /livez, health: GET /health, API prefix: /api)`,
   );
 }
 
