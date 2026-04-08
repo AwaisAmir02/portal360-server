@@ -31,10 +31,7 @@ async function bootstrap() {
   const wsAdapter = new RedisIoAdapter(app);
   app.useWebSocketAdapter(wsAdapter);
 
-  /**
-   * Xero pre-approved redirect URIs are often root paths (`/xero-callback`).
-   * Raw Express registration  `init()` runs *after* Nest's 404 — use prefix exclude + controller instead.
-   */
+ 
   app.setGlobalPrefix('api', {
     exclude: [
       { path: 'health', method: RequestMethod.GET },
