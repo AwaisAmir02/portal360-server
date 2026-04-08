@@ -19,6 +19,7 @@ export class PrismaService
   implements OnModuleInit, OnModuleDestroy
 {
   private readonly logger = new Logger(PrismaService.name);
+  private connectStarted = false;
 
   constructor(private readonly config: ConfigService) {
     const connectionString = config.getOrThrow<string>('database.url');
@@ -30,8 +31,21 @@ export class PrismaService
       this.logger.log('Database: connect skipped (E2E_SKIP_DB=1)');
       return;
     }
-    await this.$connect();
-    this.logger.log('Database connected');
+    if (this.connectStarted) {
+      return;
+    }
+    this.connectStarted = true;
+    setTimeout(() => {
+      void this.$connect()
+        .then(() => {
+          this.logger.log('Database connected');
+        })
+        .catch((e: unknown) => {
+          this.logger.error(
+            `Database connection failed: ${e instanceof Error ? e.message : String(e)}`,
+          );
+        });
+    }, 0);
   }
 
   async onModuleDestroy(): Promise<void> {

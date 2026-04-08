@@ -31,18 +31,18 @@ export class AppController {
 
   @Public()
   @SkipThrottle()
-  @Get('health')
+  @Get('readyz')
   @ApiOperation({
     summary: 'Readiness probe (PostgreSQL + Redis)',
     description:
-      'Returns 200 when DB and Redis are reachable; 503 if degraded. Use for Azure App Service health checks.',
+      'Returns 200 when DB and Redis are reachable; 503 if degraded. Use for infrastructure readiness checks, not warmup.',
   })
   @ApiResponse({
     status: 200,
     description: 'All checks passed',
   })
   @ApiResponse({ status: 503, description: 'Database or Redis unavailable' })
-  health() {
+  readyz() {
     return this.healthService.getDetailedHealth();
   }
 }

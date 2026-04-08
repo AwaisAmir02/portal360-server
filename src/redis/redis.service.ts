@@ -85,23 +85,18 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
       this.logger.log('Redis: connect skipped (E2E_SKIP_REDIS_CONNECT=1)');
       return;
     }
-    const degradedRedis =
-      process.env.REDIS_OPTIONAL === '1' || process.env.DISABLE_QUEUES === '1';
-    try {
-      await Promise.all([this.client.ping(), this.subscriber.ping()]);
-      this.logger.log('Redis connected');
-    } catch (e) {
-      const message =
-        e instanceof Error ? e.message : String(e);
-      if (degradedRedis) {
-        this.logger.warn(
-          `Redis unavailable; continuing in degraded mode (${message})`,
-        );
-        return;
-      }
-      this.logger.error(`Redis connection failed: ${message}`);
-      throw e;
-    }
+    setTimeout(() => {
+      void Promise.all([this.client.ping(), this.subscriber.ping()])
+        .then(() => {
+          this.logger.log('Redis connected');
+        })
+        .catch((e: unknown) => {
+          const message = e instanceof Error ? e.message : String(e);
+          this.logger.warn(
+            `Redis unavailable; continuing in degraded mode (${message})`,
+          );
+        });
+    }, 0);
   }
 
   async onModuleDestroy(): Promise<void> {

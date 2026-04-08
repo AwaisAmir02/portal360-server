@@ -29,16 +29,6 @@ async function bootstrap() {
       ? redisConn
       : undefined;
   const wsAdapter = new RedisIoAdapter(app);
-  if (redisUrl) {
-    try {
-      await wsAdapter.connectToRedis(redisUrl);
-    } catch (e) {
-      const log = new Logger('Bootstrap');
-      log.warn(
-        `Socket.IO Redis adapter disabled (${e instanceof Error ? e.message : String(e)}); single-node mode`,
-      );
-    }
-  }
   app.useWebSocketAdapter(wsAdapter);
 
   /**
@@ -49,6 +39,7 @@ async function bootstrap() {
     exclude: [
       { path: 'health', method: RequestMethod.GET },
       { path: 'livez', method: RequestMethod.GET },
+      { path: 'readyz', method: RequestMethod.GET },
       { path: 'xero-callback', method: RequestMethod.GET },
       { path: 'xero/login-callback', method: RequestMethod.GET },
     ],
@@ -165,13 +156,18 @@ async function bootstrap() {
     .addServer(`http://127.0.0.1:${localSwaggerPort}`, 'Local API')
     .build();
 
+  const expressInstance = app.getHttpAdapter().getInstance();
+  expressInstance.get('/', (_req: unknown, res: any) => res.status(200).send('OK'));
+  expressInstance.get('/health', (_req: unknown, res: any) =>
+    res.status(200).json({ status: 'ok' }),
+  );
+
   const document = SwaggerModule.createDocument(app, swaggerConfig, {
     deepScanRoutes: true,
   });
 
   // Also serve the OpenAPI JSON at stable URLs (useful for clients that
   // expect `.../docs/swagger.json` rather than reading it only from Swagger UI).
-  const expressInstance = app.getHttpAdapter().getInstance();
   expressInstance.get('/api/swagger.json', (_req: unknown, res: any) =>
     res.json(document),
   );
@@ -191,8 +187,16 @@ async function bootstrap() {
 
   await app.listen(port, '0.0.0.0');
   boot.log(
-    `HTTP server listening on http://0.0.0.0:${port} (livez: GET /livez, health: GET /health, API prefix: /api)`,
+    `HTTP server listening on http://0.0.0.0:${port} (root: GET /, health: GET /health, livez: GET /livez, readyz: GET /readyz, API prefix: /api)`,
   );
+
+  if (redisUrl) {
+    void wsAdapter.connectToRedis(redisUrl).catch((e: unknown) => {
+      boot.warn(
+        `Socket.IO Redis adapter disabled (${e instanceof Error ? e.message : String(e)}); single-node mode`,
+      );
+    });
+  }
 }
 
 bootstrap().catch((err: unknown) => {

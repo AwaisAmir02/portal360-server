@@ -64,26 +64,32 @@ export class ChatGateway
   }
 
   async onModuleInit(): Promise<void> {
-    this.unsubscribeRedis = await this.redis.subscribeChannelAsync(
-      REDIS_CHANNEL_WS,
-      (_ch, raw) => {
-        let msg: Portal360WsMessage;
-        try {
-          msg = JSON.parse(raw) as Portal360WsMessage;
-        } catch {
-          return;
-        }
-        const { event, clientId, payload } = msg;
-        if (!event?.startsWith('chat:') || !clientId) {
-          return;
-        }
-        /** `chat:message` is emitted in-process from {@link ChatService}; Redis only for typing etc. */
-        if (event === 'chat:message') {
-          return;
-        }
-        this.server.to(`client:${clientId}`).emit(event, payload);
-      },
-    );
+    try {
+      this.unsubscribeRedis = await this.redis.subscribeChannelAsync(
+        REDIS_CHANNEL_WS,
+        (_ch, raw) => {
+          let msg: Portal360WsMessage;
+          try {
+            msg = JSON.parse(raw) as Portal360WsMessage;
+          } catch {
+            return;
+          }
+          const { event, clientId, payload } = msg;
+          if (!event?.startsWith('chat:') || !clientId) {
+            return;
+          }
+          /** `chat:message` is emitted in-process from {@link ChatService}; Redis only for typing etc. */
+          if (event === 'chat:message') {
+            return;
+          }
+          this.server.to(`client:${clientId}`).emit(event, payload);
+        },
+      );
+    } catch (e) {
+      this.logger.warn(
+        `Redis chat subscription unavailable; continuing without cross-node fan-out (${e instanceof Error ? e.message : String(e)})`,
+      );
+    }
   }
 
   onModuleDestroy(): void {

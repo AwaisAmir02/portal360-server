@@ -39,18 +39,24 @@ export class NotificationGateway
     this.redis.setLocalNotificationEmitter((msg) =>
       this.dispatchFromRedis(msg),
     );
-    this.unsubscribeRedis = await this.redis.subscribeChannelAsync(
-      REDIS_CHANNEL_WS,
-      (_ch, raw) => {
-        let msg: Portal360WsMessage;
-        try {
-          msg = JSON.parse(raw) as Portal360WsMessage;
-        } catch {
-          return;
-        }
-        this.dispatchFromRedis(msg);
-      },
-    );
+    try {
+      this.unsubscribeRedis = await this.redis.subscribeChannelAsync(
+        REDIS_CHANNEL_WS,
+        (_ch, raw) => {
+          let msg: Portal360WsMessage;
+          try {
+            msg = JSON.parse(raw) as Portal360WsMessage;
+          } catch {
+            return;
+          }
+          this.dispatchFromRedis(msg);
+        },
+      );
+    } catch (e) {
+      this.logger.warn(
+        `Redis notification subscription unavailable; continuing without cross-node fan-out (${e instanceof Error ? e.message : String(e)})`,
+      );
+    }
   }
 
   onModuleDestroy(): void {
