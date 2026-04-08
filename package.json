@@ -9,8 +9,8 @@
     "node": ">=20.0.0"
   },
   "scripts": {
-    "postinstall": "prisma generate --config ./prisma.config.ts",
-    "prebuild": "prisma generate --config ./prisma.config.ts",
+    "postinstall": "npm run prisma:generate",
+    "prebuild": "npm run prisma:generate",
     "build": "nest build",
     "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\"",
     "start": "npm run start:app-service",
@@ -26,10 +26,10 @@
     "test:cov": "jest --coverage",
     "test:debug": "node --inspect-brk -r tsconfig-paths/register -r ts-node/register node_modules/.bin/jest --runInBand",
     "test:e2e": "jest --config ./test/jest-e2e.json",
-    "prisma:generate": "prisma generate --config ./prisma.config.ts",
-    "prisma:migrate": "prisma migrate dev --config ./prisma.config.ts",
-    "prisma:migrate:deploy": "prisma migrate deploy --config ./prisma.config.ts",
-    "prisma:studio": "prisma studio --config ./prisma.config.ts",
+    "prisma:generate": "node ./node_modules/prisma/build/index.js generate --config ./prisma.config.ts",
+    "prisma:migrate": "node ./node_modules/prisma/build/index.js migrate dev --config ./prisma.config.ts",
+    "prisma:migrate:deploy": "node ./node_modules/prisma/build/index.js migrate deploy --config ./prisma.config.ts",
+    "prisma:studio": "node ./node_modules/prisma/build/index.js studio --config ./prisma.config.ts",
     "prisma:seed": "prisma db seed",
     "env:rotate-jwt": "node scripts/rotate-jwt-secrets.cjs"
   },
