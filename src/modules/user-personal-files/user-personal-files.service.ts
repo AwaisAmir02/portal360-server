@@ -5,11 +5,12 @@ import {
   Optional,
   UnauthorizedException,
 } from '@nestjs/common';
-import type { Prisma } from '@prisma/client';
+import { StoredAssetResourceType, type Prisma } from '@prisma/client';
 import { InjectQueue } from '@nestjs/bullmq';
 import * as bcrypt from 'bcrypt';
 import { Queue } from 'bullmq';
 import { createHash, randomBytes, randomInt } from 'crypto';
+import { StorageService } from '../../storage/storage.service';
 import { PlanLimitsService } from '../billing/plan-limits.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { QUEUE_EMAIL } from '../../queue/queue.constants';
@@ -40,6 +41,7 @@ export class UserPersonalFilesService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly redis: RedisService,
+    private readonly storage: StorageService,
     private readonly planLimits: PlanLimitsService,
     @Optional()
     @InjectQueue(QUEUE_EMAIL)
@@ -145,10 +147,11 @@ export class UserPersonalFilesService {
       if (cur === ancestorId) return true;
       if (seen.has(cur)) break;
       seen.add(cur);
-      const row = await this.prisma.userPersonalFolder.findFirst({
-        where: { id: cur, userId },
-        select: { parentId: true },
-      });
+      const row: { parentId: string | null } | null =
+        await this.prisma.userPersonalFolder.findFirst({
+          where: { id: cur, userId },
+          select: { parentId: true },
+        });
       cur = row?.parentId ?? null;
     }
     return false;
@@ -163,6 +166,78 @@ export class UserPersonalFilesService {
       return Math.floor((b64.length * 3) / 4);
     }
     return 0;
+  }
+
+  private async attachStoredAsset(
+    fileUrl: string,
+    resourceId: string,
+  ): Promise<void> {
+    const assetId = this.storage.assetIdFromUrl(fileUrl);
+    if (!assetId) return;
+    await this.storage.attachResource(assetId, resourceId);
+  }
+
+  private async collectFolderTreeIds(
+    userId: string,
+    rootId: string,
+  ): Promise<string[]> {
+    const folders = await this.prisma.userPersonalFolder.findMany({
+      where: { userId },
+      select: { id: true, parentId: true },
+    });
+    const ids = new Set<string>([rootId]);
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const folder of folders) {
+        if (
+          folder.parentId &&
+          ids.has(folder.parentId) &&
+          !ids.has(folder.id)
+        ) {
+          ids.add(folder.id);
+          changed = true;
+        }
+      }
+    }
+    return [...ids];
+  }
+
+  private async deactivateStoredUrls(urls: Array<string | null | undefined>) {
+    for (const url of urls) {
+      await this.storage.deactivateAssetByUrl(url);
+    }
+  }
+
+  private async createResolvedFileRow(
+    actor: AuthenticatedUser,
+    folderId: string,
+    dto: CreatePersonalFileDto,
+  ) {
+    const resolved = await this.storage.resolveInputUrl({
+      fileUrl: dto.fileUrl.trim(),
+      fileName: dto.fileName.trim(),
+      mimeType: dto.mimeType?.trim() || null,
+      sizeBytes: dto.sizeBytes ?? null,
+      clientId: actor.clientId,
+      ownerUserId: actor.userId,
+      resourceType: StoredAssetResourceType.USER_PERSONAL_FILE,
+      metadata: { folderId },
+      scope: `file-center-${folderId}`,
+      cloneExistingAsset: true,
+    });
+    const row = await this.prisma.userPersonalFile.create({
+      data: {
+        userId: actor.userId,
+        folderId,
+        fileName: resolved.fileName,
+        fileUrl: resolved.fileUrl,
+        mimeType: resolved.mimeType,
+        sizeBytes: resolved.sizeBytes,
+      },
+    });
+    await this.attachStoredAsset(row.fileUrl, row.id);
+    return row;
   }
 
   /** Tenant File Center storage vs plan — reusable for workspace + lightweight GET. */
@@ -256,7 +331,9 @@ export class UserPersonalFilesService {
       }
     }
     if (file.fileUrl.startsWith('data:')) {
-      throw new BadRequestException('This file cannot be opened via share link');
+      throw new BadRequestException(
+        'This file cannot be opened via share link',
+      );
     }
     return {
       fileName: file.fileName,
@@ -283,7 +360,9 @@ export class UserPersonalFilesService {
         parentId,
         name: dto.name.trim(),
         colorKey: this.normalizeColor(dto.colorKey),
-        tags: dto.tags?.length ? dto.tags.map((t) => t.trim()).filter(Boolean) : [],
+        tags: dto.tags?.length
+          ? dto.tags.map((t) => t.trim()).filter(Boolean)
+          : [],
       },
     });
   }
@@ -342,7 +421,10 @@ export class UserPersonalFilesService {
         throw new BadRequestException('Cannot move folder into its descendant');
       }
       const d = await this.folderDepth(actor.userId, newParentId);
-      const subtreeExtra = await this.maxDescendantDepth(actor.userId, folderId);
+      const subtreeExtra = await this.maxDescendantDepth(
+        actor.userId,
+        folderId,
+      );
       if (d + 1 + subtreeExtra > MAX_FOLDER_DEPTH) {
         throw new BadRequestException('Folder nesting limit reached');
       }
@@ -380,13 +462,20 @@ export class UserPersonalFilesService {
     const parentId = row.parentId;
 
     return this.prisma.$transaction(async (tx) => {
-      return this.duplicateTree(tx, actor.userId, folderId, parentId);
+      return this.duplicateTree(
+        tx,
+        actor.userId,
+        actor.clientId,
+        folderId,
+        parentId,
+      );
     });
   }
 
   private async duplicateTree(
     tx: Prisma.TransactionClient,
     userId: string,
+    clientId: string | null,
     sourceId: string,
     newParentId: string | null,
   ) {
@@ -409,23 +498,30 @@ export class UserPersonalFilesService {
     });
 
     for (const f of src.files) {
-      await tx.userPersonalFile.create({
+      const nextUrl = await this.storage.cloneAssetByUrl(f.fileUrl, {
+        clientId,
+        ownerUserId: userId,
+        resourceType: StoredAssetResourceType.USER_PERSONAL_FILE,
+        metadata: { sourceFileId: f.id, duplicatedFromFolderId: sourceId },
+      });
+      const createdFile = await tx.userPersonalFile.create({
         data: {
           userId,
           folderId: copy.id,
           fileName: f.fileName,
-          fileUrl: f.fileUrl,
+          fileUrl: nextUrl,
           mimeType: f.mimeType,
           sizeBytes: f.sizeBytes,
         },
       });
+      await this.attachStoredAsset(createdFile.fileUrl, createdFile.id);
     }
 
     const children = await tx.userPersonalFolder.findMany({
       where: { userId, parentId: sourceId },
     });
     for (const ch of children) {
-      await this.duplicateTree(tx, userId, ch.id, copy.id);
+      await this.duplicateTree(tx, userId, clientId, ch.id, copy.id);
     }
 
     return copy;
@@ -441,6 +537,12 @@ export class UserPersonalFilesService {
       where: { id: folderId, userId: actor.userId },
     });
     if (!row) throw new NotFoundException('Folder not found');
+    const folderIds = await this.collectFolderTreeIds(actor.userId, folderId);
+    const files = await this.prisma.userPersonalFile.findMany({
+      where: { userId: actor.userId, folderId: { in: folderIds } },
+      select: { fileUrl: true },
+    });
+    await this.deactivateStoredUrls(files.map((file) => file.fileUrl));
     await this.prisma.userPersonalFolder.delete({ where: { id: folderId } });
     return { ok: true };
   }
@@ -461,16 +563,49 @@ export class UserPersonalFilesService {
         add,
       );
     }
-    return this.prisma.userPersonalFile.create({
+    return this.createResolvedFileRow(actor, folderId, dto);
+  }
+
+  async uploadFile(
+    actor: AuthenticatedUser,
+    folderId: string,
+    file: Express.Multer.File,
+  ) {
+    const folder = await this.prisma.userPersonalFolder.findFirst({
+      where: { id: folderId, userId: actor.userId },
+    });
+    if (!folder) throw new NotFoundException('Folder not found');
+    if (!file?.buffer?.length) {
+      throw new BadRequestException('File is required');
+    }
+    if (actor.clientId && file.size > 0) {
+      await this.planLimits.assertCanAddPersonalFileStorage(
+        actor.clientId,
+        file.size,
+      );
+    }
+    const uploaded = await this.storage.uploadBuffer({
+      buffer: file.buffer,
+      fileName: file.originalname,
+      mimeType: file.mimetype || null,
+      clientId: actor.clientId,
+      ownerUserId: actor.userId,
+      resourceType: StoredAssetResourceType.USER_PERSONAL_FILE,
+      metadata: { folderId, source: 'multipart-upload' },
+      scope: `file-center-${folderId}`,
+    });
+    const row = await this.prisma.userPersonalFile.create({
       data: {
         userId: actor.userId,
         folderId,
-        fileName: dto.fileName.trim(),
-        fileUrl: dto.fileUrl.trim(),
-        mimeType: dto.mimeType?.trim() || null,
-        sizeBytes: dto.sizeBytes ?? null,
+        fileName: uploaded.fileName,
+        fileUrl: uploaded.fileUrl,
+        mimeType: uploaded.mimeType,
+        sizeBytes: uploaded.sizeBytes,
       },
     });
+    await this.attachStoredAsset(row.fileUrl, row.id);
+    return row;
   }
 
   async createFilesBatch(
@@ -489,16 +624,9 @@ export class UserPersonalFilesService {
         total,
       );
     }
-    await this.prisma.userPersonalFile.createMany({
-      data: files.map((dto) => ({
-        userId: actor.userId,
-        folderId,
-        fileName: dto.fileName.trim(),
-        fileUrl: dto.fileUrl.trim(),
-        mimeType: dto.mimeType?.trim() || null,
-        sizeBytes: dto.sizeBytes ?? null,
-      })),
-    });
+    for (const dto of files) {
+      await this.createResolvedFileRow(actor, folderId, dto);
+    }
     return { count: files.length };
   }
 
@@ -510,11 +638,12 @@ export class UserPersonalFilesService {
     const unique = [...new Set(dto.fileIds)];
     const rows = await this.prisma.userPersonalFile.findMany({
       where: { userId: actor.userId, id: { in: unique } },
-      select: { id: true },
+      select: { id: true, fileUrl: true },
     });
     if (rows.length !== unique.length) {
       throw new BadRequestException('One or more files were not found');
     }
+    await this.deactivateStoredUrls(rows.map((row) => row.fileUrl));
     await this.prisma.userPersonalFile.deleteMany({
       where: { userId: actor.userId, id: { in: unique } },
     });
@@ -531,6 +660,7 @@ export class UserPersonalFilesService {
       where: { id: fileId, userId: actor.userId },
     });
     if (!row) throw new NotFoundException('File not found');
+    await this.storage.deactivateAssetByUrl(row.fileUrl);
     await this.prisma.userPersonalFile.delete({ where: { id: fileId } });
     return { ok: true };
   }

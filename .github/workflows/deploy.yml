@@ -1,0 +1,98 @@
+name: Deploy Portal360 Backend
+
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: portal360-backend-production
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: '24'
+  AZURE_WEBAPP_NAME: Portal360V2Backend
+  BUILD_ARTIFACT_NAME: backend-release
+  BUILD_OUTPUT_DIR: ./.azure-package
+  BUILD_ARCHIVE: backend-release.zip
+
+jobs:
+  build:
+    name: Build release package
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Generate Prisma client
+        run: npm run prisma:generate
+
+      - name: Build NestJS app
+        run: npm run build
+
+      - name: Prune dev dependencies
+        run: npm prune --omit=dev
+
+      - name: Prepare Azure deployment package
+        run: |
+          rm -rf "${BUILD_OUTPUT_DIR}" "${BUILD_ARCHIVE}"
+          mkdir -p "${BUILD_OUTPUT_DIR}"
+
+          cp package.json package-lock.json prisma.config.ts "${BUILD_OUTPUT_DIR}/"
+          cp -R dist "${BUILD_OUTPUT_DIR}/dist"
+          cp -R prisma "${BUILD_OUTPUT_DIR}/prisma"
+          cp -R node_modules "${BUILD_OUTPUT_DIR}/node_modules"
+
+          if [ -f .npmrc ]; then
+            cp .npmrc "${BUILD_OUTPUT_DIR}/.npmrc"
+          fi
+
+          (
+            cd "${BUILD_OUTPUT_DIR}"
+            zip -qr "../${BUILD_ARCHIVE}" .
+          )
+
+      - name: Upload deployment artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.BUILD_ARTIFACT_NAME }}
+          path: ${{ env.BUILD_ARCHIVE }}
+          if-no-files-found: error
+          retention-days: 7
+
+  deploy:
+    name: Deploy to Azure App Service
+    runs-on: ubuntu-latest
+    needs: build
+    environment:
+      name: production
+
+    steps:
+      - name: Download deployment artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ env.BUILD_ARTIFACT_NAME }}
+          path: ./
+
+      - name: Deploy release to Azure Web App
+        id: deploy-to-webapp
+        uses: azure/webapps-deploy@v3
+        with:
+          app-name: ${{ env.AZURE_WEBAPP_NAME }}
+          slot-name: Production
+          publish-profile: ${{ secrets.AZUREAPPSERVICE_PUBLISHPROFILE_B7F0BA9B452D48BBAF6E3B70F2C0D9C5 }}
+          package: ${{ env.BUILD_ARCHIVE }}

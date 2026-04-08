@@ -13,4 +13,12 @@ export class CreateFolderDto {
   @IsString()
   @MaxLength(2000)
   description?: string;
+
+  @ApiPropertyOptional({
+    description: 'Optional CRM entity to bind this folder to.',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  entityId?: string;
 }

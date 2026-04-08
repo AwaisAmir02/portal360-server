@@ -6,7 +6,6 @@ import {
   IsEnum,
   IsOptional,
   IsString,
-  IsUrl,
   MaxLength,
   MinLength,
 } from 'class-validator';
@@ -74,9 +73,12 @@ export class CreateTeamMemberDto {
   @IsDateString()
   dateOfBirth?: string;
 
-  @ApiPropertyOptional({ example: 'https://cdn.example.com/u/avatar.png' })
+  @ApiPropertyOptional({
+    example: 'https://cdn.example.com/u/avatar.png',
+    description: 'HTTPS URL, existing Portal360 asset URL, or data URL.',
+  })
   @IsOptional()
-  @IsUrl({ require_protocol: true })
-  @MaxLength(2048)
+  @IsString()
+  @MaxLength(4_000_000)
   profileImage?: string;
 }

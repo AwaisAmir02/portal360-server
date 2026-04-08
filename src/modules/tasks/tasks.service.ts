@@ -1,15 +1,23 @@
 import {
+  BadRequestException,
   ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { Prisma, TaskStatus, UserRole } from '@prisma/client';
+import {
+  Prisma,
+  StoredAssetResourceType,
+  TaskStatus,
+  UserRole,
+} from '@prisma/client';
 import { RealtimeEventsService } from '../../common/services/realtime-events.service';
 import { assertNotClientPortal } from '../../common/utils/tenant-member-policy.util';
 import { AuthenticatedUser } from '../../common/interfaces/authenticated-user.interface';
 import { PlanLimitsService } from '../billing/plan-limits.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { RedisService } from '../../redis/redis.service';
+import { StorageService } from '../../storage/storage.service';
+import { WorkflowAutomationService } from '../workflow-automation/workflow-automation.service';
 import { CreateTaskDto } from './dto/create-task.dto';
 import { UpdateTaskDto } from './dto/update-task.dto';
 import { AddCommentDto } from './dto/add-comment.dto';
@@ -111,7 +119,9 @@ export class TasksService {
     private readonly prisma: PrismaService,
     private readonly realtime: RealtimeEventsService,
     private readonly redis: RedisService,
+    private readonly storage: StorageService,
     private readonly planLimits: PlanLimitsService,
+    private readonly workflowAutomation: WorkflowAutomationService,
   ) {}
 
   private statsPulse(clientId: string) {
@@ -270,6 +280,15 @@ export class TasksService {
         changes: (params.changes ?? {}) as Prisma.InputJsonValue,
       },
     });
+  }
+
+  private async attachStoredAsset(
+    fileUrl: string,
+    resourceId: string,
+  ): Promise<void> {
+    const assetId = this.storage.assetIdFromUrl(fileUrl);
+    if (!assetId) return;
+    await this.storage.attachResource(assetId, resourceId);
   }
 
   private async pushNotification(data: {
@@ -449,23 +468,37 @@ export class TasksService {
       });
     }
 
+    await this.workflowAutomation.handleTaskCreated(actor, {
+      id: task.id,
+      title: task.title,
+      status: task.status,
+      priority: task.priority,
+      worksheetId: worksheet.id,
+      worksheetName: worksheet.name,
+      assigneeIds,
+    });
+
     this.statsPulse(clientId);
     return task;
   }
 
   async duplicate(actor: AuthenticatedUser, id: string) {
     const clientId = this.requireClient(actor);
-    if (actor.role !== UserRole.USER) {
-      throw new ForbiddenException('Only USER can duplicate tasks');
+    if (actor.role !== UserRole.USER && actor.role !== UserRole.CLIENT) {
+      throw new ForbiddenException('Only tenant members can duplicate tasks');
     }
     await this.planLimits.assertCanCreateTask(clientId);
-    const source = await this.prisma.task.findFirst({
-      where: { id, clientId, isDeleted: false },
+
+    const source = await this.getTaskForActor(actor, id);
+    const taskWithDetails = await this.prisma.task.findFirst({
+      where: { id: source.id },
       include: {
         checklistItems: { orderBy: { createdAt: 'asc' } },
+        attachments: true,
+        assignees: true,
       },
     });
-    if (!source) throw new NotFoundException('Task not found');
+    if (!taskWithDetails) throw new NotFoundException('Task not found');
 
     const base = source.title.trim();
     const suffix = ' (copy)';
@@ -473,6 +506,25 @@ export class TasksService {
       base.length + suffix.length > 200
         ? `${base.slice(0, Math.max(0, 200 - suffix.length))}${suffix}`
         : `${base}${suffix}`;
+
+    const keepAssignees = actor.role === UserRole.USER;
+    const assigneeIds = keepAssignees
+      ? taskWithDetails.assignees.map((a) => a.userId)
+      : [actor.userId];
+    const duplicatedAttachments = await Promise.all(
+      taskWithDetails.attachments.map(async (attachment) => ({
+        ...attachment,
+        fileUrl: await this.storage.cloneAssetByUrl(attachment.fileUrl, {
+          clientId,
+          ownerUserId: attachment.uploadedBy,
+          resourceType: StoredAssetResourceType.TASK_ATTACHMENT,
+          metadata: {
+            duplicatedFromAttachmentId: attachment.id,
+            duplicatedFromTaskId: source.id,
+          },
+        }),
+      })),
+    );
 
     const task = await this.prisma.$transaction(async (tx) => {
       const created = await tx.task.create({
@@ -484,9 +536,18 @@ export class TasksService {
           worksheetId: source.worksheetId,
           createdBy: actor.userId,
           clientId,
+          assignedTo: keepAssignees ? source.assignedTo : actor.userId,
+          assignedBy: keepAssignees ? source.assignedBy : actor.userId,
         },
       });
-      for (const it of source.checklistItems) {
+
+      if (assigneeIds.length) {
+        await tx.taskAssignee.createMany({
+          data: assigneeIds.map((userId) => ({ taskId: created.id, userId })),
+        });
+      }
+
+      for (const it of taskWithDetails.checklistItems) {
         await tx.checklistItem.create({
           data: {
             taskId: created.id,
@@ -495,6 +556,24 @@ export class TasksService {
           },
         });
       }
+
+      for (const att of duplicatedAttachments) {
+        const createdAttachment = await tx.attachment.create({
+          data: {
+            taskId: created.id,
+            uploadedBy: att.uploadedBy,
+            fileUrl: att.fileUrl,
+            fileName: att.fileName,
+            mimeType: att.mimeType,
+            sizeBytes: att.sizeBytes ?? undefined,
+          },
+        });
+        await this.attachStoredAsset(
+          createdAttachment.fileUrl,
+          createdAttachment.id,
+        );
+      }
+
       return tx.task.findFirstOrThrow({
         where: { id: created.id },
         include: taskReturnInclude,
@@ -510,6 +589,7 @@ export class TasksService {
         title: task.title,
         status: task.status,
         priority: task.priority,
+        assigneeIds: this.assigneeUserIdsFromTask(task),
       },
     });
 
@@ -771,16 +851,63 @@ export class TasksService {
     dto: AddAttachmentDto,
   ) {
     const task = await this.getTaskForActor(actor, id);
+    const resolved = await this.storage.resolveInputUrl({
+      fileUrl: dto.fileUrl.trim(),
+      fileName: dto.fileName.trim(),
+      mimeType: dto.mimeType?.trim() || null,
+      sizeBytes: dto.sizeBytes ?? null,
+      clientId: task.clientId,
+      ownerUserId: actor.userId,
+      resourceType: StoredAssetResourceType.TASK_ATTACHMENT,
+      metadata: { taskId: task.id },
+      scope: `tasks-${task.id}`,
+      cloneExistingAsset: true,
+    });
     const row = await this.prisma.attachment.create({
       data: {
         taskId: task.id,
         uploadedBy: actor.userId,
-        fileUrl: dto.fileUrl.trim(),
-        fileName: dto.fileName.trim(),
-        mimeType: dto.mimeType?.trim(),
-        sizeBytes: dto.sizeBytes,
+        fileUrl: resolved.fileUrl,
+        fileName: resolved.fileName,
+        mimeType: resolved.mimeType,
+        sizeBytes: resolved.sizeBytes,
       },
     });
+    await this.attachStoredAsset(row.fileUrl, row.id);
+    this.statsPulse(task.clientId);
+    return row;
+  }
+
+  async uploadAttachment(
+    actor: AuthenticatedUser,
+    id: string,
+    file: Express.Multer.File,
+  ) {
+    const task = await this.getTaskForActor(actor, id);
+    if (!file?.buffer?.length) {
+      throw new BadRequestException('File is required');
+    }
+    const uploaded = await this.storage.uploadBuffer({
+      buffer: file.buffer,
+      fileName: file.originalname,
+      mimeType: file.mimetype || null,
+      clientId: task.clientId,
+      ownerUserId: actor.userId,
+      resourceType: StoredAssetResourceType.TASK_ATTACHMENT,
+      metadata: { taskId: task.id, source: 'multipart-upload' },
+      scope: `tasks-${task.id}`,
+    });
+    const row = await this.prisma.attachment.create({
+      data: {
+        taskId: task.id,
+        uploadedBy: actor.userId,
+        fileUrl: uploaded.fileUrl,
+        fileName: uploaded.fileName,
+        mimeType: uploaded.mimeType,
+        sizeBytes: uploaded.sizeBytes,
+      },
+    });
+    await this.attachStoredAsset(row.fileUrl, row.id);
     this.statsPulse(task.clientId);
     return row;
   }

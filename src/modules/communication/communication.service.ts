@@ -1,12 +1,14 @@
 import {
+  BadRequestException,
   ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { UserRole } from '@prisma/client';
+import { StoredAssetResourceType, UserRole } from '@prisma/client';
 import { RealtimeEventsService } from '../../common/services/realtime-events.service';
 import type { AuthenticatedUser } from '../../common/interfaces/authenticated-user.interface';
 import { PrismaService } from '../../prisma/prisma.service';
+import { StorageService } from '../../storage/storage.service';
 import { AddFolderMemberDto } from './dto/add-folder-member.dto';
 import { CreateCommunicationFileDto } from './dto/create-communication-file.dto';
 import { CreateFolderDto } from './dto/create-folder.dto';
@@ -17,6 +19,7 @@ export class CommunicationService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly realtime: RealtimeEventsService,
+    private readonly storage: StorageService,
   ) {}
 
   private statsPulse(clientId: string) {
@@ -46,6 +49,22 @@ export class CommunicationService {
     return folder;
   }
 
+  private async resolveEntityContext(
+    clientId: string,
+    entityId?: string | null,
+  ): Promise<string | null> {
+    const trimmed = entityId?.trim();
+    if (!trimmed) return null;
+    const entity = await this.prisma.crmEntityV2.findFirst({
+      where: { id: trimmed, clientId },
+      select: { id: true },
+    });
+    if (!entity) {
+      throw new NotFoundException('CRM client not found');
+    }
+    return entity.id;
+  }
+
   private async assertFolderAccess(actor: AuthenticatedUser, folderId: string) {
     const clientId = this.requireClient(actor);
     const folder = await this.getFolderForClient(folderId, clientId);
@@ -61,11 +80,26 @@ export class CommunicationService {
     return folder;
   }
 
-  listFolders(actor: AuthenticatedUser) {
+  private async attachStoredAsset(
+    fileUrl: string,
+    resourceId: string,
+  ): Promise<void> {
+    const assetId = this.storage.assetIdFromUrl(fileUrl);
+    if (!assetId) return;
+    await this.storage.attachResource(assetId, resourceId);
+  }
+
+  listFolders(actor: AuthenticatedUser, entityId?: string) {
     const clientId = this.requireClient(actor);
+    const crmEntityId = entityId?.trim() || undefined;
+    const whereBase = {
+      clientId,
+      isActive: true,
+      ...(crmEntityId ? { crmEntityId } : {}),
+    };
     if (actor.role === UserRole.USER) {
       return this.prisma.communicationFolder.findMany({
-        where: { clientId, isActive: true },
+        where: whereBase,
         orderBy: { updatedAt: 'desc' },
         include: {
           _count: { select: { members: true, files: true } },
@@ -74,8 +108,7 @@ export class CommunicationService {
     }
     return this.prisma.communicationFolder.findMany({
       where: {
-        clientId,
-        isActive: true,
+        ...whereBase,
         OR: [
           { createdById: actor.userId },
           { members: { some: { userId: actor.userId } } },
@@ -91,9 +124,11 @@ export class CommunicationService {
   async createFolder(actor: AuthenticatedUser, dto: CreateFolderDto) {
     this.requireUser(actor);
     const clientId = this.requireClient(actor);
+    const crmEntityId = await this.resolveEntityContext(clientId, dto.entityId);
     const row = await this.prisma.communicationFolder.create({
       data: {
         clientId,
+        crmEntityId,
         name: dto.name,
         description: dto.description,
         createdById: actor.userId,
@@ -162,20 +197,72 @@ export class CommunicationService {
   ) {
     this.requireUser(actor);
     const clientId = this.requireClient(actor);
-    await this.getFolderForClient(folderId, clientId);
+    const folder = await this.getFolderForClient(folderId, clientId);
+    const resolved = await this.storage.resolveInputUrl({
+      fileUrl: dto.fileUrl.trim(),
+      fileName: dto.fileName.trim(),
+      mimeType: dto.mimeType?.trim() || null,
+      sizeBytes: dto.sizeBytes ?? null,
+      clientId,
+      ownerUserId: actor.userId,
+      resourceType: StoredAssetResourceType.COMMUNICATION_FILE,
+      metadata: { folderId },
+      scope: `communication-${folderId}`,
+      cloneExistingAsset: true,
+    });
     const file = await this.prisma.communicationFile.create({
       data: {
         clientId,
+        crmEntityId: folder.crmEntityId,
         folderId,
-        fileName: dto.fileName,
-        fileUrl: dto.fileUrl,
-        mimeType: dto.mimeType,
-        sizeBytes: dto.sizeBytes,
+        fileName: resolved.fileName,
+        fileUrl: resolved.fileUrl,
+        mimeType: resolved.mimeType,
+        sizeBytes: resolved.sizeBytes,
         uploadedById: actor.userId,
       },
     });
+    await this.attachStoredAsset(file.fileUrl, file.id);
     this.statsPulse(clientId);
     return file;
+  }
+
+  async uploadFile(
+    actor: AuthenticatedUser,
+    folderId: string,
+    file: Express.Multer.File,
+  ) {
+    this.requireUser(actor);
+    const clientId = this.requireClient(actor);
+    const folder = await this.getFolderForClient(folderId, clientId);
+    if (!file?.buffer?.length) {
+      throw new BadRequestException('File is required');
+    }
+    const uploaded = await this.storage.uploadBuffer({
+      buffer: file.buffer,
+      fileName: file.originalname,
+      mimeType: file.mimetype || null,
+      clientId,
+      ownerUserId: actor.userId,
+      resourceType: StoredAssetResourceType.COMMUNICATION_FILE,
+      metadata: { folderId, source: 'multipart-upload' },
+      scope: `communication-${folderId}`,
+    });
+    const created = await this.prisma.communicationFile.create({
+      data: {
+        clientId,
+        crmEntityId: folder.crmEntityId,
+        folderId,
+        fileName: uploaded.fileName,
+        fileUrl: uploaded.fileUrl,
+        mimeType: uploaded.mimeType,
+        sizeBytes: uploaded.sizeBytes,
+        uploadedById: actor.userId,
+      },
+    });
+    await this.attachStoredAsset(created.fileUrl, created.id);
+    this.statsPulse(clientId);
+    return created;
   }
 
   async getFolderDetail(actor: AuthenticatedUser, folderId: string) {
@@ -262,6 +349,7 @@ export class CommunicationService {
       where: { id: fileId, folderId, clientId },
     });
     if (!file) throw new NotFoundException('File not found');
+    await this.storage.deactivateAssetByUrl(file.fileUrl);
     await this.prisma.communicationFile.delete({ where: { id: fileId } });
     this.statsPulse(clientId);
     return { deleted: true, id: fileId };

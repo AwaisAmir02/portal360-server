@@ -7,7 +7,10 @@ import {
   Patch,
   Post,
   Query,
+  UploadedFile,
+  UseInterceptors,
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { UserRole } from '@prisma/client';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
@@ -129,6 +132,22 @@ export class TasksController {
     @Body() dto: AddAttachmentDto,
   ) {
     return this.tasksService.addAttachment(actor, id, dto);
+  }
+
+  @Roles(UserRole.USER, UserRole.CLIENT)
+  @Post(':id/attachments/upload')
+  @UseInterceptors(
+    FileInterceptor('file', { limits: { fileSize: 50_000_000 } }),
+  )
+  @ApiOperation({
+    summary: 'Upload task attachment directly to secure storage',
+  })
+  uploadAttachment(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('id') id: string,
+    @UploadedFile() file: Express.Multer.File,
+  ) {
+    return this.tasksService.uploadAttachment(actor, id, file);
   }
 
   @Roles(UserRole.USER, UserRole.CLIENT)

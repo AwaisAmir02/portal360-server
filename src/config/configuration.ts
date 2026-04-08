@@ -99,5 +99,24 @@ export default () => {
       process.env.INTEGRATION_OAUTH_BROWSER_REDIRECT_BASE ??
       process.env.XERO_OAUTH_BROWSER_REDIRECT_BASE ??
       '',
+    storage: {
+      accountName: process.env.AZURE_STORAGE_ACCOUNT ?? '',
+      accountKey: process.env.AZURE_STORAGE_KEY ?? '',
+      container: process.env.AZURE_CONTAINER ?? '',
+      publicBaseUrl:
+        process.env.API_PUBLIC_URL?.trim().replace(/\/$/, '') ||
+        'https://portal360v2backend-chhyc3dccdcug6d9.australiaeast-01.azurewebsites.net',
+      encryptionKey:
+        process.env.FILE_ENCRYPTION_KEY?.trim() ||
+        process.env.INTEGRATION_ENCRYPTION_KEY?.trim() ||
+        '',
+    },
+    ai: {
+      azureOpenAi: {
+        endpoint: process.env.AZURE_OPENAI_ENDPOINT?.trim() ?? '',
+        apiKey: process.env.AZURE_OPENAI_API_KEY?.trim() ?? '',
+        deployment: process.env.AZURE_OPENAI_DEPLOYMENT?.trim() ?? '',
+      },
+    },
   };
 };

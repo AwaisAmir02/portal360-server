@@ -13,13 +13,20 @@ import {
 } from '@nestjs/websockets';
 import { Server, Socket } from 'socket.io';
 import { JwtPayload } from '../common/interfaces/jwt-payload.interface';
+import { WorkspacePresenceService } from '../common/services/workspace-presence.service';
 import { RedisService } from '../redis/redis.service';
 import { CallsService } from './calls.service';
+
+type CallsSocketData = {
+  userId?: string;
+  clientId?: string | null;
+};
 
 type InviteBody = {
   roomId?: string;
   kind?: 'audio' | 'video';
   fromName?: string;
+  entityId?: string;
   /** When set, only this user receives the invite + signals (1:1). */
   targetUserId?: string;
 };
@@ -49,6 +56,7 @@ export class CallsGateway implements OnGatewayConnection, OnGatewayDisconnect {
     private readonly config: ConfigService,
     private readonly redis: RedisService,
     private readonly callsService: CallsService,
+    private readonly presence: WorkspacePresenceService,
   ) {}
 
   async handleConnection(client: Socket): Promise<void> {
@@ -64,14 +72,21 @@ export class CallsGateway implements OnGatewayConnection, OnGatewayDisconnect {
       }
       const secret = this.config.getOrThrow<string>('jwt.accessSecret');
       const payload = await this.jwt.verifyAsync<JwtPayload>(token, { secret });
-      client.data['userId'] = payload.sub;
-      client.data['clientId'] = payload.clientId ?? null;
+      const socketData = client.data as CallsSocketData;
+      socketData.userId = payload.sub;
+      socketData.clientId = payload.clientId ?? null;
       if (!payload.clientId) {
         client.disconnect(true);
         return;
       }
-      client.join(`client:${payload.clientId}`);
-      client.join(`user:${payload.sub}`);
+      await client.join(`client:${payload.clientId}`);
+      await client.join(`user:${payload.sub}`);
+      this.presence.registerSocket(
+        'calls',
+        client.id,
+        payload.clientId,
+        payload.sub,
+      );
       this.logger.log({
         msg: 'calls_ws_connected',
         userId: payload.sub,
@@ -83,6 +98,7 @@ export class CallsGateway implements OnGatewayConnection, OnGatewayDisconnect {
   }
 
   handleDisconnect(client: Socket): void {
+    this.presence.unregisterSocket(client.id);
     this.logger.log({ msg: 'calls_ws_disconnected', id: client.id });
   }
 
@@ -91,8 +107,9 @@ export class CallsGateway implements OnGatewayConnection, OnGatewayDisconnect {
     @ConnectedSocket() client: Socket,
     @MessageBody() body: InviteBody,
   ) {
-    const clientId = client.data['clientId'] as string | undefined;
-    const userId = client.data['userId'] as string | undefined;
+    const socketData = client.data as CallsSocketData;
+    const clientId = socketData.clientId ?? undefined;
+    const userId = socketData.userId;
     if (!clientId || !userId || !body?.roomId?.trim()) {
       return { ok: false as const, error: 'invalid_invite' };
     }
@@ -105,6 +122,7 @@ export class CallsGateway implements OnGatewayConnection, OnGatewayDisconnect {
     const payload = {
       roomId,
       kind,
+      entityId: body.entityId?.trim() || undefined,
       fromUserId: userId,
       fromName,
     };
@@ -117,6 +135,7 @@ export class CallsGateway implements OnGatewayConnection, OnGatewayDisconnect {
         const startedAt = new Date();
         await this.callsService.recordMissedIncomingForOfflinePeer({
           clientId,
+          crmEntityId: body.entityId?.trim() || null,
           targetUserId: targetId,
           fromUserId: userId,
           fromName,
@@ -136,7 +155,13 @@ export class CallsGateway implements OnGatewayConnection, OnGatewayDisconnect {
         title: 'Incoming call',
         body: `${fromName} — ${kind === 'video' ? 'Video' : 'Audio'} call`,
         event: 'incoming_call',
-        meta: { roomId, kind, fromUserId: userId, targetUserId: targetId },
+        meta: {
+          roomId,
+          kind,
+          entityId: body.entityId?.trim() || undefined,
+          fromUserId: userId,
+          targetUserId: targetId,
+        },
       },
     });
     return { ok: true as const };
@@ -144,8 +169,9 @@ export class CallsGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
   @SubscribeMessage('signal')
   signal(@ConnectedSocket() client: Socket, @MessageBody() body: SignalBody) {
-    const clientId = client.data['clientId'] as string | undefined;
-    const userId = client.data['userId'] as string | undefined;
+    const socketData = client.data as CallsSocketData;
+    const clientId = socketData.clientId ?? undefined;
+    const userId = socketData.userId;
     if (!clientId || !userId || !body?.roomId?.trim()) {
       return { ok: false as const };
     }
@@ -167,17 +193,39 @@ export class CallsGateway implements OnGatewayConnection, OnGatewayDisconnect {
     return { ok: true as const };
   }
 
+  @SubscribeMessage('call:presence')
+  callPresence(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() body: { roomId?: string; active?: boolean },
+  ) {
+    const socketData = client.data as CallsSocketData;
+    const clientId = socketData.clientId ?? undefined;
+    const userId = socketData.userId;
+    const roomId = body?.roomId?.trim();
+    if (!clientId || !userId || !roomId) {
+      return { ok: false as const };
+    }
+    if (body.active) {
+      this.presence.markCallActive(clientId, roomId, userId);
+    } else {
+      this.presence.markCallInactive(roomId, userId);
+    }
+    return { ok: true as const };
+  }
+
   @SubscribeMessage('end')
   end(
     @ConnectedSocket() client: Socket,
     @MessageBody() body: { roomId?: string; toUserId?: string },
   ) {
-    const clientId = client.data['clientId'] as string | undefined;
+    const socketData = client.data as CallsSocketData;
+    const clientId = socketData.clientId ?? undefined;
     if (!clientId || !body?.roomId?.trim()) {
       return { ok: false as const };
     }
     const roomId = body.roomId.trim();
     const toUserId = body.toUserId?.trim();
+    this.presence.markCallEnded(roomId);
     if (toUserId) {
       this.server.to(`user:${toUserId}`).emit('call_ended', { roomId });
     } else {

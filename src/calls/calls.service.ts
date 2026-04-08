@@ -15,15 +15,37 @@ export class CallsService {
     return actor.clientId;
   }
 
-  async list(actor: AuthenticatedUser, limit = 80) {
+  private async resolveEntityContext(
+    clientId: string,
+    entityId?: string | null,
+  ): Promise<string | null> {
+    const trimmed = entityId?.trim();
+    if (!trimmed) return null;
+    const entity = await this.prisma.crmEntityV2.findFirst({
+      where: { id: trimmed, clientId },
+      select: { id: true },
+    });
+    if (!entity) {
+      throw new ForbiddenException('CRM client not found in this workspace');
+    }
+    return entity.id;
+  }
+
+  async list(actor: AuthenticatedUser, limit = 80, entityId?: string) {
     const clientId = this.requireClient(actor);
     const take = Math.min(200, Math.max(1, limit));
+    const crmEntityId = entityId?.trim() || undefined;
     const rows = await this.prisma.portalCallLog.findMany({
-      where: { clientId, userId: actor.userId },
+      where: {
+        clientId,
+        userId: actor.userId,
+        ...(crmEntityId ? { crmEntityId } : {}),
+      },
       orderBy: { startedAt: 'desc' },
       take,
       select: {
         id: true,
+        crmEntityId: true,
         peerName: true,
         peerUserId: true,
         roomId: true,
@@ -40,6 +62,7 @@ export class CallsService {
 
   async append(actor: AuthenticatedUser, dto: PostCallLogDto) {
     const clientId = this.requireClient(actor);
+    const crmEntityId = await this.resolveEntityContext(clientId, dto.entityId);
     const startedAt = new Date(dto.startedAt);
     const endedAt = dto.endedAt ? new Date(dto.endedAt) : new Date();
     if (Number.isNaN(startedAt.getTime()) || Number.isNaN(endedAt.getTime())) {
@@ -48,6 +71,7 @@ export class CallsService {
     const row = await this.prisma.portalCallLog.create({
       data: {
         clientId,
+        crmEntityId,
         userId: actor.userId,
         peerUserId: dto.peerUserId?.trim() || null,
         peerName: dto.peerName.trim().slice(0, 200),
@@ -73,6 +97,7 @@ export class CallsService {
    */
   async recordMissedIncomingForOfflinePeer(params: {
     clientId: string;
+    crmEntityId?: string | null;
     targetUserId: string;
     fromUserId: string;
     fromName: string;
@@ -97,6 +122,7 @@ export class CallsService {
     await this.prisma.portalCallLog.create({
       data: {
         clientId: params.clientId,
+        crmEntityId: params.crmEntityId?.trim() || null,
         userId: params.targetUserId,
         peerUserId: params.fromUserId,
         peerName: params.fromName.trim().slice(0, 200),

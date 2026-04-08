@@ -65,10 +65,7 @@ async function bootstrap() {
   // Fixes: `No 'Access-Control-Allow-Origin' header ... blocked by CORS policy`.
   const isProd = process.env.NODE_ENV === 'production';
   const corsOriginEnv = process.env.CORS_ORIGIN?.trim();
-  const devOrigins = [
-    'http://localhost:3000',
-    'http://127.0.0.1:3000',
-  ];
+  const devOrigins = ['http://localhost:3000', 'http://127.0.0.1:3000'];
   const corsLogger = new Logger('Bootstrap');
   if (isProd && !corsOriginEnv) {
     corsLogger.warn(

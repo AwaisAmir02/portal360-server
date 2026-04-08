@@ -193,6 +193,38 @@ class EnvironmentVariables {
   @IsOptional()
   @IsString()
   QUICKBOOKS_SCOPES?: string;
+
+  @IsOptional()
+  @IsString()
+  AZURE_STORAGE_ACCOUNT?: string;
+
+  @IsOptional()
+  @IsString()
+  AZURE_STORAGE_KEY?: string;
+
+  @IsOptional()
+  @IsString()
+  AZURE_CONTAINER?: string;
+
+  @IsOptional()
+  @IsString()
+  FILE_ENCRYPTION_KEY?: string;
+
+  @IsOptional()
+  @IsString()
+  API_PUBLIC_URL?: string;
+
+  @IsOptional()
+  @IsString()
+  AZURE_OPENAI_ENDPOINT?: string;
+
+  @IsOptional()
+  @IsString()
+  AZURE_OPENAI_API_KEY?: string;
+
+  @IsOptional()
+  @IsString()
+  AZURE_OPENAI_DEPLOYMENT?: string;
 }
 
 export function validateEnv(
@@ -213,9 +245,7 @@ export function validateEnv(
     process.env.NODE_ENV === 'production' &&
     process.env.SKIP_ENV_VALIDATION !== '1' &&
     !process.env.REDIS_URL?.trim() &&
-    !(
-      process.env.REDIS_HOST?.trim() && process.env.REDIS_PORT?.trim()
-    )
+    !(process.env.REDIS_HOST?.trim() && process.env.REDIS_PORT?.trim())
   ) {
     throw new Error(
       'Production requires REDIS_URL (recommended) or REDIS_HOST + REDIS_PORT (e.g. Azure Redis TLS)',

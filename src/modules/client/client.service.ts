@@ -5,16 +5,25 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { Prisma, SubscriptionStatus, UserRole } from '@prisma/client';
+import {
+  Prisma,
+  StoredAssetResourceType,
+  SubscriptionStatus,
+  UserRole,
+} from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { slugify } from '../../common/utils/slug.util';
 import type { AuthenticatedUser } from '../../common/interfaces/authenticated-user.interface';
+import { StorageService } from '../../storage/storage.service';
 import { CreateClientDto } from './dto/create-client.dto';
 import { UpdateClientDto } from './dto/update-client.dto';
 
 @Injectable()
 export class ClientService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly storage: StorageService,
+  ) {}
 
   async getMe(user: AuthenticatedUser) {
     if (!user.clientId) {
@@ -142,7 +151,24 @@ export class ClientService {
       data.companySize = dto.companySize.trim() || null;
     }
     if (dto.logo !== undefined) {
-      data.logo = dto.logo.trim() || null;
+      const next = dto.logo.trim();
+      if (!next) {
+        data.logo = null;
+        await this.storage.deactivateAssetByUrl(existing.logo);
+      } else {
+        const resolved = await this.storage.resolveInputUrl({
+          fileUrl: next,
+          fileName: `client-logo-${existing.id}.png`,
+          clientId: existing.id,
+          ownerUserId: actor.userId,
+          resourceType: StoredAssetResourceType.CLIENT_LOGO,
+          resourceId: existing.id,
+          scope: 'client-logos',
+          cloneExistingAsset: true,
+        });
+        data.logo = resolved.fileUrl;
+        await this.storage.deactivateAssetByUrl(existing.logo);
+      }
     }
     if (dto.website !== undefined) {
       data.website = dto.website.trim() || null;
@@ -163,5 +189,39 @@ export class ClientService {
         subscription: { include: { plan: { include: { features: true } } } },
       },
     });
+  }
+
+  async uploadLogo(actor: AuthenticatedUser, file: Express.Multer.File) {
+    if (actor.role !== UserRole.USER || !actor.clientId) {
+      throw new ForbiddenException(
+        'Only the tenant owner can update company details',
+      );
+    }
+    const existing = await this.prisma.client.findFirst({
+      where: { id: actor.clientId, ownerId: actor.userId },
+      select: { id: true, logo: true },
+    });
+    if (!existing) {
+      throw new ForbiddenException(
+        'Only the tenant owner can update company details',
+      );
+    }
+    const uploaded = await this.storage.uploadBuffer({
+      buffer: file.buffer,
+      fileName: file.originalname,
+      mimeType: file.mimetype || null,
+      clientId: existing.id,
+      ownerUserId: actor.userId,
+      resourceType: StoredAssetResourceType.CLIENT_LOGO,
+      resourceId: existing.id,
+      metadata: { source: 'multipart-upload' },
+      scope: 'client-logos',
+    });
+    await this.prisma.client.update({
+      where: { id: existing.id },
+      data: { logo: uploaded.fileUrl },
+    });
+    await this.storage.deactivateAssetByUrl(existing.logo);
+    return this.getMe(actor);
   }
 }

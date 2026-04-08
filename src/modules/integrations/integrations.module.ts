@@ -84,6 +84,7 @@ import { XeroSyncService } from './xero/xero-sync.service';
     IntegrationOAuthStateService,
     IntegrationSyncOrchestratorService,
     IntegrationTokenService,
+    EmailSendService,
   ],
 })
 export class IntegrationsModule {}

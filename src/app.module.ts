@@ -45,6 +45,11 @@ import { CrmActivitiesV2Module } from './modules/crm-activities-v2/crm-activitie
 import { CrmSettingsV2Module } from './modules/crm-settings-v2/crm-settings-v2.module';
 import { ChecklistTemplatesModule } from './modules/checklist-templates/checklist-templates.module';
 import { TaskTemplatesModule } from './modules/task-templates/task-templates.module';
+import { RemindersModule } from './modules/reminders/reminders.module';
+import { MeetingsModule } from './modules/meetings/meetings.module';
+import { StorageModule } from './storage/storage.module';
+import { AiAssistantModule } from './modules/ai-assistant/ai-assistant.module';
+import { WorkflowAutomationModule } from './modules/workflow-automation/workflow-automation.module';
 
 const e2eSkipQueues = process.env.E2E_SKIP_QUEUES === '1';
 
@@ -111,6 +116,8 @@ const queueImports: (Type<unknown> | DynamicModule)[] = e2eSkipQueues
     ...queueImports,
     RedisModule,
     PrismaModule,
+    StorageModule,
+    AiAssistantModule,
     NotificationsModule,
     ChatModule,
     CallsModule,
@@ -135,6 +142,9 @@ const queueImports: (Type<unknown> | DynamicModule)[] = e2eSkipQueues
     ReportsModule,
     FeedbackModule,
     UserPersonalFilesModule,
+    RemindersModule,
+    MeetingsModule,
+    WorkflowAutomationModule,
   ],
   controllers: [AppController],
   providers: [

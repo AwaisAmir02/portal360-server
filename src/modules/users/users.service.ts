@@ -3,9 +3,10 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { Prisma, UserRole } from '@prisma/client';
+import { Prisma, StoredAssetResourceType, UserRole } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import type { AuthenticatedUser } from '../../common/interfaces/authenticated-user.interface';
+import { StorageService } from '../../storage/storage.service';
 import { UpdateProfileDto } from './dto/update-profile.dto';
 
 const userPublicSelect = {
@@ -32,7 +33,10 @@ const userPublicSelect = {
 
 @Injectable()
 export class UsersService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly storage: StorageService,
+  ) {}
 
   async getProfile(userId: string) {
     const user = await this.prisma.user.findUnique({
@@ -47,11 +51,35 @@ export class UsersService {
 
   async updateProfile(userId: string, dto: UpdateProfileDto) {
     const data: Prisma.UserUpdateInput = {};
+    const current =
+      dto.profileImage !== undefined
+        ? await this.prisma.user.findUniqueOrThrow({
+            where: { id: userId },
+            select: { clientId: true, profileImage: true },
+          })
+        : null;
     if (dto.fullName !== undefined) {
       data.fullName = dto.fullName.trim();
     }
     if (dto.profileImage !== undefined) {
-      data.profileImage = dto.profileImage.trim();
+      const next = dto.profileImage.trim();
+      if (!next) {
+        data.profileImage = null;
+        await this.storage.deactivateAssetByUrl(current?.profileImage);
+      } else {
+        const resolved = await this.storage.resolveInputUrl({
+          fileUrl: next,
+          fileName: `profile-${userId}.png`,
+          clientId: current?.clientId ?? null,
+          ownerUserId: userId,
+          resourceType: StoredAssetResourceType.USER_PROFILE_IMAGE,
+          resourceId: userId,
+          scope: 'profile-images',
+          cloneExistingAsset: true,
+        });
+        data.profileImage = resolved.fileUrl;
+        await this.storage.deactivateAssetByUrl(current?.profileImage);
+      }
     }
     if (dto.phone !== undefined) {
       data.phone = dto.phone.trim();
@@ -96,6 +124,30 @@ export class UsersService {
     }
 
     return updated;
+  }
+
+  async uploadProfileImage(userId: string, file: Express.Multer.File) {
+    const user = await this.prisma.user.findUniqueOrThrow({
+      where: { id: userId },
+      select: { clientId: true, profileImage: true },
+    });
+    const uploaded = await this.storage.uploadBuffer({
+      buffer: file.buffer,
+      fileName: file.originalname,
+      mimeType: file.mimetype || null,
+      clientId: user.clientId,
+      ownerUserId: userId,
+      resourceType: StoredAssetResourceType.USER_PROFILE_IMAGE,
+      resourceId: userId,
+      metadata: { source: 'multipart-upload' },
+      scope: 'profile-images',
+    });
+    await this.prisma.user.update({
+      where: { id: userId },
+      data: { profileImage: uploaded.fileUrl },
+    });
+    await this.storage.deactivateAssetByUrl(user.profileImage);
+    return this.getProfile(userId);
   }
 
   private isProfileComplete(u: {

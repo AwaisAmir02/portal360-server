@@ -6,7 +6,10 @@ import {
   Param,
   Patch,
   Post,
+  UploadedFile,
+  UseInterceptors,
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { UserRole } from '@prisma/client';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
@@ -17,7 +20,6 @@ import { BatchDeleteFilesDto } from './dto/batch-delete-files.dto';
 import { CreatePersonalFileDto } from './dto/create-personal-file.dto';
 import { CreateShareLinkDto } from './dto/create-share-link.dto';
 import { CreatePersonalFolderDto } from './dto/create-personal-folder.dto';
-import { EmptyBodyDto } from './dto/empty-body.dto';
 import { MovePersonalFolderDto } from './dto/move-personal-folder.dto';
 import { SensitiveDeleteDto } from './dto/sensitive-delete.dto';
 import { UpdatePersonalFolderDto } from './dto/update-personal-folder.dto';
@@ -31,7 +33,9 @@ export class UserPersonalFilesController {
 
   @Roles(UserRole.USER, UserRole.CLIENT, UserRole.ADMIN)
   @Get('workspace')
-  @ApiOperation({ summary: 'Personal folders + files (flat lists for tree UI)' })
+  @ApiOperation({
+    summary: 'Personal folders + files (flat lists for tree UI)',
+  })
   workspace(@CurrentUser() actor: AuthenticatedUser) {
     return this.svc.getWorkspace(actor);
   }
@@ -39,7 +43,8 @@ export class UserPersonalFilesController {
   @Roles(UserRole.USER, UserRole.CLIENT, UserRole.ADMIN)
   @Get('storage-usage')
   @ApiOperation({
-    summary: 'File Center storage vs plan (lightweight; use in shell / tasks header)',
+    summary:
+      'File Center storage vs plan (lightweight; use in shell / tasks header)',
   })
   storageUsage(@CurrentUser() actor: AuthenticatedUser) {
     return this.svc.getStorageUsageSnapshot(actor);
@@ -83,7 +88,6 @@ export class UserPersonalFilesController {
   duplicateFolder(
     @CurrentUser() actor: AuthenticatedUser,
     @Param('folderId') folderId: string,
-    @Body() _body: EmptyBodyDto,
   ) {
     return this.svc.duplicateFolder(actor, folderId);
   }
@@ -91,7 +95,8 @@ export class UserPersonalFilesController {
   @Roles(UserRole.USER, UserRole.CLIENT, UserRole.ADMIN)
   @Delete('folders/:folderId')
   @ApiOperation({
-    summary: 'Delete folder tree (requires password or OTP from POST send-delete-otp)',
+    summary:
+      'Delete folder tree (requires password or OTP from POST send-delete-otp)',
   })
   deleteFolder(
     @CurrentUser() actor: AuthenticatedUser,
@@ -112,6 +117,22 @@ export class UserPersonalFilesController {
     @Body() dto: CreatePersonalFileDto,
   ) {
     return this.svc.createFile(actor, folderId, dto);
+  }
+
+  @Roles(UserRole.USER, UserRole.CLIENT, UserRole.ADMIN)
+  @Post('folders/:folderId/files/upload')
+  @UseInterceptors(
+    FileInterceptor('file', { limits: { fileSize: 50_000_000 } }),
+  )
+  @ApiOperation({
+    summary: 'Upload a personal file directly to secure Azure storage',
+  })
+  uploadFile(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('folderId') folderId: string,
+    @UploadedFile() file: Express.Multer.File,
+  ) {
+    return this.svc.uploadFile(actor, folderId, file);
   }
 
   @Roles(UserRole.USER, UserRole.CLIENT, UserRole.ADMIN)
@@ -165,10 +186,7 @@ export class UserPersonalFilesController {
   @Roles(UserRole.USER, UserRole.CLIENT, UserRole.ADMIN)
   @Post('send-delete-otp')
   @ApiOperation({ summary: 'Email a 6-digit code for delete confirmation' })
-  sendDeleteOtp(
-    @CurrentUser() actor: AuthenticatedUser,
-    @Body() _body: EmptyBodyDto,
-  ) {
+  sendDeleteOtp(@CurrentUser() actor: AuthenticatedUser) {
     return this.svc.sendDeleteOtp(actor);
   }
 }

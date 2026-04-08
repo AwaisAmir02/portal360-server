@@ -15,12 +15,19 @@ import {
   WebSocketServer,
   OnGatewayConnection,
   OnGatewayDisconnect,
+  OnGatewayInit,
 } from '@nestjs/websockets';
 import { Server, Socket } from 'socket.io';
 import { REDIS_CHANNEL_WS } from '../common/constants/redis.constants';
 import { JwtPayload } from '../common/interfaces/jwt-payload.interface';
+import { WorkspacePresenceService } from '../common/services/workspace-presence.service';
 import { Portal360WsMessage, RedisService } from '../redis/redis.service';
 import { ChatService } from './chat.service';
+
+type ChatSocketData = {
+  userId?: string;
+  clientId?: string | null;
+};
 
 /**
  * Tenant-wide realtime messages (legacy `chat:*` parity). Persist messages in DB if product requires history.
@@ -33,6 +40,7 @@ export class ChatGateway
   implements
     OnGatewayConnection,
     OnGatewayDisconnect,
+    OnGatewayInit,
     OnModuleInit,
     OnModuleDestroy
 {
@@ -46,9 +54,14 @@ export class ChatGateway
     private readonly jwt: JwtService,
     private readonly config: ConfigService,
     private readonly redis: RedisService,
+    private readonly presence: WorkspacePresenceService,
     @Inject(forwardRef(() => ChatService))
     private readonly chatService: ChatService,
   ) {}
+
+  afterInit(server: Server): void {
+    this.presence.registerChatServer(server);
+  }
 
   async onModuleInit(): Promise<void> {
     this.unsubscribeRedis = await this.redis.subscribeChannelAsync(
@@ -90,13 +103,20 @@ export class ChatGateway
       }
       const secret = this.config.getOrThrow<string>('jwt.accessSecret');
       const payload = await this.jwt.verifyAsync<JwtPayload>(token, { secret });
-      client.data['userId'] = payload.sub;
-      client.data['clientId'] = payload.clientId ?? null;
+      const socketData = client.data as ChatSocketData;
+      socketData.userId = payload.sub;
+      socketData.clientId = payload.clientId ?? null;
       if (!payload.clientId) {
         client.disconnect(true);
         return;
       }
-      client.join(`client:${payload.clientId}`);
+      await client.join(`client:${payload.clientId}`);
+      this.presence.registerSocket(
+        'chat',
+        client.id,
+        payload.clientId,
+        payload.sub,
+      );
       this.logger.log({
         msg: 'chat_ws_connected',
         userId: payload.sub,
@@ -108,6 +128,7 @@ export class ChatGateway
   }
 
   handleDisconnect(client: Socket): void {
+    this.presence.unregisterSocket(client.id);
     this.logger.log({ msg: 'chat_ws_disconnected', id: client.id });
   }
 
@@ -137,8 +158,9 @@ export class ChatGateway
     @ConnectedSocket() client: Socket,
     @MessageBody() body: { text?: string; roomKey?: string },
   ) {
-    const clientId = client.data['clientId'] as string | null | undefined;
-    const userId = client.data['userId'] as string | undefined;
+    const socketData = client.data as ChatSocketData;
+    const clientId = socketData.clientId;
+    const userId = socketData.userId;
     const text = body?.text?.trim();
     if (!clientId || !userId || !text) {
       return { ok: false as const, error: 'invalid_payload' };
@@ -162,8 +184,9 @@ export class ChatGateway
     @MessageBody()
     body: { typing?: boolean; roomKey?: string; displayName?: string },
   ) {
-    const clientId = client.data['clientId'] as string | null | undefined;
-    const userId = client.data['userId'] as string | undefined;
+    const socketData = client.data as ChatSocketData;
+    const clientId = socketData.clientId;
+    const userId = socketData.userId;
     if (!clientId || !userId) {
       return { ok: false as const };
     }

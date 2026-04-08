@@ -6,7 +6,11 @@ import {
   Param,
   Patch,
   Post,
+  Query,
+  UploadedFile,
+  UseInterceptors,
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { UserRole } from '@prisma/client';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
@@ -29,8 +33,11 @@ export class CommunicationController {
   @ApiOperation({
     summary: 'List communication folders for the current client',
   })
-  listFolders(@CurrentUser() actor: AuthenticatedUser) {
-    return this.communication.listFolders(actor);
+  listFolders(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Query('entityId') entityId?: string,
+  ) {
+    return this.communication.listFolders(actor, entityId);
   }
 
   @Roles(UserRole.USER)
@@ -117,6 +124,22 @@ export class CommunicationController {
     @Body() dto: CreateCommunicationFileDto,
   ) {
     return this.communication.addFile(actor, folderId, dto);
+  }
+
+  @Roles(UserRole.USER)
+  @Post('folders/:folderId/files/upload')
+  @UseInterceptors(
+    FileInterceptor('file', { limits: { fileSize: 50_000_000 } }),
+  )
+  @ApiOperation({
+    summary: 'Upload a file directly into a shared communication folder',
+  })
+  uploadFile(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('folderId') folderId: string,
+    @UploadedFile() file: Express.Multer.File,
+  ) {
+    return this.communication.uploadFile(actor, folderId, file);
   }
 
   @Roles(UserRole.USER)

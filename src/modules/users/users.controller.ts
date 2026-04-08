@@ -1,4 +1,15 @@
-import { Body, Controller, Delete, Get, Param, Patch } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Param,
+  Patch,
+  Post,
+  UploadedFile,
+  UseInterceptors,
+} from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import {
   ApiBearerAuth,
   ApiOperation,
@@ -73,13 +84,25 @@ export class UsersController {
     return this.usersService.updateProfile(user.userId, dto);
   }
 
+  @Post('profile-image/upload')
+  @UseInterceptors(
+    FileInterceptor('file', { limits: { fileSize: 20_000_000 } }),
+  )
+  @ApiOperation({ summary: 'Upload profile image to secure storage' })
+  uploadProfileImage(
+    @CurrentUser() user: AuthenticatedUser,
+    @UploadedFile() file: Express.Multer.File,
+  ) {
+    return this.usersService.uploadProfileImage(user.userId, file);
+  }
+
   @Roles(UserRole.ADMIN)
   @Get()
   @ApiOperation({
     summary: 'List users (platform admin)',
     description: 'Returns up to 500 users across all clients.',
   })
-  list(@CurrentUser() _user: AuthenticatedUser) {
+  list() {
     return this.usersService.listAllForAdmin();
   }
 
