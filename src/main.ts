@@ -43,7 +43,7 @@ async function bootstrap() {
 
   /**
    * Xero pre-approved redirect URIs are often root paths (`/xero-callback`).
-   * Raw Express registration after `init()` runs *after* Nest's 404 — use prefix exclude + controller instead.
+   * Raw Express registration  `init()` runs *after* Nest's 404 — use prefix exclude + controller instead.
    */
   app.setGlobalPrefix('api', {
     exclude: [
