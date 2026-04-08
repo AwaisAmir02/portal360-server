@@ -78,7 +78,7 @@ async function bootstrap() {
   /** Public base URL for OpenAPI “Servers” (Try it out). Override in Azure: API_PUBLIC_URL */
   const apiPublicUrl =
     process.env.API_PUBLIC_URL?.trim().replace(/\/$/, '') ||
-    'https://portal360v2backend-chhyc3dccdcug6d9.australiaeast-01.azurewebsites.net';
+    'https://portal360v2backend.azurewebsites.net';
 
   /** Azure sets `PORT` (e.g. 8080). Local dev may omit it — use config, or 8080 in production. */
   const parsedPort = Number.parseInt(process.env.PORT ?? '', 10);
@@ -152,7 +152,8 @@ async function bootstrap() {
     .addTag('Integrations — Outlook / Microsoft 365', 'Outlook OAuth & send')
     .addTag('Integrations — Email inbox', 'Unified inbox')
     .addTag('Integrations — Email send', 'Send via connected mailbox')
-    .addServer(apiPublicUrl, 'Azure (production)')
+    .addServer('/', 'Current origin')
+    .addServer(apiPublicUrl, 'Configured public URL')
     .addServer(`http://127.0.0.1:${localSwaggerPort}`, 'Local API')
     .build();
 
