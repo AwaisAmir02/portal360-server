@@ -21,6 +21,7 @@ import { NotificationsModule } from './notifications/notifications.module';
 import { PrismaModule } from './prisma/prisma.module';
 import { QueueRegistrationModule } from './queue/queue-registration.module';
 import { QueueModule } from './queue/queue.module';
+import { QueueFallbackModule } from './queue/queue-fallback.module';
 import { RedisModule } from './redis/redis.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { BillingModule } from './modules/billing/billing.module';
@@ -51,9 +52,10 @@ import { StorageModule } from './storage/storage.module';
 import { AiAssistantModule } from './modules/ai-assistant/ai-assistant.module';
 import { WorkflowAutomationModule } from './modules/workflow-automation/workflow-automation.module';
 
-const e2eSkipQueues = process.env.E2E_SKIP_QUEUES === '1';
+const queuesDisabled =
+  process.env.E2E_SKIP_QUEUES === '1' || process.env.DISABLE_QUEUES === '1';
 
-const queueImports: (Type<unknown> | DynamicModule)[] = e2eSkipQueues
+const queueImports: (Type<unknown> | DynamicModule)[] = queuesDisabled
   ? []
   : [
       BullModule.forRootAsync({
@@ -71,6 +73,10 @@ const queueImports: (Type<unknown> | DynamicModule)[] = e2eSkipQueues
       QueueRegistrationModule,
       QueueModule,
     ];
+
+const queueSupportImports: (Type<unknown> | DynamicModule)[] = queuesDisabled
+  ? [QueueFallbackModule]
+  : queueImports;
 
 @Module({
   imports: [
@@ -113,7 +119,7 @@ const queueImports: (Type<unknown> | DynamicModule)[] = e2eSkipQueues
         ],
       }),
     }),
-    ...queueImports,
+    ...queueSupportImports,
     RedisModule,
     PrismaModule,
     StorageModule,
@@ -124,7 +130,7 @@ const queueImports: (Type<unknown> | DynamicModule)[] = e2eSkipQueues
     AuthModule,
     UsersModule,
     ClientModule,
-    ...(e2eSkipQueues ? [] : [TeamModule]),
+    TeamModule,
     TasksModule,
     ChecklistTemplatesModule,
     TaskTemplatesModule,

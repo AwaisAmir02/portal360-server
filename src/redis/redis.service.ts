@@ -24,7 +24,9 @@ function createRedisClient(connection: string | RedisOptions): Redis {
     return new Redis(connection, {
       lazyConnect: true,
       maxRetriesPerRequest: null,
-      enableReadyCheck: true,
+      enableReadyCheck: false,
+      enableOfflineQueue: false,
+      connectTimeout: 5000,
       ...ioredisTlsOptionsFromUrl(connection),
     });
   }
@@ -32,7 +34,9 @@ function createRedisClient(connection: string | RedisOptions): Redis {
     ...connection,
     lazyConnect: true,
     maxRetriesPerRequest: null,
-    enableReadyCheck: true,
+    enableReadyCheck: false,
+    enableOfflineQueue: false,
+    connectTimeout: connection.connectTimeout ?? 5000,
   });
 }
 
@@ -81,13 +85,21 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
       this.logger.log('Redis: connect skipped (E2E_SKIP_REDIS_CONNECT=1)');
       return;
     }
+    const degradedRedis =
+      process.env.REDIS_OPTIONAL === '1' || process.env.DISABLE_QUEUES === '1';
     try {
       await Promise.all([this.client.ping(), this.subscriber.ping()]);
       this.logger.log('Redis connected');
     } catch (e) {
-      this.logger.error(
-        `Redis connection failed: ${e instanceof Error ? e.message : String(e)}`,
-      );
+      const message =
+        e instanceof Error ? e.message : String(e);
+      if (degradedRedis) {
+        this.logger.warn(
+          `Redis unavailable; continuing in degraded mode (${message})`,
+        );
+        return;
+      }
+      this.logger.error(`Redis connection failed: ${message}`);
       throw e;
     }
   }
