@@ -1,8 +1,13 @@
-import { ForbiddenException, Injectable } from '@nestjs/common';
-import { CrmActivityTypeV2 } from '@prisma/client';
+import {
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { CrmActivityTypeV2, Prisma } from '@prisma/client';
 import type { AuthenticatedUser } from '../../common/interfaces/authenticated-user.interface';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CreateActivityDto } from './dto/create-activity.dto';
+import { UpdateActivityDto } from './dto/update-activity.dto';
 
 @Injectable()
 export class CrmActivitiesV2Service {
@@ -40,9 +45,56 @@ export class CrmActivitiesV2Service {
         content: dto.content?.trim(),
         status: dto.status,
         happenedAt: dto.happenedAt ? new Date(dto.happenedAt) : undefined,
+        metadata:
+          dto.metadata != null
+            ? (dto.metadata as Prisma.InputJsonValue)
+            : undefined,
         createdById: actor.userId,
       },
     });
+  }
+
+  async update(actor: AuthenticatedUser, id: string, dto: UpdateActivityDto) {
+    const clientId = this.requireClient(actor);
+    const existing = await this.prisma.crmActivityV2.findFirst({
+      where: { id, clientId },
+    });
+    if (!existing) throw new NotFoundException('Activity not found');
+    return this.prisma.crmActivityV2.update({
+      where: { id },
+      data: {
+        ...(dto.status != null ? { status: dto.status } : {}),
+        ...(dto.title !== undefined ? { title: dto.title.trim() } : {}),
+        ...(dto.subject !== undefined ? { subject: dto.subject.trim() } : {}),
+        ...(dto.body !== undefined ? { body: dto.body.trim() } : {}),
+        ...(dto.notes !== undefined ? { notes: dto.notes.trim() } : {}),
+        ...(dto.content !== undefined ? { content: dto.content.trim() } : {}),
+        ...(dto.description !== undefined
+          ? { description: dto.description.trim() }
+          : {}),
+        ...(dto.dueDate !== undefined
+          ? { dueDate: dto.dueDate ? new Date(dto.dueDate) : null }
+          : {}),
+        ...(dto.happenedAt !== undefined
+          ? { happenedAt: dto.happenedAt ? new Date(dto.happenedAt) : undefined }
+          : {}),
+        ...(dto.meetingDate !== undefined
+          ? { meetingDate: dto.meetingDate ? new Date(dto.meetingDate) : null }
+          : {}),
+        ...(dto.metadata !== undefined
+          ? { metadata: dto.metadata as Prisma.InputJsonValue }
+          : {}),
+      },
+    });
+  }
+
+  async remove(actor: AuthenticatedUser, id: string) {
+    const clientId = this.requireClient(actor);
+    const existing = await this.prisma.crmActivityV2.findFirst({
+      where: { id, clientId },
+    });
+    if (!existing) throw new NotFoundException('Activity not found');
+    await this.prisma.crmActivityV2.delete({ where: { id } });
   }
 
   async timeline(actor: AuthenticatedUser, entityId: string) {

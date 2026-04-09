@@ -6,7 +6,10 @@ import {
   HttpStatus,
   Patch,
   Post,
+  UploadedFile,
+  UseInterceptors,
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import {
   ApiBearerAuth,
   ApiOperation,
@@ -65,6 +68,21 @@ export class ClientController {
   @ApiResponse({ status: 200, description: 'Client updated' })
   update(@CurrentUser() user: AuthenticatedUser, @Body() dto: UpdateClientDto) {
     return this.clientService.updateCompany(user, dto);
+  }
+
+  @Roles(UserRole.USER)
+  @Post('logo/upload')
+  @UseInterceptors(
+    FileInterceptor('file', { limits: { fileSize: 20_000_000 } }),
+  )
+  @ApiOperation({
+    summary: 'Upload company logo to secure storage',
+  })
+  uploadLogo(
+    @CurrentUser() user: AuthenticatedUser,
+    @UploadedFile() file: Express.Multer.File,
+  ) {
+    return this.clientService.uploadLogo(user, file);
   }
 
   @Roles(UserRole.USER)

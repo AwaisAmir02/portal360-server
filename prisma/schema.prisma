@@ -131,6 +131,35 @@ enum IntegrationProvider {
   OUTLOOK
 }
 
+enum StoredAssetResourceType {
+  GENERIC
+  USER_PERSONAL_FILE
+  COMMUNICATION_FILE
+  TASK_ATTACHMENT
+  USER_PROFILE_IMAGE
+  CLIENT_LOGO
+  TEAM_MEMBER_PROFILE_IMAGE
+}
+
+enum WorkflowAutomationStatus {
+  DRAFT
+  ACTIVE
+  PAUSED
+  ARCHIVED
+}
+
+enum WorkflowTriggerType {
+  MANUAL
+  TASK_CREATED
+}
+
+enum WorkflowRunStatus {
+  PENDING
+  RUNNING
+  SUCCEEDED
+  FAILED
+}
+
 /// PI Intelligence — map synced accounting contacts to CRM leads (or ignore).
 enum ExternalMappingStatus {
   PENDING
@@ -219,9 +248,16 @@ model Client {
   crmV2SavedFilters         CrmSavedFilterV2[]
   crmV2FieldPolicies        CrmFieldProtectionPolicyV2[]
   crmV2FieldRevealAudits    CrmFieldRevealAuditV2[]
-  portalCallLogs           PortalCallLog[]
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  portalCallLogs         PortalCallLog[]
+  checklistTemplates     ChecklistTemplate[]
+  taskTemplates          TaskTemplate[]
+  meetings               Meeting[]
+  reminders              Reminder[]
+  storedAssets           StoredAsset[]
+  workflowAutomations    WorkflowAutomation[]
+  workflowAutomationRuns WorkflowAutomationRun[]
+  createdAt              DateTime @default(now())
+  updatedAt              DateTime @updatedAt
 }
 
 model User {
@@ -272,11 +308,81 @@ model User {
   crmV2ActivitiesCreated     CrmActivityV2[] @relation("CrmV2ActivityCreator")
   crmV2FieldRevealAudits     CrmFieldRevealAuditV2[]
   portalCallLogs             PortalCallLog[]
+  userPersonalFolders        UserPersonalFolder[]
+  userPersonalFiles          UserPersonalFile[]
+  checklistTemplatesCreated  ChecklistTemplate[] @relation("ChecklistTemplateCreator")
+  taskTemplatesCreated       TaskTemplate[] @relation("TaskTemplateCreator")
+  reminders                  Reminder[]
+  storedAssets               StoredAsset[] @relation("StoredAssetOwner")
+  createdWorkflowAutomations WorkflowAutomation[] @relation("WorkflowAutomationCreator")
+  workflowAutomationRuns     WorkflowAutomationRun[] @relation("WorkflowAutomationRunStarter")
   createdAt        DateTime  @default(now())
   updatedAt        DateTime  @updatedAt
 
   @@index([clientId])
   @@index([email])
+}
+
+/// Personal workspace folders (sidebar File Center) — per-user tree, not client CommunicationFolder.
+model UserPersonalFolder {
+  id         String   @id @default(cuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  parentId   String?
+  parent     UserPersonalFolder?  @relation("UserPersonalFolderTree", fields: [parentId], references: [id], onDelete: Cascade)
+  children   UserPersonalFolder[]   @relation("UserPersonalFolderTree")
+  name       String
+  /// UI accent: slate | orange | red | amber | emerald | violet
+  colorKey   String   @default("slate")
+  tags       String[] @default([])
+  isFavorite Boolean  @default(false)
+  sortOrder  Int      @default(0)
+  files      UserPersonalFile[]
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([userId])
+  @@index([userId, parentId])
+}
+
+model UserPersonalFile {
+  id        String             @id @default(cuid())
+  userId    String
+  user      User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  folderId  String
+  folder    UserPersonalFolder @relation(fields: [folderId], references: [id], onDelete: Cascade)
+  fileName  String
+  fileUrl   String
+  mimeType  String?
+  sizeBytes Int?
+  createdAt DateTime           @default(now())
+  updatedAt DateTime           @updatedAt
+
+  @@index([userId, folderId])
+}
+
+model StoredAsset {
+  id               String                  @id @default(cuid())
+  clientId         String?
+  client           Client?                 @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  ownerUserId      String?
+  ownerUser        User?                   @relation("StoredAssetOwner", fields: [ownerUserId], references: [id], onDelete: SetNull)
+  resourceType     StoredAssetResourceType @default(GENERIC)
+  resourceId       String?
+  blobPath         String
+  downloadToken    String                  @unique
+  originalFileName String
+  mimeType         String?
+  sizeBytes        Int?
+  isActive         Boolean                 @default(true)
+  metadata         Json?
+  createdAt        DateTime                @default(now())
+  updatedAt        DateTime                @updatedAt
+
+  @@index([clientId, resourceType])
+  @@index([ownerUserId])
+  @@index([resourceType, resourceId])
+  @@index([blobPath])
 }
 
 /// OAuth connection for Xero / MYOB / QuickBooks — tokens stored encrypted at rest.
@@ -570,6 +676,8 @@ model CommunicationFolder {
   id          String   @id @default(cuid())
   clientId    String
   client      Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  crmEntityId String?
+  crmEntity   CrmEntityV2? @relation(fields: [crmEntityId], references: [id], onDelete: SetNull)
   name        String
   description String?
   createdById String
@@ -581,6 +689,7 @@ model CommunicationFolder {
   updatedAt   DateTime @updatedAt
 
   @@index([clientId])
+  @@index([clientId, crmEntityId])
 }
 
 model CommunicationFolderMember {
@@ -599,6 +708,8 @@ model CommunicationFile {
   id          String              @id @default(cuid())
   clientId    String
   client      Client              @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  crmEntityId String?
+  crmEntity   CrmEntityV2?        @relation(fields: [crmEntityId], references: [id], onDelete: SetNull)
   folderId    String
   folder      CommunicationFolder @relation(fields: [folderId], references: [id], onDelete: Cascade)
   fileName    String
@@ -611,6 +722,7 @@ model CommunicationFile {
   updatedAt   DateTime            @updatedAt
 
   @@index([clientId, folderId])
+  @@index([clientId, crmEntityId, createdAt])
   @@index([folderId])
 }
 
@@ -799,6 +911,41 @@ model ChecklistItem {
   @@index([taskId])
 }
 
+/// Reusable checklist line lists for tasks (managed in Settings → Tasks).
+model ChecklistTemplate {
+  id        String   @id @default(cuid())
+  clientId  String
+  client    Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  name      String
+  /// JSON array of strings (checklist lines).
+  items     Json
+  createdBy String
+  creator   User     @relation("ChecklistTemplateCreator", fields: [createdBy], references: [id], onDelete: Cascade)
+  taskTemplates TaskTemplate[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([clientId])
+}
+
+/// Preset task title/description + optional checklist template (Settings → Tasks).
+model TaskTemplate {
+  id                  String             @id @default(cuid())
+  clientId            String
+  client              Client             @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  name                String
+  title               String
+  description         String?
+  checklistTemplateId String?
+  checklistTemplate   ChecklistTemplate? @relation(fields: [checklistTemplateId], references: [id], onDelete: SetNull)
+  createdBy           String
+  creator             User               @relation("TaskTemplateCreator", fields: [createdBy], references: [id], onDelete: Cascade)
+  createdAt           DateTime           @default(now())
+  updatedAt           DateTime           @updatedAt
+
+  @@index([clientId])
+}
+
 model Attachment {
   id         String   @id @default(cuid())
   taskId     String
@@ -825,6 +972,7 @@ model Notification {
   event     String
   title     String
   body      String
+  type      String   @default("system")
   meta      Json?
   readAt    DateTime?
   createdAt DateTime @default(now())
@@ -891,6 +1039,7 @@ model TenantChatMessage {
   roomKey   String   @default("general")
   body      String
   createdAt DateTime @default(now())
+  reminders Reminder[]
 
   @@index([clientId, roomKey, createdAt])
 }
@@ -1079,6 +1228,9 @@ model CrmEntityV2 {
   ownerships            CrmOwnershipV2[]
   ownedEntityLinks      CrmOwnershipV2[]    @relation("CrmV2OwnerEntity")
   activities            CrmActivityV2[]
+  communicationFolders  CommunicationFolder[]
+  communicationFiles    CommunicationFile[]
+  portalCallLogs        PortalCallLog[]
   customFieldValues     CrmCustomFieldValueV2[]
   createdAt             DateTime          @default(now())
   updatedAt             DateTime          @updatedAt
@@ -1284,6 +1436,8 @@ model PortalCallLog {
   id           String              @id @default(cuid())
   clientId     String
   client       Client              @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  crmEntityId  String?
+  crmEntity    CrmEntityV2?        @relation(fields: [crmEntityId], references: [id], onDelete: SetNull)
   userId       String
   user         User                @relation(fields: [userId], references: [id], onDelete: Cascade)
   peerUserId   String?
@@ -1297,5 +1451,90 @@ model PortalCallLog {
   durationSec  Int?
 
   @@index([clientId, userId, startedAt])
+  @@index([clientId, crmEntityId, startedAt])
   @@index([roomId])
+}
+
+enum ReminderStatus {
+  pending
+  triggered
+}
+
+model Reminder {
+  id                String            @id @default(cuid())
+  clientId          String
+  client            Client            @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  userId            String
+  user              User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  messageId         String
+  message           TenantChatMessage @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  reminderDatetime  DateTime
+  status            ReminderStatus    @default(pending)
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+
+  @@index([clientId])
+  @@index([userId])
+  @@index([messageId])
+  @@index([status, reminderDatetime])
+}
+
+model Meeting {
+  id              String   @id @default(cuid())
+  clientId        String
+  client          Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  meetingTitle    String
+  dateTime        DateTime
+  notes           String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([clientId])
+  @@index([dateTime])
+}
+
+model WorkflowAutomation {
+  id           String                   @id @default(cuid())
+  clientId     String
+  client       Client                   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  createdById  String
+  createdBy    User                     @relation("WorkflowAutomationCreator", fields: [createdById], references: [id], onDelete: Cascade)
+  name         String
+  description  String?
+  status       WorkflowAutomationStatus @default(DRAFT)
+  triggerType  WorkflowTriggerType      @default(MANUAL)
+  triggerConfig Json?
+  sourcePrompt String?
+  nodes        Json
+  edges        Json?
+  lastRunAt    DateTime?
+  createdAt    DateTime                 @default(now())
+  updatedAt    DateTime                 @updatedAt
+  runs         WorkflowAutomationRun[]
+
+  @@index([clientId, status, triggerType, updatedAt])
+  @@index([clientId, createdById, updatedAt])
+}
+
+model WorkflowAutomationRun {
+  id           String              @id @default(cuid())
+  workflowId   String?
+  workflow     WorkflowAutomation? @relation(fields: [workflowId], references: [id], onDelete: SetNull)
+  clientId     String
+  client       Client              @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  startedById  String
+  startedBy    User                @relation("WorkflowAutomationRunStarter", fields: [startedById], references: [id], onDelete: Cascade)
+  status       WorkflowRunStatus   @default(PENDING)
+  triggerType  WorkflowTriggerType
+  eventKey     String?
+  sourcePrompt String?
+  input        Json?
+  output       Json?
+  errorMessage String?
+  startedAt    DateTime            @default(now())
+  finishedAt   DateTime?
+
+  @@index([clientId, triggerType, startedAt])
+  @@index([workflowId, startedAt])
+  @@index([startedById, startedAt])
 }

@@ -1,4 +1,5 @@
 import './load-env';
+import { assertProductionEnvOrExit } from './bootstrap-env';
 import { Logger, RequestMethod, ValidationPipe } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { NestFactory } from '@nestjs/core';
@@ -8,6 +9,13 @@ import { AppModule } from './app.module';
 import { RedisIoAdapter } from './redis/redis-io.adapter';
 
 async function bootstrap() {
+  assertProductionEnvOrExit();
+
+  const boot = new Logger('Bootstrap');
+  boot.log(
+    `Starting NestJS (NODE_ENV=${process.env.NODE_ENV ?? 'undefined'}, PORT=${process.env.PORT ?? 'unset'})`,
+  );
+
   const app = await NestFactory.create(AppModule, { bufferLogs: true });
   app.useLogger(app.get(WINSTON_MODULE_NEST_PROVIDER));
   app.enableShutdownHooks();
@@ -21,25 +29,14 @@ async function bootstrap() {
       ? redisConn
       : undefined;
   const wsAdapter = new RedisIoAdapter(app);
-  if (redisUrl) {
-    try {
-      await wsAdapter.connectToRedis(redisUrl);
-    } catch (e) {
-      const log = new Logger('Bootstrap');
-      log.warn(
-        `Socket.IO Redis adapter disabled (${e instanceof Error ? e.message : String(e)}); single-node mode`,
-      );
-    }
-  }
   app.useWebSocketAdapter(wsAdapter);
 
-  /**
-   * Xero pre-approved redirect URIs are often root paths (`/xero-callback`).
-   * Raw Express registration after `init()` runs *after* Nest's 404 — use prefix exclude + controller instead.
-   */
+ 
   app.setGlobalPrefix('api', {
     exclude: [
       { path: 'health', method: RequestMethod.GET },
+      { path: 'livez', method: RequestMethod.GET },
+      { path: 'readyz', method: RequestMethod.GET },
       { path: 'xero-callback', method: RequestMethod.GET },
       { path: 'xero/login-callback', method: RequestMethod.GET },
     ],
@@ -57,10 +54,7 @@ async function bootstrap() {
   // Fixes: `No 'Access-Control-Allow-Origin' header ... blocked by CORS policy`.
   const isProd = process.env.NODE_ENV === 'production';
   const corsOriginEnv = process.env.CORS_ORIGIN?.trim();
-  const devOrigins = [
-    'http://localhost:3000',
-    'http://127.0.0.1:3000',
-  ];
+  const devOrigins = ['http://localhost:3000', 'http://127.0.0.1:3000'];
   const corsLogger = new Logger('Bootstrap');
   if (isProd && !corsOriginEnv) {
     corsLogger.warn(
@@ -81,10 +75,18 @@ async function bootstrap() {
   /** Public base URL for OpenAPI “Servers” (Try it out). Override in Azure: API_PUBLIC_URL */
   const apiPublicUrl =
     process.env.API_PUBLIC_URL?.trim().replace(/\/$/, '') ||
-    'https://portal360v2backend-chhyc3dccdcug6d9.australiaeast-01.azurewebsites.net';
+    'https://portal360v2backend.azurewebsites.net';
+
+  /** Azure sets `PORT` (e.g. 8080). Local dev may omit it — use config, or 8080 in production. */
+  const parsedPort = Number.parseInt(process.env.PORT ?? '', 10);
+  const port =
+    Number.isFinite(parsedPort) && parsedPort > 0
+      ? parsedPort
+      : process.env.NODE_ENV === 'production'
+        ? 8080
+        : (config.get<number>('port', { infer: true }) ?? 3000);
   const localSwaggerPort =
-    process.env.SWAGGER_LOCAL_PORT?.trim() ||
-    (config.get<number>('port', { infer: true }) ?? 3000);
+    process.env.SWAGGER_LOCAL_PORT?.trim() || String(port);
 
   const swaggerConfig = new DocumentBuilder()
     .setTitle('Portal360 API')
@@ -147,9 +149,16 @@ async function bootstrap() {
     .addTag('Integrations — Outlook / Microsoft 365', 'Outlook OAuth & send')
     .addTag('Integrations — Email inbox', 'Unified inbox')
     .addTag('Integrations — Email send', 'Send via connected mailbox')
-    .addServer(apiPublicUrl, 'Azure (production)')
+    .addServer('/', 'Current origin')
+    .addServer(apiPublicUrl, 'Configured public URL')
     .addServer(`http://127.0.0.1:${localSwaggerPort}`, 'Local API')
     .build();
+
+  const expressInstance = app.getHttpAdapter().getInstance();
+  expressInstance.get('/', (_req: unknown, res: any) => res.status(200).send('OK'));
+  expressInstance.get('/health', (_req: unknown, res: any) =>
+    res.status(200).json({ status: 'ok' }),
+  );
 
   const document = SwaggerModule.createDocument(app, swaggerConfig, {
     deepScanRoutes: true,
@@ -157,7 +166,6 @@ async function bootstrap() {
 
   // Also serve the OpenAPI JSON at stable URLs (useful for clients that
   // expect `.../docs/swagger.json` rather than reading it only from Swagger UI).
-  const expressInstance = app.getHttpAdapter().getInstance();
   expressInstance.get('/api/swagger.json', (_req: unknown, res: any) =>
     res.json(document),
   );
@@ -175,17 +183,18 @@ async function bootstrap() {
     },
   });
 
-  /** Azure App Service injects `PORT`; fallback matches `configuration` / `process.env.PORT`. */
-  const port =
-    Number.parseInt(process.env.PORT ?? '', 10) ||
-    config.get<number>('port', { infer: true }) ||
-    3000;
-
   await app.listen(port, '0.0.0.0');
-  const bootLogger = new Logger('Bootstrap');
-  bootLogger.log(
-    `Application listening on 0.0.0.0:${port} (NODE_ENV=${process.env.NODE_ENV ?? 'development'})`,
+  boot.log(
+    `HTTP server listening on http://0.0.0.0:${port} (root: GET /, health: GET /health, livez: GET /livez, readyz: GET /readyz, API prefix: /api)`,
   );
+
+  if (redisUrl) {
+    void wsAdapter.connectToRedis(redisUrl).catch((e: unknown) => {
+      boot.warn(
+        `Socket.IO Redis adapter disabled (${e instanceof Error ? e.message : String(e)}); single-node mode`,
+      );
+    });
+  }
 }
 
 bootstrap().catch((err: unknown) => {

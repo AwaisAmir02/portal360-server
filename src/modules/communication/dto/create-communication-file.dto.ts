@@ -3,18 +3,19 @@ import {
   IsInt,
   IsOptional,
   IsString,
-  IsUrl,
   MaxLength,
   MinLength,
   Min,
 } from 'class-validator';
 
 export class CreateCommunicationFileDto {
-  @ApiProperty({ example: 'https://storage.example.com/brief.pdf' })
+  @ApiProperty({
+    example: 'https://storage.example.com/brief.pdf',
+    description: 'External URL, existing Portal360 asset URL, or data URL.',
+  })
   @IsString()
   @MinLength(8)
-  @MaxLength(4000)
-  @IsUrl({ require_tld: false })
+  @MaxLength(5_000_000)
   fileUrl!: string;
 
   @ApiProperty({ example: 'brief.pdf' })

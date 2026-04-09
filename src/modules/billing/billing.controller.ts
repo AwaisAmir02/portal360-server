@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Post } from '@nestjs/common';
+import { Body, Controller, ForbiddenException, Get, Post } from '@nestjs/common';
 import { SkipThrottle } from '@nestjs/throttler';
 import {
   ApiBearerAuth,
@@ -12,6 +12,7 @@ import { Roles } from '../../common/decorators/roles.decorator';
 import type { AuthenticatedUser } from '../../common/interfaces/authenticated-user.interface';
 import { UserRole } from '@prisma/client';
 import { BillingService } from './billing.service';
+import { PlanLimitsService } from './plan-limits.service';
 import { AddAddonDto } from './dto/add-addon.dto';
 import { CreateCheckoutSessionDto } from './dto/create-checkout-session.dto';
 import { RemoveAddonDto } from './dto/remove-addon.dto';
@@ -21,7 +22,10 @@ import { StripeWebhookDto } from './dto/stripe-webhook.dto';
 @ApiTags('Billing')
 @Controller('billing')
 export class BillingController {
-  constructor(private readonly billingService: BillingService) {}
+  constructor(
+    private readonly billingService: BillingService,
+    private readonly planLimits: PlanLimitsService,
+  ) {}
 
   @Public()
   @Get('plans')
@@ -68,6 +72,19 @@ export class BillingController {
   @ApiOperation({ summary: 'Usage meters for current client' })
   getUsage(@CurrentUser() user: AuthenticatedUser) {
     return this.billingService.getUsage(user);
+  }
+
+  @Get('tenant-usage')
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.USER, UserRole.CLIENT, UserRole.ADMIN)
+  @ApiOperation({
+    summary: 'Aggregated plan usage: storage, team seats, worksheets',
+  })
+  getTenantUsage(@CurrentUser() user: AuthenticatedUser) {
+    if (!user.clientId) {
+      throw new ForbiddenException('Usage is scoped to a client tenant');
+    }
+    return this.planLimits.getTenantUsageSnapshot(user.clientId);
   }
 
   @Post('select-plan')

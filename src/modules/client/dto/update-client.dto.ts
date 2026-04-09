@@ -1,10 +1,10 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import {
+  IsUrl,
   IsOptional,
   IsString,
   MaxLength,
   MinLength,
-  IsUrl,
 } from 'class-validator';
 
 export class UpdateClientDto {
@@ -31,16 +31,17 @@ export class UpdateClientDto {
   companySize?: string;
 
   @ApiPropertyOptional({
-    description: 'HTTPS URL to company logo (cloud storage/CDN).',
+    description: 'HTTPS URL, existing Portal360 asset URL, or data URL.',
     example: 'https://cdn.example.com/branding/logo.svg',
   })
   @IsOptional()
-  @IsUrl({ require_protocol: true })
-  @MaxLength(2048)
+  @IsString()
+  @MaxLength(4_000_000)
   logo?: string;
 
   @ApiPropertyOptional({ example: 'https://acme.com' })
   @IsOptional()
+  @IsString()
   @IsUrl({ require_protocol: true })
   @MaxLength(2048)
   website?: string;

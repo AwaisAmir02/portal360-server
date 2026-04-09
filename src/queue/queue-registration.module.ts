@@ -4,6 +4,7 @@ import {
   QUEUE_EMAIL,
   QUEUE_INTEGRATION_SYNC,
   QUEUE_NOTIFICATION,
+  QUEUE_REMINDERS,
 } from './queue.constants';
 
 const defaultJobOptions = {
@@ -27,6 +28,10 @@ const defaultJobOptions = {
     }),
     BullModule.registerQueue({
       name: QUEUE_INTEGRATION_SYNC,
+      defaultJobOptions,
+    }),
+    BullModule.registerQueue({
+      name: QUEUE_REMINDERS,
       defaultJobOptions,
     }),
   ],

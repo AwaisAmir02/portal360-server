@@ -5,16 +5,22 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectQueue } from '@nestjs/bullmq';
-import { TenantMemberKind, UserRole } from '@prisma/client';
+import {
+  StoredAssetResourceType,
+  TenantMemberKind,
+  UserRole,
+} from '@prisma/client';
 import * as bcrypt from 'bcrypt';
 import { Queue } from 'bullmq';
 import { randomUUID } from 'crypto';
 import { assertNotClientPortal } from '../../common/utils/tenant-member-policy.util';
 import type { AuthenticatedUser } from '../../common/interfaces/authenticated-user.interface';
+import { WorkspacePresenceService } from '../../common/services/workspace-presence.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { RedisService } from '../../redis/redis.service';
 import { QUEUE_EMAIL } from '../../queue/queue.constants';
 import type { EmailJobData } from '../../queue/processors/email.processor';
+import { StorageService } from '../../storage/storage.service';
 import { PlanLimitsService } from '../billing/plan-limits.service';
 import { CreateTeamMemberDto } from './dto/create-team-member.dto';
 import { InviteTeamDto } from './dto/invite-team.dto';
@@ -25,6 +31,8 @@ export class TeamService {
     private readonly prisma: PrismaService,
     private readonly planLimits: PlanLimitsService,
     private readonly redis: RedisService,
+    private readonly presence: WorkspacePresenceService,
+    private readonly storage: StorageService,
     @InjectQueue(QUEUE_EMAIL) private readonly emailQueue: Queue<EmailJobData>,
   ) {}
 
@@ -110,6 +118,19 @@ export class TeamService {
     await this.planLimits.assertCanCreateUser(actor.clientId);
     const passwordHash = await bcrypt.hash(dto.password, 12);
     const memberKind = dto.memberKind ?? TenantMemberKind.STAFF;
+    let profileImage: string | undefined;
+    if (dto.profileImage?.trim()) {
+      const resolved = await this.storage.resolveInputUrl({
+        fileUrl: dto.profileImage.trim(),
+        fileName: `${email}-profile.png`,
+        clientId: actor.clientId,
+        ownerUserId: actor.userId,
+        resourceType: StoredAssetResourceType.TEAM_MEMBER_PROFILE_IMAGE,
+        scope: 'team-profile-images',
+        cloneExistingAsset: true,
+      });
+      profileImage = resolved.fileUrl;
+    }
     const member = await this.prisma.user.create({
       data: {
         email,
@@ -124,7 +145,7 @@ export class TeamService {
         country: dto.country?.trim(),
         timezone: dto.timezone?.trim(),
         dateOfBirth: dto.dateOfBirth ? new Date(dto.dateOfBirth) : undefined,
-        profileImage: dto.profileImage?.trim(),
+        profileImage,
       },
       select: {
         id: true,
@@ -144,6 +165,12 @@ export class TeamService {
         createdAt: true,
       },
     });
+    if (member.profileImage) {
+      const assetId = this.storage.assetIdFromUrl(member.profileImage);
+      if (assetId) {
+        await this.storage.attachResource(assetId, member.id);
+      }
+    }
     return member;
   }
 
@@ -156,7 +183,7 @@ export class TeamService {
     if (!actor.clientId) {
       throw new ForbiddenException('No client context');
     }
-    return this.prisma.user.findMany({
+    const members = await this.prisma.user.findMany({
       where: { clientId: actor.clientId },
       select: {
         id: true,
@@ -164,6 +191,7 @@ export class TeamService {
         firstName: true,
         lastName: true,
         fullName: true,
+        profileImage: true,
         role: true,
         memberKind: true,
         isActive: true,
@@ -171,6 +199,14 @@ export class TeamService {
       },
       orderBy: { createdAt: 'asc' },
     });
+    const statuses = this.presence.getStatuses(
+      actor.clientId,
+      members.map((member) => member.id),
+    );
+    return members.map((member) => ({
+      ...member,
+      presenceStatus: statuses[member.id] ?? 'offline',
+    }));
   }
 
   async removeMember(actor: AuthenticatedUser, memberUserId: string) {

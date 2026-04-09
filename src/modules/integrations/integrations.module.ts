@@ -22,9 +22,11 @@ import { EmailInboxController } from './email/email-inbox.controller';
 import { EmailInboxService } from './email/email-inbox.service';
 import { EmailSendController } from './email/email-send.controller';
 import { EmailSendService } from './email/email-send.service';
+import { ScheduledMessageDispatchJob } from './email/scheduled-message-dispatch.job';
 import { GmailIntegrationController } from './email/gmail.controller';
 import { GmailIntegrationService } from './email/gmail-integration.service';
 import { GmailOAuthService } from './email/gmail-oauth.service';
+import { LegacyV2EmailOAuthController } from './email/legacy-v2-email-oauth.controller';
 import { OutlookIntegrationController } from './email/outlook.controller';
 import { OutlookIntegrationService } from './email/outlook-integration.service';
 import { OutlookOAuthService } from './email/outlook-oauth.service';
@@ -43,6 +45,7 @@ import { XeroSyncService } from './xero/xero-sync.service';
     MyobIntegrationController,
     QuickbooksIntegrationController,
     GmailIntegrationController,
+    LegacyV2EmailOAuthController,
     OutlookIntegrationController,
     EmailSendController,
     EmailInboxController,
@@ -74,12 +77,14 @@ import { XeroSyncService } from './xero/xero-sync.service';
     IntegrationSyncOrchestratorService,
     VerifymyService,
     IntegrationTokenRefreshJob,
+    ScheduledMessageDispatchJob,
   ],
   exports: [
     IntegrationsService,
     IntegrationOAuthStateService,
     IntegrationSyncOrchestratorService,
     IntegrationTokenService,
+    EmailSendService,
   ],
 })
 export class IntegrationsModule {}

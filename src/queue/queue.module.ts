@@ -5,9 +5,11 @@ import { QueueRegistrationModule } from './queue-registration.module';
 import { EmailProcessor } from './processors/email.processor';
 import { IntegrationSyncProcessor } from './processors/integration-sync.processor';
 import { NotificationProcessor } from './processors/notification.processor';
+import { RemindersProcessor } from './processors/reminders.processor';
+import { ChatModule } from '../chat/chat.module';
 
 @Module({
-  imports: [QueueRegistrationModule, EmailModule, IntegrationsModule],
-  providers: [EmailProcessor, NotificationProcessor, IntegrationSyncProcessor],
+  imports: [QueueRegistrationModule, EmailModule, IntegrationsModule, ChatModule],
+  providers: [EmailProcessor, NotificationProcessor, IntegrationSyncProcessor, RemindersProcessor],
 })
 export class QueueModule {}

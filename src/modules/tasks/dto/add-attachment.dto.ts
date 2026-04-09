@@ -3,16 +3,17 @@ import {
   IsInt,
   IsOptional,
   IsString,
-  IsUrl,
   Max,
   MaxLength,
   Min,
 } from 'class-validator';
 
 export class AddAttachmentDto {
-  @ApiProperty({ example: 'https://cdn.portal360.com/files/screenshot.png' })
-  @IsUrl({ require_protocol: true })
-  @MaxLength(2048)
+  @ApiProperty({
+    example: 'https://cdn.portal360.com/files/screenshot.png',
+    description: 'External URL, existing Portal360 asset URL, or data URL.',
+  })
+  @MaxLength(5_000_000)
   fileUrl!: string;
 
   @ApiProperty({ example: 'screenshot.png' })

@@ -5,7 +5,6 @@ import {
   IsString,
   MaxLength,
   MinLength,
-  IsUrl,
 } from 'class-validator';
 
 export class UpdateProfileDto {
@@ -17,12 +16,12 @@ export class UpdateProfileDto {
   fullName?: string;
 
   @ApiPropertyOptional({
-    description: 'HTTPS URL to profile image (cloud storage/CDN).',
+    description: 'HTTPS URL, existing Portal360 asset URL, or data URL.',
     example: 'https://cdn.example.com/u/avatar.png',
   })
   @IsOptional()
-  @IsUrl({ require_protocol: true })
-  @MaxLength(2048)
+  @IsString()
+  @MaxLength(4_000_000)
   profileImage?: string;
 
   @ApiPropertyOptional({ example: '+1 415 555 0100' })

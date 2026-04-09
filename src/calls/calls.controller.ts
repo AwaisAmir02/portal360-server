@@ -25,14 +25,17 @@ export class CallsController {
   list(
     @CurrentUser() user: AuthenticatedUser,
     @Query('limit') limit?: string,
+    @Query('entityId') entityId?: string,
   ) {
     const n = limit ? parseInt(limit, 10) : 80;
-    return this.callsService.list(user, Number.isFinite(n) ? n : 80);
+    return this.callsService.list(user, Number.isFinite(n) ? n : 80, entityId);
   }
 
   @Roles(UserRole.USER, UserRole.CLIENT)
   @Post('logs')
-  @ApiOperation({ summary: 'Append a call log row (client-side WebRTC lifecycle)' })
+  @ApiOperation({
+    summary: 'Append a call log row (client-side WebRTC lifecycle)',
+  })
   @ApiResponse({ status: 201 })
   append(@CurrentUser() user: AuthenticatedUser, @Body() dto: PostCallLogDto) {
     return this.callsService.append(user, dto);

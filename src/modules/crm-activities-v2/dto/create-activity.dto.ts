@@ -1,6 +1,7 @@
 import {
   IsDateString,
   IsEnum,
+  IsObject,
   IsOptional,
   IsString,
 } from 'class-validator';
@@ -56,4 +57,9 @@ export class CreateActivityDto {
   @IsOptional()
   @IsDateString()
   happenedAt?: string;
+
+  /** e.g. `{ "source": "communication_center", "kind": "reminder" }` */
+  @IsOptional()
+  @IsObject()
+  metadata?: Record<string, unknown>;
 }

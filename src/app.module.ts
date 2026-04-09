@@ -21,6 +21,7 @@ import { NotificationsModule } from './notifications/notifications.module';
 import { PrismaModule } from './prisma/prisma.module';
 import { QueueRegistrationModule } from './queue/queue-registration.module';
 import { QueueModule } from './queue/queue.module';
+import { QueueFallbackModule } from './queue/queue-fallback.module';
 import { RedisModule } from './redis/redis.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { BillingModule } from './modules/billing/billing.module';
@@ -36,6 +37,7 @@ import { CallsModule } from './calls/calls.module';
 import { CommunicationModule } from './modules/communication/communication.module';
 import { DashboardModule } from './modules/dashboard/dashboard.module';
 import { FeedbackModule } from './modules/feedback/feedback.module';
+import { UserPersonalFilesModule } from './modules/user-personal-files/user-personal-files.module';
 import { IntegrationsModule } from './modules/integrations/integrations.module';
 import { PiIntelligenceModule } from './modules/pi-intelligence/pi-intelligence.module';
 import { ReportsModule } from './modules/reports/reports.module';
@@ -44,10 +46,18 @@ import { CrmV2Module } from './modules/crm-v2/crm-v2.module';
 import { CrmActivitiesV2Module } from './modules/crm-activities-v2/crm-activities-v2.module';
 import { CrmSettingsV2Module } from './modules/crm-settings-v2/crm-settings-v2.module';
 import { ApprovalsModule } from './modules/approvals/approvals.module';
+import { ChecklistTemplatesModule } from './modules/checklist-templates/checklist-templates.module';
+import { TaskTemplatesModule } from './modules/task-templates/task-templates.module';
+import { RemindersModule } from './modules/reminders/reminders.module';
+import { MeetingsModule } from './modules/meetings/meetings.module';
+import { StorageModule } from './storage/storage.module';
+import { AiAssistantModule } from './modules/ai-assistant/ai-assistant.module';
+import { WorkflowAutomationModule } from './modules/workflow-automation/workflow-automation.module';
 
-const e2eSkipQueues = process.env.E2E_SKIP_QUEUES === '1';
+const queuesDisabled =
+  process.env.E2E_SKIP_QUEUES === '1' || process.env.DISABLE_QUEUES === '1';
 
-const queueImports: (Type<unknown> | DynamicModule)[] = e2eSkipQueues
+const queueImports: (Type<unknown> | DynamicModule)[] = queuesDisabled
   ? []
   : [
       BullModule.forRootAsync({
@@ -65,6 +75,10 @@ const queueImports: (Type<unknown> | DynamicModule)[] = e2eSkipQueues
       QueueRegistrationModule,
       QueueModule,
     ];
+
+const queueSupportImports: (Type<unknown> | DynamicModule)[] = queuesDisabled
+  ? [QueueFallbackModule]
+  : queueImports;
 
 @Module({
   imports: [
@@ -107,17 +121,21 @@ const queueImports: (Type<unknown> | DynamicModule)[] = e2eSkipQueues
         ],
       }),
     }),
-    ...queueImports,
+    ...queueSupportImports,
     RedisModule,
     PrismaModule,
-    ...(e2eSkipQueues ? [] : [NotificationsModule]),
+    StorageModule,
+    AiAssistantModule,
+    NotificationsModule,
     ChatModule,
     CallsModule,
     AuthModule,
     UsersModule,
     ClientModule,
-    ...(e2eSkipQueues ? [] : [TeamModule]),
+    TeamModule,
     TasksModule,
+    ChecklistTemplatesModule,
+    TaskTemplatesModule,
     WorksheetsModule,
     CrmModule,
     CrmV2Module,
@@ -133,6 +151,10 @@ const queueImports: (Type<unknown> | DynamicModule)[] = e2eSkipQueues
     FeedbackModule,
     ESignModule,
     ApprovalsModule,
+    UserPersonalFilesModule,
+    RemindersModule,
+    MeetingsModule,
+    WorkflowAutomationModule,
   ],
   controllers: [AppController],
   providers: [
