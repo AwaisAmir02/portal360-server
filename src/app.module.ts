@@ -43,6 +43,7 @@ import { ESignModule } from './modules/signature/esign.module'
 import { CrmV2Module } from './modules/crm-v2/crm-v2.module';
 import { CrmActivitiesV2Module } from './modules/crm-activities-v2/crm-activities-v2.module';
 import { CrmSettingsV2Module } from './modules/crm-settings-v2/crm-settings-v2.module';
+import { ApprovalsModule } from './modules/approvals/approvals.module';
 
 const e2eSkipQueues = process.env.E2E_SKIP_QUEUES === '1';
 
@@ -131,6 +132,7 @@ const queueImports: (Type<unknown> | DynamicModule)[] = e2eSkipQueues
     ReportsModule,
     FeedbackModule,
     ESignModule,
+    ApprovalsModule,
   ],
   controllers: [AppController],
   providers: [
