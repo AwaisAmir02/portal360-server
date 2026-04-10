@@ -3,6 +3,7 @@ import { Cron, CronExpression } from '@nestjs/schedule';
 import { CrmActivityTypeV2, UserRole } from '@prisma/client';
 import { Prisma } from '@prisma/client';
 import type { AuthenticatedUser } from '../../../common/interfaces/authenticated-user.interface';
+import { isQueuesDisabled } from '../../../config/runtime-flags';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { EmailSendService } from './email-send.service';
 
@@ -17,6 +18,7 @@ type ScheduledMeta = {
 @Injectable()
 export class ScheduledMessageDispatchJob {
   private readonly logger = new Logger(ScheduledMessageDispatchJob.name);
+  private readonly disabled = isQueuesDisabled();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -25,6 +27,9 @@ export class ScheduledMessageDispatchJob {
 
   @Cron(CronExpression.EVERY_MINUTE)
   async dispatchDue(): Promise<void> {
+    if (this.disabled) {
+      return;
+    }
     const now = new Date();
     const activities = await this.prisma.crmActivityV2.findMany({
       where: {

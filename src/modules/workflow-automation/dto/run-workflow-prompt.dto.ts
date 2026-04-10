@@ -16,4 +16,19 @@ export class RunWorkflowPromptDto {
   @IsOptional()
   @IsBoolean()
   dryRun?: boolean;
+
+  @ApiPropertyOptional({
+    description:
+      'When set, create_task automations target this worksheet (name "this sheet" in prompt)',
+  })
+  @IsOptional()
+  @IsString()
+  worksheetId?: string;
+
+  @ApiPropertyOptional({
+    description: 'Human-readable worksheet name to bind create_task to this sheet',
+  })
+  @IsOptional()
+  @IsString()
+  worksheetName?: string;
 }

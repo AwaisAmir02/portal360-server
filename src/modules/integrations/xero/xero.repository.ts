@@ -8,6 +8,7 @@ import { IntegrationsRepository } from '../integrations.repository';
  */
 function extractXeroExternalId(row: Record<string, unknown>): string | null {
   const candidates = [
+    row._pmId,
     row.contactID,
     row.ContactID,
     row.accountID,
@@ -22,6 +23,9 @@ function extractXeroExternalId(row: Record<string, unknown>): string | null {
     row.PaymentID,
     row.itemID,
     row.ItemID,
+    row.UUID,
+    row.Uuid,
+    row.uuid,
   ];
   for (const id of candidates) {
     if (typeof id === 'string' && id.trim()) return id.trim();

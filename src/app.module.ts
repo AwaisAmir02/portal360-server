@@ -11,6 +11,7 @@ import { AppController } from './app.controller';
 import { HealthService } from './health/health.service';
 import configuration from './config/configuration';
 import { validateEnv } from './config/env.validation';
+import { isQueuesDisabled } from './config/runtime-flags';
 import { bullMqConnectionFromResolved } from './config/redis-connection.util';
 import { HttpExceptionFilter } from './common/filters/http-exception.filter';
 import { JwtAuthGuard } from './common/guards/jwt-auth.guard';
@@ -18,6 +19,7 @@ import { RolesGuard } from './common/guards/roles.guard';
 import { RequestLoggingInterceptor } from './common/interceptors/request-logging.interceptor';
 import { TransformResponseInterceptor } from './common/interceptors/transform-response.interceptor';
 import { NotificationsModule } from './notifications/notifications.module';
+import { TenantModule } from './tenant/tenant.module';
 import { PrismaModule } from './prisma/prisma.module';
 import { QueueRegistrationModule } from './queue/queue-registration.module';
 import { QueueModule } from './queue/queue.module';
@@ -37,6 +39,7 @@ import { CallsModule } from './calls/calls.module';
 import { CommunicationModule } from './modules/communication/communication.module';
 import { DashboardModule } from './modules/dashboard/dashboard.module';
 import { FeedbackModule } from './modules/feedback/feedback.module';
+import { ExternalAccountModule } from './modules/external-account/external-account.module';
 import { UserPersonalFilesModule } from './modules/user-personal-files/user-personal-files.module';
 import { IntegrationsModule } from './modules/integrations/integrations.module';
 import { PiIntelligenceModule } from './modules/pi-intelligence/pi-intelligence.module';
@@ -54,8 +57,7 @@ import { StorageModule } from './storage/storage.module';
 import { AiAssistantModule } from './modules/ai-assistant/ai-assistant.module';
 import { WorkflowAutomationModule } from './modules/workflow-automation/workflow-automation.module';
 
-const queuesDisabled =
-  process.env.E2E_SKIP_QUEUES === '1' || process.env.DISABLE_QUEUES === '1';
+const queuesDisabled = isQueuesDisabled();
 
 const queueImports: (Type<unknown> | DynamicModule)[] = queuesDisabled
   ? []
@@ -123,6 +125,7 @@ const queueSupportImports: (Type<unknown> | DynamicModule)[] = queuesDisabled
     }),
     ...queueSupportImports,
     RedisModule,
+    TenantModule,
     PrismaModule,
     StorageModule,
     AiAssistantModule,
@@ -151,6 +154,7 @@ const queueSupportImports: (Type<unknown> | DynamicModule)[] = queuesDisabled
     FeedbackModule,
     ESignModule,
     ApprovalsModule,
+    ExternalAccountModule,
     UserPersonalFilesModule,
     RemindersModule,
     MeetingsModule,

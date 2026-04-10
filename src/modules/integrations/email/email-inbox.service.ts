@@ -134,6 +134,7 @@ export class EmailInboxService {
           from: m.from,
           snippet: m.snippet,
           receivedAt: m.receivedAt,
+          isRead: m.isRead,
         });
       } catch (e) {
         this.logger.debug({
@@ -159,6 +160,7 @@ export class EmailInboxService {
     snippet: string;
     receivedAt: string;
     threadId?: string;
+    isRead?: boolean;
   }> {
     const sp = new URLSearchParams({ format: 'metadata' });
     for (const h of ['Subject', 'From', 'Date']) sp.append('metadataHeaders', h);
@@ -169,6 +171,7 @@ export class EmailInboxService {
     const data = (await res.json()) as {
       snippet?: string;
       threadId?: string;
+      labelIds?: string[];
       payload?: { headers?: Array<{ name: string; value: string }> };
     };
     if (!res.ok) {
@@ -189,6 +192,7 @@ export class EmailInboxService {
       snippet: data.snippet ?? '',
       receivedAt,
       threadId: data.threadId,
+      isRead: !(data.labelIds ?? []).includes('UNREAD'),
     };
   }
 

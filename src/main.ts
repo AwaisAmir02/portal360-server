@@ -6,6 +6,7 @@ import { NestFactory } from '@nestjs/core';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { WINSTON_MODULE_NEST_PROVIDER } from 'nest-winston';
 import { AppModule } from './app.module';
+import { isRedisDisabled } from './config/runtime-flags';
 import { RedisIoAdapter } from './redis/redis-io.adapter';
 
 async function bootstrap() {
@@ -16,11 +17,15 @@ async function bootstrap() {
     `Starting NestJS (NODE_ENV=${process.env.NODE_ENV ?? 'undefined'}, PORT=${process.env.PORT ?? 'unset'})`,
   );
 
-  const app = await NestFactory.create(AppModule, { bufferLogs: true });
+  const app = await NestFactory.create(AppModule, {
+    bufferLogs: true,
+    rawBody: true,
+  });
   app.useLogger(app.get(WINSTON_MODULE_NEST_PROVIDER));
   app.enableShutdownHooks();
 
   const config = app.get(ConfigService);
+  const redisDisabled = isRedisDisabled();
   const redisConn = config.get<string | Record<string, unknown>>(
     'redis.connection',
   );
@@ -188,12 +193,20 @@ async function bootstrap() {
     `HTTP server listening on http://0.0.0.0:${port} (root: GET /, health: GET /health, livez: GET /livez, readyz: GET /readyz, API prefix: /api)`,
   );
 
-  if (redisUrl) {
+  if (redisUrl && !redisDisabled) {
     void wsAdapter.connectToRedis(redisUrl).catch((e: unknown) => {
       boot.warn(
         `Socket.IO Redis adapter disabled (${e instanceof Error ? e.message : String(e)}); single-node mode`,
       );
     });
+  } else if (redisDisabled) {
+    const message =
+      'Redis disabled by configuration; single-node realtime mode';
+    if (process.env.NODE_ENV === 'production') {
+      boot.warn(message);
+    } else {
+      boot.log(message);
+    }
   }
 }
 

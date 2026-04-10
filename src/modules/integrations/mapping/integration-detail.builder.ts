@@ -13,12 +13,15 @@ import type { MyobCustomerMapped } from './myob/myob-customer.mapper';
 import { mapJsonToMyobCustomerMapped } from './myob/myob-customer.mapper';
 import type { XeroContactMapped } from './xero/xero-contact.mapper';
 import { mapJsonToXeroContactMapped } from './xero/xero-contact.mapper';
+import type { XeroAccountMapped } from './xero/xero-account.mapper';
+import { mapJsonToXeroAccountMapped } from './xero/xero-account.mapper';
 import type { XeroInvoiceMapped } from './xero/xero-invoice.mapper';
 import { mapJsonToXeroInvoiceMapped } from './xero/xero-invoice.mapper';
 
 export type IntegrationRecordDetail =
   | { kind: 'xero_invoice'; xeroInvoice: XeroInvoiceMapped }
   | { kind: 'xero_contact'; xeroContact: XeroContactMapped }
+  | { kind: 'xero_account'; xeroAccount: XeroAccountMapped }
   | { kind: 'myob_customer'; myobCustomer: MyobCustomerMapped }
   | { kind: 'myob_supplier'; myobSupplier: MyobCustomerMapped }
   | {
@@ -50,6 +53,10 @@ export function buildIntegrationRecordDetail(
     if (rt === 'Contacts') {
       const m = mapJsonToXeroContactMapped(payload, externalId);
       return m ? { kind: 'xero_contact', xeroContact: m } : undefined;
+    }
+    if (rt === 'Accounts') {
+      const m = mapJsonToXeroAccountMapped(payload, externalId);
+      return m ? { kind: 'xero_account', xeroAccount: m } : undefined;
     }
     return undefined;
   }

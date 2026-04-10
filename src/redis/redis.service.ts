@@ -8,7 +8,22 @@ import { ConfigService } from '@nestjs/config';
 import type { RedisOptions } from 'ioredis';
 import Redis from 'ioredis';
 import { ioredisTlsOptionsFromUrl } from '../config/redis-connection.util';
+import { isRedisDisabled } from '../config/runtime-flags';
 import { REDIS_CHANNEL_WS } from '../common/constants/redis.constants';
+
+const COMPARE_AND_DELETE_SCRIPT = `
+if redis.call("GET", KEYS[1]) == ARGV[1] then
+  return redis.call("DEL", KEYS[1])
+end
+return 0
+`;
+
+const COMPARE_AND_EXPIRE_SCRIPT = `
+if redis.call("GET", KEYS[1]) == ARGV[1] then
+  return redis.call("EXPIRE", KEYS[1], ARGV[2])
+end
+return 0
+`;
 
 export type Portal360WsMessage = {
   event: string;
@@ -43,16 +58,35 @@ function createRedisClient(connection: string | RedisOptions): Redis {
 @Injectable()
 export class RedisService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(RedisService.name);
-  readonly client: Redis;
-  private readonly subscriber: Redis;
+  readonly client: Redis | null;
+  private readonly subscriber: Redis | null;
+  private readonly redisDisabled = isRedisDisabled();
   private readonly messageHandlers = new Map<
     string,
     Set<(ch: string, msg: string) => void>
   >();
   private readonly subscribedChannels = new Set<string>();
   private localNotificationEmit?: LocalNotificationEmitter;
+  private readonly memoryKv = new Map<
+    string,
+    { value: string; expiresAt: number | null }
+  >();
+  private readonly memorySets = new Map<string, Set<string>>();
+  private readonly memoryExpiryTimers = new Map<string, NodeJS.Timeout>();
 
   constructor(private readonly config: ConfigService) {
+    if (this.redisDisabled) {
+      this.client = null;
+      this.subscriber = null;
+      const message =
+        'Redis disabled by configuration; using in-memory fallback';
+      if (process.env.NODE_ENV === 'production') {
+        this.logger.warn(message);
+      } else {
+        this.logger.log(message);
+      }
+      return;
+    }
     const connection = this.config.getOrThrow<string | RedisOptions>(
       'redis.connection',
     );
@@ -81,25 +115,38 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
   }
 
   async onModuleInit(): Promise<void> {
+    if (this.redisDisabled) {
+      return;
+    }
     if (process.env.E2E_SKIP_REDIS_CONNECT === '1') {
       this.logger.log('Redis: connect skipped (E2E_SKIP_REDIS_CONNECT=1)');
       return;
     }
-    setTimeout(() => {
-      void Promise.all([this.client.ping(), this.subscriber.ping()])
-        .then(() => {
-          this.logger.log('Redis connected');
-        })
-        .catch((e: unknown) => {
-          const message = e instanceof Error ? e.message : String(e);
-          this.logger.warn(
-            `Redis unavailable; continuing in degraded mode (${message})`,
-          );
-        });
-    }, 0);
+    const client = this.client;
+    const subscriber = this.subscriber;
+    if (!client || !subscriber) {
+      return;
+    }
+    try {
+      await Promise.all([client.connect(), subscriber.connect()]);
+      await Promise.all([client.ping(), subscriber.ping()]);
+      this.logger.log('Redis connected');
+    } catch (e: unknown) {
+      const message = e instanceof Error ? e.message : String(e);
+      this.logger.warn(
+        `Redis unavailable; continuing in degraded mode (${message})`,
+      );
+    }
   }
 
   async onModuleDestroy(): Promise<void> {
+    for (const timer of this.memoryExpiryTimers.values()) {
+      clearTimeout(timer);
+    }
+    this.memoryExpiryTimers.clear();
+    if (!this.client || !this.subscriber) {
+      return;
+    }
     const close = async (r: Redis): Promise<void> => {
       try {
         if (r.status === 'end' || r.status === 'close') return;
@@ -115,37 +162,127 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
   }
 
   async get(key: string): Promise<string | null> {
+    if (this.redisDisabled || !this.client) {
+      return this.memoryGet(key);
+    }
     return this.client.get(key);
   }
 
   async setex(key: string, seconds: number, value: string): Promise<void> {
+    if (this.redisDisabled || !this.client) {
+      this.memorySetex(key, seconds, value);
+      return;
+    }
     await this.client.setex(key, seconds, value);
   }
 
+  async setNxEx(
+    key: string,
+    seconds: number,
+    value: string,
+  ): Promise<boolean> {
+    if (this.redisDisabled || !this.client) {
+      if (this.memoryGet(key) !== null) {
+        return false;
+      }
+      this.memorySetex(key, seconds, value);
+      return true;
+    }
+    const result = await this.client.set(key, value, 'EX', seconds, 'NX');
+    return result === 'OK';
+  }
+
   async del(...keys: string[]): Promise<void> {
+    if (this.redisDisabled || !this.client) {
+      this.memoryDel(...keys);
+      return;
+    }
     if (keys.length) await this.client.del(...keys);
   }
 
   async sadd(key: string, member: string): Promise<void> {
+    if (this.redisDisabled || !this.client) {
+      let set = this.memorySets.get(key);
+      if (!set) {
+        set = new Set<string>();
+        this.memorySets.set(key, set);
+      }
+      set.add(member);
+      return;
+    }
     await this.client.sadd(key, member);
   }
 
   async srem(key: string, member: string): Promise<void> {
+    if (this.redisDisabled || !this.client) {
+      const set = this.memorySets.get(key);
+      if (!set) return;
+      set.delete(member);
+      if (set.size === 0) {
+        this.memorySets.delete(key);
+      }
+      return;
+    }
     await this.client.srem(key, member);
   }
 
   async smembers(key: string): Promise<string[]> {
+    if (this.redisDisabled || !this.client) {
+      return Array.from(this.memorySets.get(key) ?? []);
+    }
     return this.client.smembers(key);
   }
 
+  async compareAndDelete(key: string, expectedValue: string): Promise<boolean> {
+    if (this.redisDisabled || !this.client) {
+      if (this.memoryGet(key) !== expectedValue) {
+        return false;
+      }
+      this.memoryDel(key);
+      return true;
+    }
+    const result = Number(
+      await this.client.eval(COMPARE_AND_DELETE_SCRIPT, 1, key, expectedValue),
+    );
+    return result === 1;
+  }
+
+  async compareAndExpire(
+    key: string,
+    expectedValue: string,
+    seconds: number,
+  ): Promise<boolean> {
+    if (this.redisDisabled || !this.client) {
+      if (this.memoryGet(key) !== expectedValue) {
+        return false;
+      }
+      this.memorySetex(key, seconds, expectedValue);
+      return true;
+    }
+    const result = Number(
+      await this.client.eval(
+        COMPARE_AND_EXPIRE_SCRIPT,
+        1,
+        key,
+        expectedValue,
+        seconds,
+      ),
+    );
+    return result === 1;
+  }
+
   async publishWs(message: Portal360WsMessage): Promise<void> {
+    if (this.redisDisabled || !this.client) {
+      this.emitLocalWs(message);
+      return;
+    }
     try {
       await this.client.publish(REDIS_CHANNEL_WS, JSON.stringify(message));
     } catch (e) {
       this.logger.warn(
         `publishWs failed (${e instanceof Error ? e.message : String(e)}); attempting local emit`,
       );
-      this.localNotificationEmit?.(message);
+      this.emitLocalWs(message);
     }
   }
 
@@ -167,6 +304,16 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
       this.messageHandlers.set(channel, set);
     }
     set.add(handler);
+    if (this.redisDisabled || !this.subscriber) {
+      return () => {
+        const s = this.messageHandlers.get(channel);
+        if (!s) return;
+        s.delete(handler);
+        if (s.size === 0) {
+          this.messageHandlers.delete(channel);
+        }
+      };
+    }
     if (!this.subscribedChannels.has(channel)) {
       this.subscribedChannels.add(channel);
       try {
@@ -190,7 +337,9 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
       if (s.size === 0) {
         this.messageHandlers.delete(channel);
         this.subscribedChannels.delete(channel);
-        void this.subscriber.unsubscribe(channel).catch(() => undefined);
+        if (this.subscriber) {
+          void this.subscriber.unsubscribe(channel).catch(() => undefined);
+        }
       }
     };
   }
@@ -207,5 +356,53 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
 
   async cacheSet(key: string, seconds: number, value: unknown): Promise<void> {
     await this.setex(key, seconds, JSON.stringify(value));
+  }
+
+  private memoryGet(key: string): string | null {
+    const entry = this.memoryKv.get(key);
+    if (!entry) return null;
+    if (entry.expiresAt !== null && entry.expiresAt <= Date.now()) {
+      this.memoryDel(key);
+      return null;
+    }
+    return entry.value;
+  }
+
+  private memorySetex(key: string, seconds: number, value: string): void {
+    this.memoryDel(key);
+    const expiresAt = Date.now() + seconds * 1000;
+    this.memoryKv.set(key, { value, expiresAt });
+    const timer = setTimeout(() => {
+      this.memoryDel(key);
+    }, seconds * 1000);
+    this.memoryExpiryTimers.set(key, timer);
+  }
+
+  private memoryDel(...keys: string[]): void {
+    for (const key of keys) {
+      this.memoryKv.delete(key);
+      this.memorySets.delete(key);
+      const timer = this.memoryExpiryTimers.get(key);
+      if (timer) {
+        clearTimeout(timer);
+        this.memoryExpiryTimers.delete(key);
+      }
+    }
+  }
+
+  private emitLocalWs(message: Portal360WsMessage): void {
+    this.localNotificationEmit?.(message);
+    const serialized = JSON.stringify(message);
+    const set = this.messageHandlers.get(REDIS_CHANNEL_WS);
+    if (!set) return;
+    for (const handler of set) {
+      try {
+        handler(REDIS_CHANNEL_WS, serialized);
+      } catch (e) {
+        this.logger.error(
+          `Local Redis fallback handler error: ${(e as Error).message}`,
+        );
+      }
+    }
   }
 }

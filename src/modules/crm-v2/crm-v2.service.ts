@@ -13,12 +13,15 @@ import {
   resolveTenantMemberKind,
 } from '../../common/utils/tenant-member-policy.util';
 import { PrismaService } from '../../prisma/prisma.service';
+import { mapJsonToXeroContactMapped } from '../integrations/mapping/xero/xero-contact.mapper';
+import type { XeroContactMapped } from '../integrations/mapping/xero/xero-contact.mapper';
 import {
   BasFrequencyInput,
   CreateAddClientWizardDto,
   EntityStatusInput,
   EntityTypeInput,
 } from './dto/create-add-client-wizard.dto';
+import { CreateEntityFromXeroSyncedContactDto } from './dto/create-entity-from-xero-synced-contact.dto';
 import { CreateCrmV2ContactDto } from './dto/create-crm-v2-contact.dto';
 import { ListCrmV2EntitiesDto } from './dto/list-crm-v2-entities.dto';
 import { UpdateCrmV2ContactDto } from './dto/update-crm-v2-contact.dto';
@@ -153,6 +156,120 @@ export class CrmV2Service {
       hasPortalAccess: contact.hasPortalAccess,
     });
     return { synced: true };
+  }
+
+  private splitXeroContactNames(mapped: XeroContactMapped): {
+    firstName: string;
+    lastName: string;
+    contactEmail: string;
+  } {
+    const blank = '-';
+    if (mapped.firstName?.trim() || mapped.lastName?.trim()) {
+      return {
+        firstName: mapped.firstName?.trim() || blank,
+        lastName: mapped.lastName?.trim() || blank,
+        contactEmail: mapped.email?.trim() ?? '',
+      };
+    }
+    const raw = mapped.name.trim();
+    const parts = raw.split(/\s+/).filter(Boolean);
+    if (parts.length === 0) {
+      return { firstName: 'Contact', lastName: blank, contactEmail: mapped.email?.trim() ?? '' };
+    }
+    if (parts.length === 1) {
+      return { firstName: parts[0], lastName: blank, contactEmail: mapped.email?.trim() ?? '' };
+    }
+    return {
+      firstName: parts[0],
+      lastName: parts.slice(1).join(' '),
+      contactEmail: mapped.email?.trim() ?? '',
+    };
+  }
+
+  /**
+   * Creates a CRM entity (+ primary contact) from a synced `SyncedExternalRecord` Xero contact row.
+   * Idempotent per Xero ContactID within the workspace.
+   */
+  async createEntityFromXeroSyncedContact(
+    actor: AuthenticatedUser,
+    dto: CreateEntityFromXeroSyncedContactDto,
+  ) {
+    await assertNotClientPortal(actor, this.prisma);
+    const clientId = this.requireClient(actor);
+
+    const row = await this.prisma.syncedExternalRecord.findFirst({
+      where: {
+        id: dto.syncedRecordId.trim(),
+        clientId,
+        provider: 'XERO',
+        resourceType: 'Contacts',
+      },
+    });
+    if (!row) {
+      throw new NotFoundException('Synced Xero contact not found');
+    }
+
+    const mapped = mapJsonToXeroContactMapped(row.payload, row.externalId);
+    if (!mapped?.contactId) {
+      throw new BadRequestException('Could not read contact data from this synced record');
+    }
+
+    const existing = await this.prisma.crmEntityV2.findFirst({
+      where: { clientId, xeroContactId: mapped.contactId },
+      select: { id: true, entityName: true },
+    });
+    if (existing) {
+      return {
+        entityId: existing.id,
+        entityName: existing.entityName,
+        xeroContactId: mapped.contactId,
+        alreadyLinked: true as const,
+      };
+    }
+
+    const { firstName, lastName, contactEmail } = this.splitXeroContactNames(mapped);
+    const entityLabel = mapped.name.trim() || 'Xero contact';
+
+    return this.prisma.$transaction(async (tx) => {
+      const entity = await tx.crmEntityV2.create({
+        data: {
+          clientId,
+          createdById: actor.userId,
+          tenantId: clientId,
+          entityName: entityLabel,
+          entityType: 'COMPANY',
+          companyCategory: 'Imported from Xero',
+          email: mapped.email?.trim() || null,
+          phone: mapped.phone?.trim() || null,
+          currency: 'AUD',
+          status: 'ACTIVE',
+          description: `Created from Xero contact ${mapped.contactId}.`,
+          xeroContactId: mapped.contactId,
+        },
+      });
+
+      await tx.crmContactV2.create({
+        data: {
+          clientId,
+          entityId: entity.id,
+          createdById: actor.userId,
+          firstName,
+          lastName,
+          email: contactEmail,
+          phone: mapped.phone?.trim() ?? '',
+          role: 'Other',
+          isPrimaryContact: true,
+          hasPortalAccess: false,
+        },
+      });
+
+      return {
+        entityId: entity.id,
+        entityName: entity.entityName,
+        xeroContactId: mapped.contactId,
+        alreadyLinked: false as const,
+      };
+    });
   }
 
   async addClientWizard(actor: AuthenticatedUser, dto: CreateAddClientWizardDto) {

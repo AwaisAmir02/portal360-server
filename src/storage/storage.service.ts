@@ -120,7 +120,7 @@ export class StorageService {
     return (
       this.config.get<string>('storage.publicBaseUrl') ??
       process.env.API_PUBLIC_URL ??
-      'http://127.0.0.1:3000'
+      ''
     )
       .trim()
       .replace(/\/$/, '');
@@ -228,8 +228,13 @@ export class StorageService {
     return { buffer, mimeType };
   }
 
+  assetPath(asset: Pick<StoredAsset, 'id' | 'downloadToken'>): string {
+    return `/api/storage/assets/${asset.id}/${asset.downloadToken}`;
+  }
+
   assetUrl(asset: Pick<StoredAsset, 'id' | 'downloadToken'>): string {
-    return `${this.publicBaseUrl}/api/storage/assets/${asset.id}/${asset.downloadToken}`;
+    const path = this.assetPath(asset);
+    return this.publicBaseUrl ? `${this.publicBaseUrl}${path}` : path;
   }
 
   assetIdFromUrl(fileUrl?: string | null): string | null {

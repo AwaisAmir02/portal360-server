@@ -9,6 +9,8 @@ import { CreateCheckoutSessionDto } from './dto/create-checkout-session.dto';
 export class StripeBillingService {
   private readonly logger = new Logger(StripeBillingService.name);
   private readonly stripe?: Stripe;
+  private readonly webhookSecret?: string;
+  private static readonly processedEventIds = new Set<string>();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -17,6 +19,9 @@ export class StripeBillingService {
     const key =
       this.config.get<string>('stripe.secretKey') ??
       process.env.STRIPE_SECRET_KEY;
+    this.webhookSecret =
+      this.config.get<string>('stripe.webhookSecret') ??
+      process.env.STRIPE_WEBHOOK_SECRET;
     if (key) {
       this.stripe = new Stripe(key, { apiVersion: '2025-02-24.acacia' as any });
     }
@@ -28,6 +33,12 @@ export class StripeBillingService {
 
   async createCheckoutSession(clientId: string, dto: CreateCheckoutSessionDto) {
     if (!this.stripe) throw new BadRequestException('Stripe is not configured');
+    const key = process.env.STRIPE_SECRET_KEY?.trim() ?? '';
+    if (key && !key.startsWith('sk_')) {
+      throw new BadRequestException(
+        'STRIPE_SECRET_KEY must be a secret key (sk_...)',
+      );
+    }
 
     const client = await this.prisma.client.findUnique({
       where: { id: clientId },
@@ -105,11 +116,33 @@ export class StripeBillingService {
   }
 
   async handleWebhookEvent(payload: {
-    type: string;
-    data: Record<string, unknown>;
+    rawBody?: Buffer;
+    signature?: string;
+    body?: unknown;
   }) {
-    if (payload.type === 'checkout.session.completed') {
-      const data = payload.data as {
+    if (!this.stripe) {
+      return { processed: false, reason: 'stripe_not_configured' };
+    }
+    let event: Stripe.Event;
+    if (payload.rawBody && payload.signature && this.webhookSecret) {
+      event = this.stripe.webhooks.constructEvent(
+        payload.rawBody,
+        payload.signature,
+        this.webhookSecret,
+      );
+    } else {
+      event = payload.body as Stripe.Event;
+    }
+    if (!event?.id || !event.type) {
+      return { processed: false, reason: 'invalid_event' };
+    }
+    if (StripeBillingService.processedEventIds.has(event.id)) {
+      return { processed: true, duplicate: true };
+    }
+    StripeBillingService.processedEventIds.add(event.id);
+
+    if (event.type === 'checkout.session.completed') {
+      const data = event.data.object as {
         id?: string;
         metadata?: {
           clientId?: string;
@@ -130,9 +163,20 @@ export class StripeBillingService {
         endDate.setUTCFullYear(endDate.getUTCFullYear() + 1);
       else endDate.setUTCMonth(endDate.getUTCMonth() + 1);
 
-      await this.prisma.subscription.update({
+      await this.prisma.subscription.upsert({
         where: { clientId },
-        data: {
+        create: {
+          clientId,
+          planId,
+          billingCycle: cycle,
+          status: SubscriptionStatus.ACTIVE,
+          startDate: now,
+          endDate,
+          currentPeriodStart: now,
+          currentPeriodEnd: endDate,
+          stripeSubscriptionId: data.subscription ?? null,
+        },
+        update: {
           planId,
           billingCycle: cycle,
           status: SubscriptionStatus.ACTIVE,
@@ -144,6 +188,59 @@ export class StripeBillingService {
         },
       });
       return { processed: true };
+    }
+    if (event.type === 'invoice.payment_failed') {
+      const invoice = event.data.object as { customer?: string | null };
+      const customerId = invoice.customer;
+      if (typeof customerId === 'string' && customerId.trim()) {
+        const client = await this.prisma.client.findFirst({
+          where: { stripeCustomerId: customerId.trim() },
+          select: { id: true },
+        });
+        if (client) {
+          await this.prisma.subscription.updateMany({
+            where: { clientId: client.id },
+            data: { status: SubscriptionStatus.PAST_DUE },
+          });
+          return { processed: true };
+        }
+      }
+      return { processed: false, reason: 'client_not_found' };
+    }
+    if (
+      event.type === 'customer.subscription.deleted' ||
+      event.type === 'customer.subscription.updated'
+    ) {
+      const sub = event.data.object as {
+        id?: string;
+        status?: string;
+        current_period_start?: number;
+        current_period_end?: number;
+      };
+      if (sub.id) {
+        const statusMap: Record<string, SubscriptionStatus> = {
+          active: SubscriptionStatus.ACTIVE,
+          canceled: SubscriptionStatus.CANCELED,
+          past_due: SubscriptionStatus.PAST_DUE,
+          unpaid: SubscriptionStatus.PAST_DUE,
+          trialing: SubscriptionStatus.TRIALING,
+        };
+        await this.prisma.subscription.updateMany({
+          where: { stripeSubscriptionId: sub.id },
+          data: {
+            status:
+              statusMap[(sub.status ?? '').toLowerCase()] ??
+              SubscriptionStatus.ACTIVE,
+            currentPeriodStart: sub.current_period_start
+              ? new Date(sub.current_period_start * 1000)
+              : undefined,
+            currentPeriodEnd: sub.current_period_end
+              ? new Date(sub.current_period_end * 1000)
+              : undefined,
+          },
+        });
+        return { processed: true };
+      }
     }
     return { processed: false, reason: 'event_ignored' };
   }

@@ -34,6 +34,7 @@ import { XeroIntegrationController } from './xero/xero.controller';
 import { XeroOAuthRootController } from './xero/xero-oauth-root.controller';
 import { XeroIntegrationService } from './xero/xero-integration.service';
 import { XeroOAuthService } from './xero/xero-oauth.service';
+import { XeroPracticeManagerSyncService } from './xero/xero-practice-manager-sync.service';
 import { XeroRepository } from './xero/xero.repository';
 import { XeroSyncService } from './xero/xero-sync.service';
 
@@ -72,6 +73,7 @@ import { XeroSyncService } from './xero/xero-sync.service';
     QuickbooksSyncService,
     XeroRepository,
     MyobRepository,
+    XeroPracticeManagerSyncService,
     XeroSyncService,
     MyobSyncService,
     IntegrationSyncOrchestratorService,

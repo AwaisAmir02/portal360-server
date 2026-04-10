@@ -207,6 +207,11 @@ enum ESignAuditAction {
   NEXT_SIGNER_INVITED
 }
 
+enum TenantRoutingMode {
+  SHARED
+  DEDICATED
+}
+
 /// Tenant / company. Created when a USER (owner) registers.
 model Client {
   id           String   @id @default(cuid())
@@ -256,8 +261,24 @@ model Client {
   storedAssets           StoredAsset[]
   workflowAutomations    WorkflowAutomation[]
   workflowAutomationRuns WorkflowAutomationRun[]
+  tenantDeployment       TenantDeployment?
   createdAt              DateTime @default(now())
   updatedAt              DateTime @updatedAt
+}
+
+/// Master routing table (always on shared `DATABASE_URL`). Maps `clientId` → shared vs dedicated PostgreSQL.
+/// Dedicated URLs should be encrypted at rest or loaded from a vault in production.
+model TenantDeployment {
+  id                   String            @id @default(cuid())
+  clientId             String            @unique
+  client               Client            @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  routingMode          TenantRoutingMode @default(SHARED)
+  /// Non-null when `routingMode` is DEDICATED — full PostgreSQL connection string for that tenant only.
+  dedicatedDatabaseUrl String?           @db.Text
+  createdAt            DateTime          @default(now())
+  updatedAt            DateTime          @updatedAt
+
+  @@index([routingMode])
 }
 
 model User {
@@ -399,6 +420,7 @@ model IntegrationConnection {
   accessTokenEnc     String
   refreshTokenEnc    String?
   tokenExpiresAt     DateTime?
+  /// Integration runtime contract (syncPolicy/checkpoints/syncSummary) for phase-safe upgrades.
   metadata           Json?
   lastSyncAt         DateTime?
   lastSyncError      String?
@@ -424,6 +446,7 @@ model SyncedExternalRecord {
 
   @@unique([clientId, provider, resourceType, externalId])
   @@index([clientId, provider, resourceType])
+  @@index([clientId, provider, resourceType, updatedAt])
 }
 
 /// Maps a synced external contact row to an internal CRM lead (Portal360 “client entity” for sales).
@@ -1232,12 +1255,15 @@ model CrmEntityV2 {
   communicationFiles    CommunicationFile[]
   portalCallLogs        PortalCallLog[]
   customFieldValues     CrmCustomFieldValueV2[]
+  /// Xero Accounting API ContactID when this entity was created from a synced Xero contact (idempotent imports + invoice matching).
+  xeroContactId         String?
   createdAt             DateTime          @default(now())
   updatedAt             DateTime          @updatedAt
 
   @@index([clientId, status, updatedAt])
   @@index([clientId, entityName])
   @@index([clientId, parentEntityId])
+  @@index([clientId, xeroContactId])
   @@index([abn])
   @@index([acn])
 }

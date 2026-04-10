@@ -5,6 +5,9 @@ import { PrismaService } from '../../prisma/prisma.service';
 /** Avoid wrapping hundreds of upserts in one `$transaction` (default 5s interactive timeout on Neon). */
 const SYNCED_UPSERT_CONCURRENCY = 25;
 
+/** Hard cap when UI needs in-memory filter/sort (prevents OOM on huge Xero datasets). */
+const SYNCED_RECORDS_LIST_MAX = 10_000;
+
 const CONNECTION_LIST_SELECT = {
   id: true,
   provider: true,
@@ -77,6 +80,68 @@ export class IntegrationsRepository {
     });
   }
 
+  updateConnectionMetadata(
+    clientId: string,
+    provider: IntegrationProvider,
+    metadata: Prisma.InputJsonValue,
+  ) {
+    return this.prisma.integrationConnection.updateMany({
+      where: { clientId, provider },
+      data: { metadata },
+    });
+  }
+
+  /** Shallow merge into existing JSON metadata (preserves `connectedAt`, etc.). */
+  async patchConnectionMetadata(
+    clientId: string,
+    provider: IntegrationProvider,
+    patch: Record<string, unknown>,
+  ) {
+    const conn = await this.findConnectionByClientProvider(clientId, provider);
+    const base =
+      conn?.metadata && typeof conn.metadata === 'object'
+        ? ({ ...(conn.metadata as Record<string, unknown>) } as Record<
+            string,
+            unknown
+          >)
+        : {};
+    const next: Record<string, unknown> = { ...base, ...patch };
+    if (patch.pmSync !== undefined && typeof patch.pmSync === 'object') {
+      const prevPm = base.pmSync;
+      next.pmSync =
+        prevPm && typeof prevPm === 'object'
+          ? {
+              ...(prevPm as Record<string, unknown>),
+              ...(patch.pmSync as Record<string, unknown>),
+            }
+          : patch.pmSync;
+    }
+    if (patch.syncPolicy !== undefined && typeof patch.syncPolicy === 'object') {
+      const prevSp = base.syncPolicy;
+      next.syncPolicy =
+        prevSp && typeof prevSp === 'object'
+          ? {
+              ...(prevSp as Record<string, unknown>),
+              ...(patch.syncPolicy as Record<string, unknown>),
+            }
+          : patch.syncPolicy;
+    }
+    if (patch.checkpoints !== undefined && typeof patch.checkpoints === 'object') {
+      const prevCp = base.checkpoints;
+      next.checkpoints =
+        prevCp && typeof prevCp === 'object'
+          ? {
+              ...(prevCp as Record<string, unknown>),
+              ...(patch.checkpoints as Record<string, unknown>),
+            }
+          : patch.checkpoints;
+    }
+    return this.prisma.integrationConnection.updateMany({
+      where: { clientId, provider },
+      data: { metadata: next as Prisma.InputJsonValue },
+    });
+  }
+
   findSyncedRecordsPage(
     clientId: string,
     provider: IntegrationProvider,
@@ -102,6 +167,25 @@ export class IntegrationsRepository {
         where: { clientId, provider, resourceType },
       }),
     ]);
+  }
+
+  findSyncedRecordsAll(
+    clientId: string,
+    provider: IntegrationProvider,
+    resourceType: string,
+  ) {
+    return this.prisma.syncedExternalRecord.findMany({
+      where: { clientId, provider, resourceType },
+      orderBy: { updatedAt: 'desc' },
+      take: SYNCED_RECORDS_LIST_MAX,
+      select: {
+        id: true,
+        externalId: true,
+        payload: true,
+        syncedAt: true,
+        updatedAt: true,
+      },
+    });
   }
 
   /**

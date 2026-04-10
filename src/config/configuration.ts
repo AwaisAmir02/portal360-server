@@ -24,7 +24,18 @@ export default () => {
     },
     auth: {
       googleClientId: process.env.GOOGLE_CLIENT_ID ?? '',
+      googleAuthEnabled:
+        process.env.ENABLE_GOOGLE_AUTH !== 'false' &&
+        process.env.ENABLE_GOOGLE_AUTH !== '0',
       resetPasswordBaseUrl: process.env.RESET_PASSWORD_BASE_URL ?? '',
+      /** When true, POST /auth/register (without invite) requires prior POST /auth/signup/verify-otp. */
+      requireSignupEmailVerification:
+        process.env.REQUIRE_SIGNUP_EMAIL_VERIFICATION === 'true',
+      /** Public URL for invite links in emails (e.g. https://app.example.com). */
+      appPublicUrl: (process.env.APP_PUBLIC_URL ?? process.env.NEXT_PUBLIC_APP_URL ?? '').replace(
+        /\/+$/,
+        '',
+      ),
     },
     log: {
       level: process.env.LOG_LEVEL ?? 'info',
@@ -104,8 +115,7 @@ export default () => {
       accountKey: process.env.AZURE_STORAGE_KEY ?? '',
       container: process.env.AZURE_CONTAINER ?? '',
       publicBaseUrl:
-        process.env.API_PUBLIC_URL?.trim().replace(/\/$/, '') ||
-        'https://portal360v2backend-chhyc3dccdcug6d9.australiaeast-01.azurewebsites.net',
+        process.env.API_PUBLIC_URL?.trim().replace(/\/$/, '') || '',
       encryptionKey:
         process.env.FILE_ENCRYPTION_KEY?.trim() ||
         process.env.INTEGRATION_ENCRYPTION_KEY?.trim() ||
@@ -116,6 +126,8 @@ export default () => {
         endpoint: process.env.AZURE_OPENAI_ENDPOINT?.trim() ?? '',
         apiKey: process.env.AZURE_OPENAI_API_KEY?.trim() ?? '',
         deployment: process.env.AZURE_OPENAI_DEPLOYMENT?.trim() ?? '',
+        model: process.env.AZURE_OPENAI_MODEL?.trim() ?? '',
+        apiVersion: process.env.AZURE_OPENAI_API_VERSION?.trim() ?? '',
       },
     },
   };

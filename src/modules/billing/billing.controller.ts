@@ -1,4 +1,12 @@
-import { Body, Controller, ForbiddenException, Get, Post } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  ForbiddenException,
+  Get,
+  Headers,
+  Post,
+  Req,
+} from '@nestjs/common';
 import { SkipThrottle } from '@nestjs/throttler';
 import {
   ApiBearerAuth,
@@ -17,7 +25,7 @@ import { AddAddonDto } from './dto/add-addon.dto';
 import { CreateCheckoutSessionDto } from './dto/create-checkout-session.dto';
 import { RemoveAddonDto } from './dto/remove-addon.dto';
 import { SelectPlanDto } from './dto/select-plan.dto';
-import { StripeWebhookDto } from './dto/stripe-webhook.dto';
+import type { Request } from 'express';
 
 @ApiTags('Billing')
 @Controller('billing')
@@ -134,10 +142,15 @@ export class BillingController {
   @SkipThrottle()
   @Post('stripe/webhook')
   @ApiOperation({ summary: 'Stripe webhook endpoint' })
-  stripeWebhook(@Body() dto: StripeWebhookDto) {
+  stripeWebhook(
+    @Req() req: Request & { rawBody?: Buffer },
+    @Body() body: unknown,
+    @Headers('stripe-signature') signature?: string,
+  ) {
     return this.billingService.stripeWebhook({
-      type: dto.type,
-      data: dto.data,
+      body,
+      rawBody: req.rawBody,
+      signature,
     });
   }
 }

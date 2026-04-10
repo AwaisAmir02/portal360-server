@@ -68,6 +68,13 @@ export class IntegrationsController {
   @ApiQuery({ name: 'resourceType', required: true, example: 'Contacts' })
   @ApiQuery({ name: 'page', required: false, example: 1 })
   @ApiQuery({ name: 'pageSize', required: false, example: 50 })
+  @ApiQuery({ name: 'q', required: false, example: 'acme' })
+  @ApiQuery({
+    name: 'sortBy',
+    required: false,
+    enum: ['updatedAt', 'label', 'status', 'amount'],
+  })
+  @ApiQuery({ name: 'sortDir', required: false, enum: ['asc', 'desc'] })
   @ApiOkResponse({
     type: SyncedDataPageDto,
     description: 'Paged synced records with summary + optional typed detail',
@@ -78,6 +85,9 @@ export class IntegrationsController {
     @Query('resourceType') resourceType: string,
     @Query('page') page?: string,
     @Query('pageSize') pageSize?: string,
+    @Query('q') q?: string,
+    @Query('sortBy') sortBy?: string,
+    @Query('sortDir') sortDir?: string,
   ) {
     if (!resourceType?.trim()) {
       throw new BadRequestException('Query parameter resourceType is required');
@@ -94,6 +104,17 @@ export class IntegrationsController {
       resourceType.trim(),
       page ? Number.parseInt(page, 10) || 1 : 1,
       pageSize ? Number.parseInt(pageSize, 10) || 50 : 50,
+      {
+        q: q?.trim() || undefined,
+        sortBy:
+          sortBy === 'label' ||
+          sortBy === 'status' ||
+          sortBy === 'amount' ||
+          sortBy === 'updatedAt'
+            ? sortBy
+            : undefined,
+        sortDir: sortDir === 'asc' || sortDir === 'desc' ? sortDir : undefined,
+      },
     );
   }
 
@@ -114,13 +135,16 @@ export class IntegrationsController {
 
   @Roles(UserRole.USER)
   @Post(':provider/sync')
-  @ApiOperation({ summary: 'Enqueue a background sync job (BullMQ worker)' })
+  @ApiOperation({
+    summary:
+      'Run accounting sync: queues a BullMQ job when Redis is configured; otherwise runs a full sync inline (same as post-OAuth).',
+  })
   @ApiParam({ name: 'provider', enum: ['XERO', 'MYOB', 'QUICKBOOKS'] })
   @ApiBody({ type: EnqueueIntegrationSyncDto, required: false })
-  @ApiResponse({ status: 200, description: 'Job queued' })
   @ApiResponse({
-    status: 503,
-    description: 'Queue unavailable (e.g. E2E_SKIP_QUEUES)',
+    status: 200,
+    description:
+      '`queued: true` when a worker job was added; `ranInline: true` when sync completed in this process (no Redis).',
   })
   enqueueSync(
     @CurrentUser() actor: AuthenticatedUser,
@@ -134,6 +158,9 @@ export class IntegrationsController {
       );
     }
     const jobType = body?.jobType ?? 'full';
-    return this.integrations.enqueueSync(actor, p, jobType);
+    return this.integrations.enqueueSync(actor, p, jobType, {
+      resourceScope: body?.resourceScope?.trim() || undefined,
+      cursorCheckpoint: body?.cursorCheckpoint?.trim() || undefined,
+    });
   }
 }

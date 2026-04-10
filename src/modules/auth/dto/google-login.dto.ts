@@ -3,9 +3,10 @@ import { IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
 
 export class GoogleLoginDto {
   @ApiProperty({ description: 'Google ID token from frontend OAuth flow' })
+  @IsOptional()
   @IsString()
   @MinLength(20)
-  idToken!: string;
+  idToken?: string;
 
   @ApiPropertyOptional({
     description: 'Required when creating new account',

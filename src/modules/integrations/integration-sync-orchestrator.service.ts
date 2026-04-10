@@ -1,10 +1,13 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { IntegrationProvider } from '@prisma/client';
+import { IntegrationProvider, Prisma } from '@prisma/client';
 import type { IntegrationSyncJobData } from '../../queue/processors/integration-sync.processor';
+import { DistributedLockService } from '../../tenant/distributed-lock.service';
 import { IntegrationsRepository } from './integrations.repository';
 import { MyobSyncService } from './myob/myob-sync.service';
 import { QuickbooksSyncService } from './quickbooks/quickbooks-sync.service';
 import { XeroSyncService } from './xero/xero-sync.service';
+
+const SYNC_LOCK_TTL_SEC = 30 * 60;
 
 @Injectable()
 export class IntegrationSyncOrchestratorService {
@@ -15,14 +18,40 @@ export class IntegrationSyncOrchestratorService {
     private readonly xeroSync: XeroSyncService,
     private readonly myobSync: MyobSyncService,
     private readonly quickbooksSync: QuickbooksSyncService,
+    private readonly locks: DistributedLockService,
   ) {}
 
   async run(job: IntegrationSyncJobData): Promise<void> {
-    const { clientId, provider } = job;
+    const { clientId, provider, jobType } = job;
+    const lockKey = `integration_sync:${clientId}:${provider}`;
+
+    const outcome = await this.locks.tryWithLock(
+      lockKey,
+      SYNC_LOCK_TTL_SEC,
+      async () => this.runLocked(job),
+    );
+
+    if (outcome === null) {
+      this.logger.warn({
+        msg: 'integration_sync_skipped_locked',
+        clientId,
+        provider,
+        jobType,
+      });
+    }
+  }
+
+  private async runLocked(job: IntegrationSyncJobData): Promise<void> {
+    const { clientId, provider, jobType } = job;
+    let runSummary: Record<string, unknown> = {};
     try {
       if (provider === 'XERO') {
-        const summary = await this.xeroSync.syncFull(clientId);
+        const summary =
+          jobType === 'incremental'
+            ? await this.xeroSync.syncIncremental(clientId)
+            : await this.xeroSync.syncFull(clientId);
         this.logger.log({ msg: 'xero_sync_ok', clientId, ...summary });
+        runSummary = summary.runSummary ?? {};
       } else if (provider === 'MYOB') {
         const summary = await this.myobSync.syncFull(clientId);
         this.logger.log({ msg: 'myob_sync_ok', clientId, ...summary });
@@ -33,6 +62,10 @@ export class IntegrationSyncOrchestratorService {
       await this.integrations.updateManyLastSync(clientId, provider, {
         lastSyncAt: new Date(),
         lastSyncError: null,
+      });
+      await this.integrations.patchConnectionMetadata(clientId, provider, {
+        syncPolicy: { lastJobType: jobType },
+        syncSummary: JSON.parse(JSON.stringify(runSummary)) as Prisma.InputJsonValue,
       });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);

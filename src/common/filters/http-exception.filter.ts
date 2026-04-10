@@ -52,11 +52,18 @@ export class HttpExceptionFilter implements ExceptionFilter {
             statusCode: status,
           };
         } else if (typeof body['message'] === 'string') {
+          const details = Object.fromEntries(
+            Object.entries(body).filter(
+              ([key]) =>
+                key !== 'message' && key !== 'error' && key !== 'statusCode',
+            ),
+          );
           message = body['message'];
           error = {
             type: status === HttpStatus.UNAUTHORIZED ? 'auth' : 'http',
             code: body['error'],
             statusCode: status,
+            ...(Object.keys(details).length > 0 && { details }),
           };
         } else {
           message = exception.message;
