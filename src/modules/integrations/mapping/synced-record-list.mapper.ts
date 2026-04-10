@@ -42,6 +42,104 @@ function xeroContactSummary(
   };
 }
 
+function xeroPmJobSummary(
+  externalId: string,
+  p: Record<string, unknown>,
+): SyncedRecordListSummary {
+  const name =
+    pickString(p, 'Name') ?? pickString(p, 'name') ?? 'Job';
+  const num =
+    pickString(p, 'JobNumber') ??
+    pickString(p, 'Number') ??
+    pickString(p, 'jobNumber');
+  return {
+    provider: 'XERO',
+    resourceType: 'PM_Jobs',
+    externalId,
+    label: num ? `${num} — ${name}` : name,
+    sublabel:
+      pickString(p, 'ClientName') ??
+      pickString(p, 'Client') ??
+      pickString(p, 'clientName'),
+    status: pickString(p, 'State') ?? pickString(p, 'Status') ?? pickString(p, 'state'),
+  };
+}
+
+function xeroPmClientSummary(
+  externalId: string,
+  p: Record<string, unknown>,
+): SyncedRecordListSummary {
+  const name =
+    pickString(p, 'Name') ??
+    pickString(p, 'CompanyName') ??
+    pickString(p, 'name') ??
+    'Client';
+  return {
+    provider: 'XERO',
+    resourceType: 'PM_Clients',
+    externalId,
+    label: name,
+    sublabel: pickString(p, 'Email') ?? pickString(p, 'email'),
+    status: pickString(p, 'Status') ?? pickString(p, 'ClientStatus'),
+  };
+}
+
+function xeroPmStaffSummary(
+  externalId: string,
+  p: Record<string, unknown>,
+): SyncedRecordListSummary {
+  const name =
+    [pickString(p, 'FirstName'), pickString(p, 'LastName')]
+      .filter(Boolean)
+      .join(' ')
+      .trim() ||
+    pickString(p, 'Name') ||
+    pickString(p, 'name') ||
+    'Staff';
+  return {
+    provider: 'XERO',
+    resourceType: 'PM_Staff',
+    externalId,
+    label: name,
+    sublabel: pickString(p, 'Email') ?? pickString(p, 'email'),
+    status: pickString(p, 'Status'),
+  };
+}
+
+function xeroPmTaskSummary(
+  externalId: string,
+  p: Record<string, unknown>,
+): SyncedRecordListSummary {
+  const name = pickString(p, 'Name') ?? pickString(p, 'name') ?? 'Task';
+  return {
+    provider: 'XERO',
+    resourceType: 'PM_Tasks',
+    externalId,
+    label: name,
+    sublabel: pickString(p, 'Description') ?? pickString(p, 'description'),
+    status: pickString(p, 'Status'),
+  };
+}
+
+function xeroPmTimeSummary(
+  externalId: string,
+  p: Record<string, unknown>,
+): SyncedRecordListSummary {
+  const jobNode = nestedRecord(p, 'Job');
+  const job =
+    pickString(p, 'Job') ??
+    (jobNode ? pickString(jobNode, 'Name') : undefined);
+  const start = pickString(p, 'Start') ?? pickString(p, 'Date');
+  return {
+    provider: 'XERO',
+    resourceType: 'PM_Time',
+    externalId,
+    label: job ?? start ?? externalId,
+    sublabel: [start, pickString(p, 'Hours')].filter(Boolean).join(' · '),
+    status: pickString(p, 'Status'),
+  };
+}
+
 function xeroAccountSummary(
   externalId: string,
   p: Record<string, unknown>,
@@ -196,6 +294,11 @@ export function mapSyncedPayloadToListSummary(
     if (rt === 'Invoices') return xeroInvoiceSummary(externalId, p);
     if (rt === 'Contacts') return xeroContactSummary(externalId, p);
     if (rt === 'Accounts') return xeroAccountSummary(externalId, p);
+    if (rt === 'PM_Jobs') return xeroPmJobSummary(externalId, p);
+    if (rt === 'PM_Clients') return xeroPmClientSummary(externalId, p);
+    if (rt === 'PM_Staff') return xeroPmStaffSummary(externalId, p);
+    if (rt === 'PM_Tasks') return xeroPmTaskSummary(externalId, p);
+    if (rt === 'PM_Time') return xeroPmTimeSummary(externalId, p);
     return xeroGenericSummary(rt, externalId, p);
   }
 

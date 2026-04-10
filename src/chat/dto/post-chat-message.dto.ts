@@ -1,5 +1,36 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
+import {
+  IsArray,
+  IsIn,
+  IsOptional,
+  IsString,
+  MaxLength,
+  MinLength,
+  ValidateNested,
+} from 'class-validator';
+import { Type } from 'class-transformer';
+
+class ChatAttachmentDto {
+  @ApiProperty({ example: 'report.pdf' })
+  @IsString()
+  @MaxLength(255)
+  fileName!: string;
+
+  @ApiProperty({ example: 'https://cdn.example.com/files/report.pdf' })
+  @IsString()
+  @MaxLength(5000)
+  fileUrl!: string;
+
+  @ApiPropertyOptional({ example: 'application/pdf' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  mimeType?: string;
+
+  @ApiPropertyOptional({ example: 283749 })
+  @IsOptional()
+  sizeBytes?: number;
+}
 
 export class PostChatMessageDto {
   @ApiProperty({ example: 'Hello team' })
@@ -7,6 +38,25 @@ export class PostChatMessageDto {
   @MinLength(1)
   @MaxLength(4000)
   body!: string;
+
+  @ApiPropertyOptional({
+    enum: ['text', 'file', 'voice'],
+    description: 'Optional semantic message type for rich composer payloads.',
+  })
+  @IsOptional()
+  @IsString()
+  @IsIn(['text', 'file', 'voice'])
+  messageType?: 'text' | 'file' | 'voice';
+
+  @ApiPropertyOptional({
+    type: [ChatAttachmentDto],
+    description: 'Optional file or voice attachments that the frontend can render.',
+  })
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => ChatAttachmentDto)
+  attachments?: ChatAttachmentDto[];
 
   @ApiPropertyOptional({
     example: 'general',

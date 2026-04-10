@@ -16,6 +16,7 @@ import type { PostChatMessageDto } from './dto/post-chat-message.dto';
 const userMini = {
   select: { id: true, email: true, fullName: true },
 } as const;
+const CHAT_RICH_PREFIX = 'chat_rich:v1:';
 
 @Injectable()
 export class ChatService {
@@ -63,18 +64,41 @@ export class ChatService {
     }
 
     const roomKey = dto.roomKey?.trim() || 'general';
+    const encodedBody = this.encodeMessageBody(dto);
     const row = await this.prisma.tenantChatMessage.create({
       data: {
         clientId,
         userId: actor.userId,
         roomKey,
-        body: dto.body.trim(),
+        body: encodedBody,
       },
       include: { user: userMini },
     });
 
     await this.broadcastMessage(clientId, row);
     return row;
+  }
+
+  private encodeMessageBody(dto: PostChatMessageDto): string {
+    const body = dto.body.trim();
+    const attachments = (dto.attachments ?? [])
+      .map((a) => ({
+        fileName: a.fileName?.trim() || '',
+        fileUrl: a.fileUrl?.trim() || '',
+        mimeType: a.mimeType?.trim() || null,
+        sizeBytes: typeof a.sizeBytes === 'number' ? a.sizeBytes : null,
+      }))
+      .filter((a) => a.fileName && a.fileUrl)
+      .slice(0, 5);
+    const messageType = dto.messageType ?? 'text';
+    if (attachments.length === 0 && messageType === 'text') {
+      return body;
+    }
+    return `${CHAT_RICH_PREFIX}${JSON.stringify({
+      body,
+      messageType,
+      attachments,
+    })}`;
   }
 
   /** Used by Socket.IO `chat:send` (same persistence + fan-out). */

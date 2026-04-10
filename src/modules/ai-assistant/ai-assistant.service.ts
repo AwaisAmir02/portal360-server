@@ -1,4 +1,4 @@
-import { ForbiddenException, Injectable } from '@nestjs/common';
+import { ForbiddenException, Injectable, Logger } from '@nestjs/common';
 import type { AuthenticatedUser } from '../../common/interfaces/authenticated-user.interface';
 import { AzureOpenAiService } from '../../common/services/azure-openai.service';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -75,6 +75,8 @@ type MeetingContextRow = {
 
 @Injectable()
 export class AiAssistantService {
+  private readonly logger = new Logger(AiAssistantService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly azureOpenAi: AzureOpenAiService,
@@ -105,43 +107,78 @@ export class AiAssistantService {
   async chat(actor: AuthenticatedUser, dto: AiAssistantChatDto) {
     const clientId = this.requireClient(actor);
     const context = await this.buildContext(dto, clientId);
-    const raw = await this.azureOpenAi.chat({
-      temperature: 0.2,
-      maxTokens: 900,
-      messages: [
-        {
-          role: 'system',
-          content: [
-            'You are Portal360 AI, a concise SaaS workspace copilot.',
-            'Answer using the provided workspace context only when possible.',
-            'If context is incomplete, say what is missing instead of fabricating.',
-            'Return strict JSON only in this shape: {"answer":"string","suggestions":["string"]}.',
-            'Keep suggestions short and actionable. Maximum 4 suggestions.',
-          ].join(' '),
+    const question = dto.question.trim();
+    if (!this.azureOpenAi.isConfigured()) {
+      return {
+        answer:
+          'AI assistant is not fully configured yet. Ask your workspace admin to set the AI endpoint, API key, and deployment in the backend environment, then try again.',
+        suggestions: [
+          'Try a simpler automation prompt',
+          'Use manual trigger and save workflow',
+          'Open workflow builder for guided setup',
+        ],
+        context: {
+          pageKey: context.pageKey,
+          pageTitle: context.pageTitle,
+          workspaceFacts: context.workspaceFacts,
+          pageFacts: context.pageFacts,
         },
-        {
-          role: 'user',
-          content: JSON.stringify({
-            question: dto.question.trim(),
-            user: {
-              email: actor.email,
-              role: actor.role,
-            },
-            page: {
-              key: context.pageKey,
-              title: context.pageTitle,
-              pathname: dto.pathname ?? null,
-              selectionLabel: dto.selectionLabel ?? null,
-            },
-            workspaceFacts: context.workspaceFacts,
-            pageFacts: context.pageFacts,
-            clientHints: dto.recentContext ?? [],
-          }),
-        },
-      ],
-    });
-
-    const parsed = this.parsePayload(raw);
+      };
+    }
+    let parsed: AssistantPayload;
+    try {
+      const raw = await this.azureOpenAi.chat({
+        temperature: 0.2,
+        maxTokens: 900,
+        messages: [
+          {
+            role: 'system',
+            content: [
+              'You are Portal360 AI, a concise SaaS workspace copilot.',
+              'Answer using the provided workspace context only when possible.',
+              'If context is incomplete, say what is missing instead of fabricating.',
+              'Return strict JSON only in this shape: {"answer":"string","suggestions":["string"]}.',
+              'Keep suggestions short and actionable. Maximum 4 suggestions.',
+            ].join(' '),
+          },
+          {
+            role: 'user',
+            content: JSON.stringify({
+              question,
+              user: {
+                email: actor.email,
+                role: actor.role,
+              },
+              page: {
+                key: context.pageKey,
+                title: context.pageTitle,
+                pathname: dto.pathname ?? null,
+                selectionLabel: dto.selectionLabel ?? null,
+              },
+              workspaceFacts: context.workspaceFacts,
+              pageFacts: context.pageFacts,
+              clientHints: dto.recentContext ?? [],
+            }),
+          },
+        ],
+      });
+      parsed = this.parsePayload(raw);
+    } catch (error) {
+      this.logger.warn(
+        `AI assistant chat failed: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+      parsed = {
+        answer:
+          'AI service is temporarily unavailable. Workflow automation still works using built-in rules.',
+        suggestions: [
+          'Try again in a moment',
+          'Use automation prompt run for direct actions',
+          'Save draft and trigger manually',
+        ],
+      };
+    }
     return {
       answer: parsed.answer,
       suggestions: parsed.suggestions ?? [],

@@ -8,6 +8,7 @@ import {
   Prisma,
   StoredAssetResourceType,
   TaskStatus,
+  TenantMemberKind,
   UserRole,
 } from '@prisma/client';
 import { RealtimeEventsService } from '../../common/services/realtime-events.service';
@@ -91,7 +92,7 @@ const taskDetailInclude = {
   },
   attachments: true,
   checklistItems: true,
-  timeEntries: true,
+  timeEntries: { orderBy: { startTime: 'desc' as const } },
   creator: {
     select: {
       id: true,
@@ -185,13 +186,28 @@ export class TasksService {
 
   private async validateAssigneeUsers(clientId: string, ids: string[]) {
     if (ids.length === 0) return;
+    /** Tenant owner uses USER; team invites use CLIENT + STAFF (see TeamService.createMember). */
     const found = await this.prisma.user.findMany({
-      where: { id: { in: ids }, clientId, isActive: true },
+      where: {
+        id: { in: ids },
+        clientId,
+        isActive: true,
+        OR: [
+          {
+            role: UserRole.USER,
+            OR: [{ memberKind: null }, { memberKind: TenantMemberKind.STAFF }],
+          },
+          {
+            role: UserRole.CLIENT,
+            memberKind: TenantMemberKind.STAFF,
+          },
+        ],
+      },
       select: { id: true },
     });
     if (found.length !== ids.length) {
       throw new NotFoundException(
-        'One or more assignees not found in this client',
+        'One or more assignees are invalid (must be active staff users in this workspace)',
       );
     }
   }
@@ -944,35 +960,63 @@ export class TasksService {
       'Time tracking is not available for client portal accounts',
     );
     const task = await this.getTaskForActor(actor, id);
-    if (!task.timerStartedAt) {
-      throw new ForbiddenException('No active timer for this task');
-    }
-    const diffSeconds = Math.max(
-      0,
-      Math.floor((Date.now() - task.timerStartedAt.getTime()) / 1000),
-    );
-    const updated = await this.prisma.task.update({
-      where: { id: task.id },
-      data: {
-        timerStartedAt: null,
-        timerStartedBy: null,
-        timeTrackedSeconds: { increment: diffSeconds },
-      },
-    });
-    await this.prisma.taskTimeEntry.create({
-      data: {
-        taskId: task.id,
-        userId: actor.userId,
-        startTime: task.timerStartedAt,
-        endTime: new Date(),
-        durationSeconds: diffSeconds,
-      },
-    });
-    await this.createLog({
-      taskId: task.id,
-      action: 'update',
-      performedBy: actor.userId,
-      notes: `Timer stopped (${diffSeconds}s)`,
+    const now = new Date();
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const current = await tx.task.findFirst({
+        where: { id: task.id, clientId: task.clientId, isDeleted: false },
+        select: {
+          id: true,
+          clientId: true,
+          timerStartedAt: true,
+          timerStartedBy: true,
+        },
+      });
+      if (!current?.timerStartedAt) {
+        throw new ForbiddenException('No active timer for this task');
+      }
+      if (current.timerStartedBy && current.timerStartedBy !== actor.userId) {
+        throw new ForbiddenException(
+          'Only the user who started this timer can stop it',
+        );
+      }
+      const diffSeconds = Math.max(
+        0,
+        Math.floor((now.getTime() - current.timerStartedAt.getTime()) / 1000),
+      );
+      const guarded = await tx.task.updateMany({
+        where: {
+          id: current.id,
+          timerStartedAt: current.timerStartedAt,
+          timerStartedBy: current.timerStartedBy,
+        },
+        data: {
+          timerStartedAt: null,
+          timerStartedBy: null,
+          timeTrackedSeconds: { increment: diffSeconds },
+        },
+      });
+      if (guarded.count !== 1) {
+        throw new ForbiddenException('Timer has already been stopped');
+      }
+      await tx.taskTimeEntry.create({
+        data: {
+          taskId: current.id,
+          userId: actor.userId,
+          startTime: current.timerStartedAt,
+          endTime: now,
+          durationSeconds: diffSeconds,
+        },
+      });
+      await tx.taskLog.create({
+        data: {
+          taskId: current.id,
+          action: 'update',
+          performedBy: actor.userId,
+          notes: `Timer stopped (${diffSeconds}s)`,
+          changes: {} as Prisma.InputJsonValue,
+        },
+      });
+      return tx.task.findUniqueOrThrow({ where: { id: current.id } });
     });
     this.statsPulse(task.clientId);
     return updated;

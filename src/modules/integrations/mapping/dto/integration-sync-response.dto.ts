@@ -107,6 +107,29 @@ export class XeroContactMappedDto {
   isSupplier?: boolean;
 }
 
+export class XeroAccountMappedDto {
+  @ApiProperty()
+  accountId!: string;
+
+  @ApiPropertyOptional()
+  code?: string;
+
+  @ApiProperty()
+  name!: string;
+
+  @ApiPropertyOptional()
+  type?: string;
+
+  @ApiPropertyOptional()
+  status?: string;
+
+  @ApiPropertyOptional()
+  accountClass?: string;
+
+  @ApiPropertyOptional()
+  bankAccountNumber?: string;
+}
+
 export class MyobCustomerMappedDto {
   @ApiProperty()
   uid!: string;
@@ -213,6 +236,7 @@ export class IntegrationRecordDetailDto {
     enum: [
       'xero_invoice',
       'xero_contact',
+      'xero_account',
       'myob_customer',
       'myob_supplier',
       'quickbooks_company',
@@ -227,6 +251,9 @@ export class IntegrationRecordDetailDto {
 
   @ApiPropertyOptional({ type: XeroContactMappedDto })
   xeroContact?: XeroContactMappedDto;
+
+  @ApiPropertyOptional({ type: XeroAccountMappedDto })
+  xeroAccount?: XeroAccountMappedDto;
 
   @ApiPropertyOptional({ type: MyobCustomerMappedDto })
   myobCustomer?: MyobCustomerMappedDto;

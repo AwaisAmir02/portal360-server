@@ -22,10 +22,17 @@ export async function handleXeroOAuthBrowserCallback(
   );
 
   const redirectErr = (message: string) => {
+    const code = /missing_code_or_state/i.test(message)
+      ? 'missing_code_or_state'
+      : /invalid|expired|state/i.test(message)
+        ? 'oauth_state_invalid'
+        : /access_denied|denied/i.test(message)
+          ? 'oauth_access_denied'
+          : 'oauth_callback_failed';
     if (!browserBase) return;
     res.redirect(
       302,
-      `${browserBase}/marketplace?connect_result=XERO&result=error&error=${encodeURIComponent(message)}`,
+      `${browserBase}/marketplace?connect_result=XERO&result=error&error_code=${encodeURIComponent(code)}&error=${encodeURIComponent(message)}`,
     );
   };
 

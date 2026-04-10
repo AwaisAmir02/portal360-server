@@ -25,9 +25,19 @@ import { defineConfig } from 'prisma/config';
  * Runtime and `migrate deploy` still use the real `DATABASE_URL` from the environment when set.
  */
 function datasourceUrl(): string {
-  const fromEnv = process.env.DATABASE_URL?.trim();
-  if (fromEnv) {
-    return fromEnv;
+  const argv = process.argv.join(' ').toLowerCase();
+  const isMigrateCommand = /\bmigrate\b/.test(argv);
+  if (isMigrateCommand) {
+    const migrationUrl =
+      process.env.DATABASE_MIGRATION_URL?.trim() ||
+      process.env.DIRECT_URL?.trim();
+    if (migrationUrl) {
+      return migrationUrl;
+    }
+  }
+  const runtimeUrl = process.env.DATABASE_URL?.trim();
+  if (runtimeUrl) {
+    return runtimeUrl;
   }
   return 'postgresql://prisma_generate_placeholder:prisma_generate_placeholder@127.0.0.1:5432/prisma_generate_placeholder?schema=public';
 }

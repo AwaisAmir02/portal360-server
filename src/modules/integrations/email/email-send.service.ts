@@ -21,6 +21,8 @@ function toBase64Url(buf: Buffer): string {
 
 function buildRfc822(
   toList: string[],
+  ccList: string[],
+  bccList: string[],
   subject: string,
   bodyText?: string,
   bodyHtml?: string,
@@ -33,8 +35,12 @@ function buildRfc822(
   const encodedSubject = Buffer.from(subject, 'utf8').toString('base64');
   const b64Subject = `=?UTF-8?B?${encodedSubject}?=`;
   if (hasHtml) {
+    const ccHeader = ccList.length ? [`Cc: ${ccList.join(', ')}`] : [];
+    const bccHeader = bccList.length ? [`Bcc: ${bccList.join(', ')}`] : [];
     return [
       `To: ${toList.join(', ')}`,
+      ...ccHeader,
+      ...bccHeader,
       `Subject: ${b64Subject}`,
       'MIME-Version: 1.0',
       'Content-Type: text/html; charset=UTF-8',
@@ -44,6 +50,8 @@ function buildRfc822(
   }
   return [
     `To: ${toList.join(', ')}`,
+    ...(ccList.length ? [`Cc: ${ccList.join(', ')}`] : []),
+    ...(bccList.length ? [`Bcc: ${bccList.join(', ')}`] : []),
     `Subject: ${b64Subject}`,
     'MIME-Version: 1.0',
     'Content-Type: text/plain; charset=UTF-8',
@@ -91,13 +99,22 @@ export class EmailSendService {
     }
 
     const toList = this.parseTo(dto.to);
+    const ccList = this.parseTo(dto.cc ?? '');
+    const bccList = this.parseTo(dto.bcc ?? '');
     if (!toList.length) {
       throw new BadRequestException('At least one recipient is required');
     }
 
     if (provider === IntegrationProvider.GMAIL) {
       const access = await this.tokens.ensureGmailAccessToken(conn);
-      const raw = buildRfc822(toList, dto.subject, dto.bodyText, dto.bodyHtml);
+      const raw = buildRfc822(
+        toList,
+        ccList,
+        bccList,
+        dto.subject,
+        dto.bodyText,
+        dto.bodyHtml,
+      );
       const encoded = toBase64Url(Buffer.from(raw, 'utf8'));
       const res = await fetch(
         'https://gmail.googleapis.com/gmail/v1/users/me/messages/send',
@@ -148,6 +165,20 @@ export class EmailSendService {
             toRecipients: toList.map((address) => ({
               emailAddress: { address },
             })),
+            ...(ccList.length
+              ? {
+                  ccRecipients: ccList.map((address) => ({
+                    emailAddress: { address },
+                  })),
+                }
+              : {}),
+            ...(bccList.length
+              ? {
+                  bccRecipients: bccList.map((address) => ({
+                    emailAddress: { address },
+                  })),
+                }
+              : {}),
           },
         }),
       });

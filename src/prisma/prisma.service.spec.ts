@@ -1,6 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { ConfigService } from '@nestjs/config';
 import { PrismaService } from './prisma.service';
+import { PrismaClientManager } from './prisma-client.manager';
+import { TenantContextService } from '../tenant/tenant-context.service';
 
 describe('PrismaService', () => {
   let service: PrismaService;
@@ -8,12 +9,21 @@ describe('PrismaService', () => {
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
-        PrismaService,
+        TenantContextService,
         {
-          provide: ConfigService,
+          provide: PrismaClientManager,
           useValue: {
-            getOrThrow: () => 'postgresql://localhost:5432/portal360_test',
+            createRoutingProxy: () => ({
+              $connect: async () => undefined,
+              $disconnect: async () => undefined,
+            }),
           },
+        },
+        {
+          provide: PrismaService,
+          useFactory: (manager: PrismaClientManager) =>
+            manager.createRoutingProxy(),
+          inject: [PrismaClientManager],
         },
       ],
     }).compile();

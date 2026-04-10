@@ -29,6 +29,7 @@
     "prisma:generate": "node ./node_modules/prisma/build/index.js generate --config ./prisma.config.ts",
     "prisma:migrate": "node ./node_modules/prisma/build/index.js migrate dev --config ./prisma.config.ts",
     "prisma:migrate:deploy": "node ./node_modules/prisma/build/index.js migrate deploy --config ./prisma.config.ts",
+    "db:import:neon-to-azure": "bash scripts/import-neon-to-azure.sh",
     "prisma:studio": "node ./node_modules/prisma/build/index.js studio --config ./prisma.config.ts",
     "prisma:seed": "prisma db seed",
     "env:rotate-jwt": "node scripts/rotate-jwt-secrets.cjs"
@@ -59,6 +60,7 @@
     "class-transformer": "^0.5.1",
     "class-validator": "^0.15.1",
     "dotenv": "^17.3.1",
+    "fast-xml-parser": "^4.5.6",
     "google-auth-library": "^10.6.2",
     "ioredis": "^5.10.1",
     "jsonwebtoken": "^9.0.3",

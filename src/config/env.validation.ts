@@ -6,6 +6,7 @@ import {
   MinLength,
   validateSync,
 } from 'class-validator';
+import { isRedisDisabled } from './runtime-flags';
 
 class EnvironmentVariables {
   @IsString()
@@ -50,6 +51,22 @@ class EnvironmentVariables {
 
   @IsOptional()
   @IsString()
+  DISABLE_REDIS?: string;
+
+  @IsOptional()
+  @IsString()
+  DISABLE_QUEUES?: string;
+
+  @IsOptional()
+  @IsString()
+  ENABLE_REDIS?: string;
+
+  @IsOptional()
+  @IsString()
+  ENABLE_QUEUES?: string;
+
+  @IsOptional()
+  @IsString()
   JWT_ACCESS_EXPIRES_IN?: string;
 
   @IsOptional()
@@ -79,6 +96,10 @@ class EnvironmentVariables {
   @IsOptional()
   @IsString()
   GOOGLE_CLIENT_ID?: string;
+
+  @IsOptional()
+  @IsString()
+  ENABLE_GOOGLE_AUTH?: string;
 
   @IsOptional()
   @IsString()
@@ -225,6 +246,14 @@ class EnvironmentVariables {
   @IsOptional()
   @IsString()
   AZURE_OPENAI_DEPLOYMENT?: string;
+
+  @IsOptional()
+  @IsString()
+  AZURE_OPENAI_MODEL?: string;
+
+  @IsOptional()
+  @IsString()
+  AZURE_OPENAI_API_VERSION?: string;
 }
 
 export function validateEnv(
@@ -244,6 +273,7 @@ export function validateEnv(
   if (
     process.env.NODE_ENV === 'production' &&
     process.env.SKIP_ENV_VALIDATION !== '1' &&
+    !isRedisDisabled(process.env) &&
     !process.env.REDIS_URL?.trim() &&
     !(process.env.REDIS_HOST?.trim() && process.env.REDIS_PORT?.trim())
   ) {

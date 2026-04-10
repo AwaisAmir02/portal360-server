@@ -13,6 +13,7 @@ import { Public } from '../../../common/decorators/public.decorator';
 import { CurrentUser } from '../../../common/decorators/current-user.decorator';
 import { Roles } from '../../../common/decorators/roles.decorator';
 import type { AuthenticatedUser } from '../../../common/interfaces/authenticated-user.interface';
+import { CreateXeroInvoiceDto } from './dto/create-xero-invoice.dto';
 import { XeroCallbackDto } from './dto/xero-callback.dto';
 import { handleXeroOAuthBrowserCallback } from './xero-browser-callback.handler';
 import { XeroIntegrationService } from './xero-integration.service';
@@ -29,6 +30,28 @@ export class XeroIntegrationController {
   @ApiResponse({ status: 200, description: 'URL and state for OAuth' })
   async authorize(@CurrentUser() actor: AuthenticatedUser) {
     return this.xero.buildAuthorizeResponse(actor);
+  }
+
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.USER)
+  @Get('status')
+  @ApiOperation({ summary: 'Get Xero connection health and readiness' })
+  @ApiResponse({ status: 200 })
+  status(@CurrentUser() actor: AuthenticatedUser) {
+    return this.xero.getConnectionStatus(actor);
+  }
+
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.USER)
+  @Post('invoices')
+  @ApiOperation({ summary: 'Create a draft invoice in Xero Accounting' })
+  @ApiBody({ type: CreateXeroInvoiceDto })
+  @ApiResponse({ status: 200, description: 'Invoice created in Xero and mirrored locally' })
+  createInvoice(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Body() dto: CreateXeroInvoiceDto,
+  ) {
+    return this.xero.createDraftInvoice(actor, dto);
   }
 
   @Public()

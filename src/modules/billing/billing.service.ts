@@ -165,7 +165,11 @@ export class BillingService {
     return this.stripeBilling.createCheckoutSession(actor.clientId, dto);
   }
 
-  async stripeWebhook(event: { type: string; data: Record<string, unknown> }) {
+  async stripeWebhook(event: {
+    rawBody?: Buffer;
+    signature?: string;
+    body?: unknown;
+  }) {
     return this.stripeBilling.handleWebhookEvent(event);
   }
 

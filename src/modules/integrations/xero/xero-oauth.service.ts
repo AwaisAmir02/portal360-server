@@ -1,19 +1,10 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { resolveXeroScopesString } from './xero-scopes';
 
 const XERO_AUTH = 'https://login.xero.com/identity/connect/authorize';
 const XERO_TOKEN = 'https://identity.xero.com/connect/token';
 const XERO_CONNECTIONS = 'https://api.xero.com/connections';
-
-const DEFAULT_SCOPES = [
-  'openid',
-  'profile',
-  'email',
-  'offline_access',
-  'accounting.settings',
-  'accounting.transactions',
-  'accounting.contacts',
-].join(' ');
 
 @Injectable()
 export class XeroOAuthService {
@@ -37,7 +28,7 @@ export class XeroOAuthService {
       response_type: 'code',
       client_id: clientId,
       redirect_uri: redirectUri,
-      scope: process.env.XERO_SCOPES?.trim() || DEFAULT_SCOPES,
+      scope: resolveXeroScopesString(),
       state,
     });
     return `${XERO_AUTH}?${params.toString()}`;

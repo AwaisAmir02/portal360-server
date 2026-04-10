@@ -7,6 +7,7 @@ import {
   CrmOwnershipOwnerTypeV2,
   PrismaClient,
   SubscriptionStatus,
+  TenantRoutingMode,
   UserRole,
 } from '@prisma/client';
 import { PrismaPg } from '@prisma/adapter-pg';
@@ -117,6 +118,22 @@ async function seedDemoTenant() {
   console.log(
     `Demo tenant created: ${demoEmail} / password: SEED_DEMO_PASSWORD or default "Portal360Demo!" / plan: ${planCode} (${subStatus})`,
   );
+}
+
+/** Ensures every `Client` has a `TenantDeployment` row (SHARED by default). */
+async function ensureTenantDeployments() {
+  const clients = await prisma.client.findMany({ select: { id: true } });
+  for (const c of clients) {
+    await prisma.tenantDeployment.upsert({
+      where: { clientId: c.id },
+      create: {
+        id: `td_${c.id}`,
+        clientId: c.id,
+        routingMode: TenantRoutingMode.SHARED,
+      },
+      update: {},
+    });
+  }
 }
 
 async function seedDemoCrmData() {
@@ -566,6 +583,7 @@ async function main() {
 
   await seedDemoTenant();
   await seedDemoCrmData();
+  await ensureTenantDeployments();
 
   console.log('Seed complete: plans, add-ons, platform admin, demo tenant, and CRM demo data.');
   console.log(`Admin login: ${adminEmail} (password from SEED_ADMIN_PASSWORD or default in seed source)`);

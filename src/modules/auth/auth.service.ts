@@ -3,7 +3,9 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
+  Logger,
   Optional,
+  ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { InjectQueue } from '@nestjs/bullmq';
@@ -50,12 +52,16 @@ import { TwoFactorCodeDto } from './dto/two-factor-code.dto';
 const REDIS_KEY_PW_RESET = 'auth:pw-reset';
 const REDIS_KEY_OTP = 'auth:otp';
 const REDIS_KEY_OTP_ATTEMPTS = 'auth:otp-attempts';
+const REDIS_SIGNUP_OTP = 'auth:signup-otp';
+const REDIS_SIGNUP_OTP_ATTEMPTS = 'auth:signup-otp-attempts';
+const REDIS_SIGNUP_VERIFIED = 'auth:signup-verified';
 const OTP_TTL_SECONDS = 10 * 60;
 const OTP_MAX_ATTEMPTS = 5;
 const RESET_TTL_SECONDS = 20 * 60;
 
 @Injectable()
 export class AuthService {
+  private readonly logger = new Logger(AuthService.name);
   private readonly googleClient = new OAuth2Client();
 
   constructor(
@@ -68,6 +74,10 @@ export class AuthService {
     private readonly emailQueue?: Queue<EmailJobData>,
   ) {}
 
+  isGoogleAuthEnabled(): boolean {
+    return this.config.get<boolean>('auth.googleAuthEnabled') !== false;
+  }
+
   async register(dto: RegisterDto) {
     const email = dto.email.trim().toLowerCase();
     const existing = await this.prisma.user.findUnique({ where: { email } });
@@ -77,6 +87,18 @@ export class AuthService {
 
     if (dto.inviteToken) {
       return this.registerWithInvite(dto);
+    }
+
+    if (
+      this.config.get<boolean>('auth.requireSignupEmailVerification') === true
+    ) {
+      const verified = await this.redis.get(`${REDIS_SIGNUP_VERIFIED}:${email}`);
+      if (!verified) {
+        throw new BadRequestException(
+          'Please verify your email with the code we sent before completing registration.',
+        );
+      }
+      await this.redis.del(`${REDIS_SIGNUP_VERIFIED}:${email}`);
     }
 
     if (!dto.clientName?.trim()) {
@@ -353,6 +375,67 @@ export class AuthService {
     };
   }
 
+  /** Send OTP to email for **new** tenant signup (email must not already be registered). */
+  async sendSignupOtp(dto: SendOtpDto) {
+    const email = dto.email.trim().toLowerCase();
+    const existing = await this.prisma.user.findUnique({ where: { email } });
+    if (existing) {
+      throw new ConflictException('This email is already registered. Sign in instead.');
+    }
+    const code = `${randomInt(100000, 1000000)}`;
+    const codeHash = this.hashToken(code);
+    const otpKey = `${REDIS_SIGNUP_OTP}:${email}`;
+    const attemptsKey = `${REDIS_SIGNUP_OTP_ATTEMPTS}:${email}`;
+    await this.redis.setex(otpKey, OTP_TTL_SECONDS, codeHash);
+    await this.redis.setex(attemptsKey, OTP_TTL_SECONDS, '0');
+    if (this.emailQueue) {
+      await this.emailQueue.add('auth_otp', {
+        to: email,
+        subject: 'Your Portal360 verification code',
+        template: 'auth_otp',
+        payload: { code, expiresInMinutes: OTP_TTL_SECONDS / 60 },
+      });
+    } else {
+      this.logger.warn('Email queue unavailable; signup OTP not emailed');
+    }
+    return { sent: true };
+  }
+
+  /** Verify signup OTP and mark email verified in Redis (required before register when enforced). */
+  async verifySignupOtp(dto: VerifyOtpDto) {
+    const email = dto.email.trim().toLowerCase();
+    const existing = await this.prisma.user.findUnique({ where: { email } });
+    if (existing) {
+      throw new ConflictException('This email is already registered.');
+    }
+    const otpKey = `${REDIS_SIGNUP_OTP}:${email}`;
+    const attemptsKey = `${REDIS_SIGNUP_OTP_ATTEMPTS}:${email}`;
+    const storedHash = await this.redis.get(otpKey);
+    if (!storedHash) {
+      throw new BadRequestException('Code expired or not sent — request a new code.');
+    }
+    const attemptsRaw = await this.redis.get(attemptsKey);
+    const attempts = Number(attemptsRaw ?? '0');
+    if (attempts >= OTP_MAX_ATTEMPTS) {
+      throw new ForbiddenException('Too many attempts — request a new code.');
+    }
+    if (storedHash !== this.hashToken(dto.code)) {
+      await this.redis.setex(
+        attemptsKey,
+        OTP_TTL_SECONDS,
+        String(attempts + 1),
+      );
+      throw new BadRequestException('Invalid verification code');
+    }
+    await this.redis.del(otpKey, attemptsKey);
+    await this.redis.setex(
+      `${REDIS_SIGNUP_VERIFIED}:${email}`,
+      OTP_TTL_SECONDS * 3,
+      '1',
+    );
+    return { verified: true };
+  }
+
   private async registerWithInvite(dto: RegisterDto) {
     const email = dto.email.trim().toLowerCase();
     const invite = await this.prisma.teamInvite.findUnique({
@@ -474,6 +557,13 @@ export class AuthService {
   }
 
   async googleLogin(dto: GoogleLoginDto) {
+    if (!this.isGoogleAuthEnabled()) {
+      return { message: 'Google authentication is temporarily disabled' };
+    }
+    const idToken = dto.idToken?.trim();
+    if (!idToken) {
+      throw new BadRequestException('Google ID token is required');
+    }
     const clientId =
       this.config.get<string>('auth.googleClientId') ??
       process.env.GOOGLE_CLIENT_ID;
@@ -481,7 +571,7 @@ export class AuthService {
       throw new BadRequestException('Google OAuth is not configured');
     }
     const ticket = await this.googleClient.verifyIdToken({
-      idToken: dto.idToken,
+      idToken,
       audience: clientId,
     });
     const payload = ticket.getPayload();
@@ -589,13 +679,19 @@ export class AuthService {
     }
 
     const rtKey = `${REDIS_KEY_RT}:${payload.jti}`;
-    const storedUserId = await this.redis.get(rtKey);
+    const storedUserId = await this.runAuthSessionStoreOperation(
+      user.id,
+      'refresh lookup',
+      () => this.redis.get(rtKey),
+    );
     if (!storedUserId || storedUserId !== user.id) {
       throw new UnauthorizedException('Invalid refresh token');
     }
 
-    await this.redis.del(rtKey);
-    await this.redis.srem(`${REDIS_KEY_RT_USER}:${user.id}`, payload.jti);
+    await this.runAuthSessionStoreOperation(user.id, 'refresh revoke', async () => {
+      await this.redis.del(rtKey);
+      await this.redis.srem(`${REDIS_KEY_RT_USER}:${user.id}`, payload.jti);
+    });
 
     const tokens = await this.issueTokens(user);
     return {
@@ -612,12 +708,14 @@ export class AuthService {
 
   private async revokeAllRefreshSessions(userId: string): Promise<void> {
     const setKey = `${REDIS_KEY_RT_USER}:${userId}`;
-    const jtis = await this.redis.smembers(setKey);
-    const keys = jtis.map((jti) => `${REDIS_KEY_RT}:${jti}`);
-    if (keys.length) {
-      await this.redis.del(...keys);
-    }
-    await this.redis.del(setKey);
+    await this.runAuthSessionStoreOperation(userId, 'logout revoke', async () => {
+      const jtis = await this.redis.smembers(setKey);
+      const keys = jtis.map((jti) => `${REDIS_KEY_RT}:${jti}`);
+      if (keys.length) {
+        await this.redis.del(...keys);
+      }
+      await this.redis.del(setKey);
+    });
   }
 
   private async issueTokens(user: User) {
@@ -659,10 +757,30 @@ export class AuthService {
 
     const rtKey = `${REDIS_KEY_RT}:${jti}`;
     const setKey = `${REDIS_KEY_RT_USER}:${user.id}`;
-    await this.redis.setex(rtKey, refreshTtl, user.id);
-    await this.redis.sadd(setKey, jti);
+    await this.runAuthSessionStoreOperation(user.id, 'issue tokens', async () => {
+      await this.redis.setex(rtKey, refreshTtl, user.id);
+      await this.redis.sadd(setKey, jti);
+    });
 
     return { accessToken, refreshToken };
+  }
+
+  private async runAuthSessionStoreOperation<T>(
+    userId: string,
+    action: string,
+    operation: () => Promise<T>,
+  ): Promise<T> {
+    try {
+      return await operation();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.logger.error(
+        `Auth session store failed during ${action} for user ${userId}: ${message}`,
+      );
+      throw new ServiceUnavailableException(
+        'Authentication is temporarily unavailable. Please try again in a moment.',
+      );
+    }
   }
 
   private subscriptionStatusForPlan(

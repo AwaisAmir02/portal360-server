@@ -5,6 +5,7 @@ import {
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
+import { isRedisDisabled } from '../config/runtime-flags';
 
 export type HealthCheckResult = {
   status: 'ok' | 'degraded';
@@ -12,7 +13,7 @@ export type HealthCheckResult = {
   timestamp: string;
   checks: {
     database: { status: 'up' | 'down' | 'skipped'; error?: string };
-    redis: { status: 'up' | 'down'; error?: string };
+    redis: { status: 'up' | 'down' | 'skipped'; error?: string };
   };
 };
 
@@ -28,6 +29,7 @@ export class HealthService {
   async getDetailedHealth(): Promise<HealthCheckResult> {
     const timestamp = new Date().toISOString();
     const skipDb = process.env.E2E_SKIP_DB === '1';
+    const skipRedis = isRedisDisabled();
 
     const [dbResult, redisResult] = await Promise.all([
       skipDb
@@ -35,7 +37,12 @@ export class HealthService {
             ok: true,
           })
         : this.checkDatabase(),
-      this.checkRedis(),
+      skipRedis
+        ? Promise.resolve<{ ok: true; skipped: true } | { ok: false; error: string }>({
+            ok: true,
+            skipped: true,
+          })
+        : this.checkRedis(),
     ]);
 
     const database = skipDb
@@ -47,7 +54,9 @@ export class HealthService {
             error: dbResult.error,
           };
 
-    const redis = redisResult.ok
+    const redis = skipRedis
+      ? { status: 'skipped' as const }
+      : redisResult.ok
       ? { status: 'up' as const }
       : {
           status: 'down' as const,
@@ -55,7 +64,7 @@ export class HealthService {
         };
 
     const dbHealthy = skipDb || dbResult.ok;
-    const healthy = dbHealthy && redisResult.ok;
+    const healthy = dbHealthy && (skipRedis || redisResult.ok);
 
     const body: HealthCheckResult = {
       status: healthy ? 'ok' : 'degraded',
@@ -95,6 +104,9 @@ export class HealthService {
     { ok: true } | { ok: false; error: string }
   > {
     try {
+      if (!this.redis.client) {
+        return { ok: false, error: 'Redis client unavailable' };
+      }
       await this.redis.client.ping();
       return { ok: true };
     } catch (e) {

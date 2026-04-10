@@ -45,7 +45,13 @@ export class IntegrationTokenService {
       throw new Error('Xero refresh token missing; reconnect Xero.');
     }
     const refreshPlain = decryptIntegrationSecret(conn.refreshTokenEnc, key);
-    const t = await this.xeroOAuth.refreshAccessToken(refreshPlain);
+    let t: Awaited<ReturnType<XeroOAuthService['refreshAccessToken']>>;
+    try {
+      t = await this.xeroOAuth.refreshAccessToken(refreshPlain);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      throw new Error(`xero_reconnect_required:${message}`);
+    }
     access = t.access_token;
     const refreshEnc = t.refresh_token
       ? encryptIntegrationSecret(t.refresh_token, key)

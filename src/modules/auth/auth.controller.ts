@@ -222,9 +222,38 @@ export class AuthController {
   }
 
   @Public()
+  @Post('signup/send-otp')
+  @ApiOperation({
+    summary: 'Send signup verification code',
+    description:
+      'Sends a 6-digit code to a **new** email (not yet registered). Use before POST /auth/register when REQUIRE_SIGNUP_EMAIL_VERIFICATION=true.',
+  })
+  sendSignupOtp(@Body() dto: SendOtpDto) {
+    return this.authService.sendSignupOtp(dto);
+  }
+
+  @Public()
+  @Post('signup/verify-otp')
+  @ApiOperation({
+    summary: 'Verify signup code',
+    description:
+      'Confirms the email for registration. Marks the address verified for a short window.',
+  })
+  verifySignupOtp(@Body() dto: VerifyOtpDto) {
+    return this.authService.verifySignupOtp(dto);
+  }
+
+  @Public()
   @Post('google')
   @ApiOperation({ summary: 'Google OAuth login' })
+  @ApiResponse({
+    status: 200,
+    description: 'Google authentication disabled or Google login success',
+  })
   googleLogin(@Body() dto: GoogleLoginDto) {
+    if (!this.authService.isGoogleAuthEnabled()) {
+      return { message: 'Google authentication is temporarily disabled' };
+    }
     return this.authService.googleLogin(dto);
   }
 

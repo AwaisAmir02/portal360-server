@@ -2,7 +2,9 @@ import {
   BadRequestException,
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import {
   CrmEntityStatusV2,
@@ -72,6 +74,8 @@ type RuntimeContext = {
 
 @Injectable()
 export class WorkflowAutomationService {
+  private readonly logger = new Logger(WorkflowAutomationService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly azureOpenAi: AzureOpenAiService,
@@ -95,35 +99,50 @@ export class WorkflowAutomationService {
 
   async list(actor: AuthenticatedUser) {
     const clientId = await this.assertWorkspaceMember(actor);
-    return this.prisma.workflowAutomation.findMany({
-      where: { clientId, status: { not: WorkflowAutomationStatus.ARCHIVED } },
-      orderBy: { updatedAt: 'desc' },
-      include: {
-        runs: {
-          take: 5,
-          orderBy: { startedAt: 'desc' },
+    try {
+      return await this.prisma.workflowAutomation.findMany({
+        where: { clientId, status: { not: WorkflowAutomationStatus.ARCHIVED } },
+        orderBy: { updatedAt: 'desc' },
+        include: {
+          runs: {
+            take: 5,
+            orderBy: { startedAt: 'desc' },
+          },
         },
-      },
-    });
+      });
+    } catch (error) {
+      if (this.isWorkflowStorageMissing(error)) {
+        this.logger.warn(
+          'Workflow automation storage missing; returning empty workflow list',
+        );
+        return [];
+      }
+      throw error;
+    }
   }
 
   async create(actor: AuthenticatedUser, dto: CreateWorkflowDto) {
     const clientId = await this.assertWorkspaceMember(actor);
     const normalized = this.normalizeWorkflowShape(dto.nodes, dto.edges);
-    return this.prisma.workflowAutomation.create({
-      data: {
-        clientId,
-        createdById: actor.userId,
-        name: dto.name.trim(),
-        description: dto.description?.trim(),
-        status: dto.status ?? WorkflowAutomationStatus.DRAFT,
-        triggerType: dto.triggerType,
-        triggerConfig: (dto.triggerConfig ?? {}) as Prisma.InputJsonValue,
-        sourcePrompt: dto.sourcePrompt?.trim(),
-        nodes: normalized.nodes as Prisma.InputJsonValue,
-        edges: normalized.edges as Prisma.InputJsonValue,
-      },
-    });
+    try {
+      return await this.prisma.workflowAutomation.create({
+        data: {
+          clientId,
+          createdById: actor.userId,
+          name: dto.name.trim(),
+          description: dto.description?.trim(),
+          status: dto.status ?? WorkflowAutomationStatus.DRAFT,
+          triggerType: dto.triggerType,
+          triggerConfig: (dto.triggerConfig ?? {}) as Prisma.InputJsonValue,
+          sourcePrompt: dto.sourcePrompt?.trim(),
+          nodes: normalized.nodes as Prisma.InputJsonValue,
+          edges: normalized.edges as Prisma.InputJsonValue,
+        },
+      });
+    } catch (error) {
+      this.rethrowIfWorkflowStorageMissing(error);
+      throw error;
+    }
   }
 
   async update(
@@ -132,47 +151,57 @@ export class WorkflowAutomationService {
     dto: UpdateWorkflowDto,
   ) {
     const clientId = await this.assertWorkspaceMember(actor);
-    await this.getWorkflowOrThrow(clientId, workflowId);
-    const normalized =
-      dto.nodes || dto.edges
-        ? this.normalizeWorkflowShape(dto.nodes ?? [], dto.edges)
-        : null;
-    return this.prisma.workflowAutomation.update({
-      where: { id: workflowId },
-      data: {
-        ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
-        ...(dto.description !== undefined
-          ? { description: dto.description?.trim() || null }
-          : {}),
-        ...(dto.status !== undefined ? { status: dto.status } : {}),
-        ...(dto.triggerType !== undefined
-          ? { triggerType: dto.triggerType }
-          : {}),
-        ...(dto.triggerConfig !== undefined
-          ? {
-              triggerConfig: dto.triggerConfig as Prisma.InputJsonValue,
-            }
-          : {}),
-        ...(dto.sourcePrompt !== undefined
-          ? { sourcePrompt: dto.sourcePrompt.trim() || null }
-          : {}),
-        ...(normalized
-          ? {
-              nodes: normalized.nodes as Prisma.InputJsonValue,
-              edges: normalized.edges as Prisma.InputJsonValue,
-            }
-          : {}),
-      },
-    });
+    try {
+      await this.getWorkflowOrThrow(clientId, workflowId);
+      const normalized =
+        dto.nodes || dto.edges
+          ? this.normalizeWorkflowShape(dto.nodes ?? [], dto.edges)
+          : null;
+      return await this.prisma.workflowAutomation.update({
+        where: { id: workflowId },
+        data: {
+          ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
+          ...(dto.description !== undefined
+            ? { description: dto.description?.trim() || null }
+            : {}),
+          ...(dto.status !== undefined ? { status: dto.status } : {}),
+          ...(dto.triggerType !== undefined
+            ? { triggerType: dto.triggerType }
+            : {}),
+          ...(dto.triggerConfig !== undefined
+            ? {
+                triggerConfig: dto.triggerConfig as Prisma.InputJsonValue,
+              }
+            : {}),
+          ...(dto.sourcePrompt !== undefined
+            ? { sourcePrompt: dto.sourcePrompt.trim() || null }
+            : {}),
+          ...(normalized
+            ? {
+                nodes: normalized.nodes as Prisma.InputJsonValue,
+                edges: normalized.edges as Prisma.InputJsonValue,
+              }
+            : {}),
+        },
+      });
+    } catch (error) {
+      this.rethrowIfWorkflowStorageMissing(error);
+      throw error;
+    }
   }
 
   async archive(actor: AuthenticatedUser, workflowId: string) {
     const clientId = await this.assertWorkspaceMember(actor);
-    await this.getWorkflowOrThrow(clientId, workflowId);
-    return this.prisma.workflowAutomation.update({
-      where: { id: workflowId },
-      data: { status: WorkflowAutomationStatus.ARCHIVED },
-    });
+    try {
+      await this.getWorkflowOrThrow(clientId, workflowId);
+      return await this.prisma.workflowAutomation.update({
+        where: { id: workflowId },
+        data: { status: WorkflowAutomationStatus.ARCHIVED },
+      });
+    } catch (error) {
+      this.rethrowIfWorkflowStorageMissing(error);
+      throw error;
+    }
   }
 
   async generateDraftFromPrompt(
@@ -194,73 +223,115 @@ export class WorkflowAutomationService {
         },
       };
     }
-    const created = await this.prisma.workflowAutomation.create({
-      data: {
-        clientId,
-        createdById: actor.userId,
-        name: draft.name,
-        description: draft.description,
-        status: WorkflowAutomationStatus.DRAFT,
-        triggerType: draft.triggerType,
-        triggerConfig: {} as Prisma.InputJsonValue,
-        sourcePrompt: dto.prompt.trim(),
-        nodes: normalized.nodes as Prisma.InputJsonValue,
-        edges: normalized.edges as Prisma.InputJsonValue,
-      },
-    });
-    return { saved: true, workflow: created };
+    try {
+      const created = await this.prisma.workflowAutomation.create({
+        data: {
+          clientId,
+          createdById: actor.userId,
+          name: draft.name,
+          description: draft.description,
+          status: WorkflowAutomationStatus.DRAFT,
+          triggerType: draft.triggerType,
+          triggerConfig: {} as Prisma.InputJsonValue,
+          sourcePrompt: dto.prompt.trim(),
+          nodes: normalized.nodes as Prisma.InputJsonValue,
+          edges: normalized.edges as Prisma.InputJsonValue,
+        },
+      });
+      return { saved: true, workflow: created };
+    } catch (error) {
+      this.rethrowIfWorkflowStorageMissing(error);
+      throw error;
+    }
   }
 
   async runPrompt(actor: AuthenticatedUser, dto: RunWorkflowPromptDto) {
     const clientId = await this.assertWorkspaceMember(actor);
-    const plan =
-      (await this.interpretPromptWithAi(dto.prompt)) ??
-      this.heuristicPromptAction(dto.prompt);
+    const promptWithContext = this.augmentPromptWithWorksheetContext(
+      dto.prompt,
+      dto,
+    );
+    const aiPlan = await this.interpretPromptWithAi(promptWithContext);
+    const rawPlan = aiPlan ?? this.heuristicPromptAction(dto.prompt);
+    const plan = rawPlan
+      ? this.mergeCreateTaskWorksheetContext(rawPlan, dto)
+      : null;
+    const planSource = aiPlan ? 'ai' : 'heuristic';
     if (!plan) {
       throw new BadRequestException(
-        'Could not understand that automation prompt yet. Try being more explicit about the action you want.',
+        'Could not understand that automation prompt yet. Try naming the worksheet (e.g. "in Q2 Delivery Board worksheet") or pick a target worksheet in the automation panel, or use: "10 blank tasks in this sheet" with a worksheet selected.',
       );
     }
     if (dto.dryRun) {
-      return { executed: false, plan };
+      return { executed: false, planSource, plan };
     }
 
-    const run = await this.prisma.workflowAutomationRun.create({
-      data: {
-        clientId,
-        startedById: actor.userId,
-        status: WorkflowRunStatus.RUNNING,
-        triggerType: WorkflowTriggerType.MANUAL,
-        sourcePrompt: dto.prompt.trim(),
-        input: { prompt: dto.prompt.trim() } as Prisma.InputJsonValue,
-      },
-    });
+    let runId: string | null = null;
+    try {
+      const run = await this.prisma.workflowAutomationRun.create({
+        data: {
+          clientId,
+          startedById: actor.userId,
+          status: WorkflowRunStatus.RUNNING,
+          triggerType: WorkflowTriggerType.MANUAL,
+          sourcePrompt: dto.prompt.trim(),
+          input: {
+            prompt: dto.prompt.trim(),
+            worksheetId: dto.worksheetId?.trim() ?? null,
+            worksheetName: dto.worksheetName?.trim() ?? null,
+          } as Prisma.InputJsonValue,
+        },
+      });
+      runId = run.id;
+    } catch (error) {
+      if (this.isWorkflowStorageMissing(error)) {
+        this.logger.warn(
+          'Workflow run table missing; executing prompt-run without persistence',
+        );
+        const result = await this.executeActionPlan(actor, clientId, plan);
+        return {
+          executed: true,
+          persisted: false,
+          planSource,
+          plan,
+          result,
+        };
+      }
+      throw error;
+    }
 
     try {
       const result = await this.executeActionPlan(actor, clientId, plan);
-      await this.prisma.workflowAutomationRun.update({
-        where: { id: run.id },
-        data: {
-          status: WorkflowRunStatus.SUCCEEDED,
-          output: result as Prisma.InputJsonValue,
-          finishedAt: new Date(),
-        },
-      });
+      if (runId) {
+        await this.prisma.workflowAutomationRun.update({
+          where: { id: runId },
+          data: {
+            status: WorkflowRunStatus.SUCCEEDED,
+            output: result as Prisma.InputJsonValue,
+            finishedAt: new Date(),
+          },
+        });
+      }
       return {
         executed: true,
-        runId: run.id,
+        persisted: Boolean(runId),
+        ...(runId ? { runId } : {}),
+        planSource,
         plan,
         result,
       };
     } catch (error) {
-      await this.prisma.workflowAutomationRun.update({
-        where: { id: run.id },
-        data: {
-          status: WorkflowRunStatus.FAILED,
-          errorMessage: error instanceof Error ? error.message : String(error),
-          finishedAt: new Date(),
-        },
-      });
+      if (runId) {
+        await this.prisma.workflowAutomationRun.update({
+          where: { id: runId },
+          data: {
+            status: WorkflowRunStatus.FAILED,
+            errorMessage:
+              error instanceof Error ? error.message : String(error),
+            finishedAt: new Date(),
+          },
+        });
+      }
       throw error;
     }
   }
@@ -271,12 +342,17 @@ export class WorkflowAutomationService {
     dto: RunWorkflowDto,
   ) {
     const clientId = await this.assertWorkspaceMember(actor);
-    const workflow = await this.getWorkflowOrThrow(clientId, workflowId);
-    return this.executeWorkflowDefinition(actor, workflow, {
-      triggerType: WorkflowTriggerType.MANUAL,
-      input: dto.input ?? {},
-      eventKey: 'manual.run',
-    });
+    try {
+      const workflow = await this.getWorkflowOrThrow(clientId, workflowId);
+      return await this.executeWorkflowDefinition(actor, workflow, {
+        triggerType: WorkflowTriggerType.MANUAL,
+        input: dto.input ?? {},
+        eventKey: 'manual.run',
+      });
+    } catch (error) {
+      this.rethrowIfWorkflowStorageMissing(error);
+      throw error;
+    }
   }
 
   async handleTaskCreated(
@@ -293,13 +369,26 @@ export class WorkflowAutomationService {
   ) {
     const clientId = actor.clientId;
     if (!clientId) return;
-    const workflows = await this.prisma.workflowAutomation.findMany({
-      where: {
-        clientId,
-        status: WorkflowAutomationStatus.ACTIVE,
-        triggerType: WorkflowTriggerType.TASK_CREATED,
-      },
-    });
+    let workflows: Awaited<
+      ReturnType<typeof this.prisma.workflowAutomation.findMany>
+    > | null = null;
+    try {
+      workflows = await this.prisma.workflowAutomation.findMany({
+        where: {
+          clientId,
+          status: WorkflowAutomationStatus.ACTIVE,
+          triggerType: WorkflowTriggerType.TASK_CREATED,
+        },
+      });
+    } catch (error) {
+      if (this.isWorkflowStorageMissing(error)) {
+        this.logger.warn(
+          'Workflow automation storage missing; skipping task-created automations',
+        );
+        return;
+      }
+      throw error;
+    }
     for (const workflow of workflows) {
       void this.executeWorkflowDefinition(actor, workflow, {
         triggerType: WorkflowTriggerType.TASK_CREATED,
@@ -432,11 +521,12 @@ export class WorkflowAutomationService {
     config: Record<string, unknown>,
   ) {
     const title = this.asTrimmedString(config.title) || 'New task';
-    const worksheet = await this.resolveWorksheet(
-      clientId,
-      this.asTrimmedString(config.worksheetId),
-      this.asTrimmedString(config.worksheetName),
-    );
+    const worksheetId = this.asTrimmedString(config.worksheetId);
+    const worksheetName = this.asTrimmedString(config.worksheetName);
+    const worksheet =
+      worksheetId || worksheetName
+        ? await this.resolveWorksheet(clientId, worksheetId, worksheetName)
+        : await this.resolveDefaultWorksheet(clientId);
     const assigneeIds = this.asStringArray(config.assignedToIds);
     const dueDate = this.toDateOrNull(config.dueDate);
     const task = await this.prisma.$transaction(async (tx) => {
@@ -624,7 +714,7 @@ export class WorkflowAutomationService {
   ) {
     switch (plan.intent) {
       case 'create_task':
-        return this.actionCreateTask(actor, clientId, plan.parameters);
+        return this.executeCreateTaskPlan(actor, clientId, plan.parameters);
       case 'create_entity':
         return this.actionCreateEntity(actor, clientId, plan.parameters);
       case 'create_worksheet':
@@ -638,31 +728,113 @@ export class WorkflowAutomationService {
     }
   }
 
+  private augmentPromptWithWorksheetContext(
+    prompt: string,
+    dto: RunWorkflowPromptDto,
+  ): string {
+    const wid = dto.worksheetId?.trim();
+    const wname = dto.worksheetName?.trim();
+    if (!wid && !wname) return prompt.trim();
+    return [
+      prompt.trim(),
+      '',
+      '[Automation target worksheet]',
+      wid ? `worksheetId: ${wid}` : null,
+      wname ? `worksheetName: ${wname}` : null,
+      'When the user refers to "this sheet", "this worksheet", or "is sheet", create tasks in this worksheet only.',
+    ]
+      .filter(Boolean)
+      .join('\n');
+  }
+
+  private mergeCreateTaskWorksheetContext(
+    plan: PromptActionPlan,
+    dto: RunWorkflowPromptDto,
+  ): PromptActionPlan {
+    if (plan.intent !== 'create_task') return plan;
+    const wid = dto.worksheetId?.trim();
+    const wname = dto.worksheetName?.trim();
+    if (!wid && !wname) return plan;
+    const prev = plan.parameters as Record<string, unknown>;
+    const next: Record<string, unknown> = { ...prev };
+    if (wid && !this.asTrimmedString(next.worksheetId)) {
+      next.worksheetId = wid;
+    }
+    if (wname && !this.asTrimmedString(next.worksheetName)) {
+      next.worksheetName = wname;
+    }
+    if (wid || wname) {
+      next.useDefaultWorksheet = false;
+    }
+    return { ...plan, parameters: next };
+  }
+
+  private async executeCreateTaskPlan(
+    actor: AuthenticatedUser,
+    clientId: string,
+    parameters: Record<string, unknown>,
+  ) {
+    const count = this.resolveTaskBatchCount(parameters.count);
+    const blankRequested = parameters.blankRequested === true;
+    const baseTitle =
+      this.asTrimmedString(parameters.title) ||
+      (blankRequested ? 'Blank task' : 'New task');
+    if (count <= 1) {
+      return this.actionCreateTask(actor, clientId, {
+        ...parameters,
+        title: baseTitle,
+      });
+    }
+    const items: Awaited<ReturnType<typeof this.actionCreateTask>>[] = [];
+    for (let index = 0; index < count; index += 1) {
+      const created = await this.actionCreateTask(actor, clientId, {
+        ...parameters,
+        title: `${baseTitle} ${index + 1}`,
+      });
+      items.push(created);
+    }
+    return {
+      kind: 'task_batch',
+      count,
+      items,
+    };
+  }
+
   private async interpretPromptWithAi(
     prompt: string,
   ): Promise<PromptActionPlan | null> {
     if (!this.azureOpenAi.isConfigured()) return null;
-    const raw = await this.azureOpenAi.chat({
-      temperature: 0.1,
-      maxTokens: 700,
-      messages: [
-        {
-          role: 'system',
-          content: [
-            'Convert the user request into one Portal360 action.',
-            'Allowed intents: create_task, create_entity, create_worksheet, send_chat_message, send_email.',
-            'Return strict JSON only: {"intent":"...","summary":"...","parameters":{...}}.',
-            'Use worksheetName instead of worksheetId when only the worksheet name is mentioned.',
-            'Use ISO timestamps only when the user clearly specified a date; otherwise omit dates.',
-          ].join(' '),
-        },
-        {
-          role: 'user',
-          content: prompt.trim(),
-        },
-      ],
-    });
-    return this.parseJson<PromptActionPlan>(raw);
+    try {
+      const raw = await this.azureOpenAi.chat({
+        temperature: 0.1,
+        maxTokens: 700,
+        messages: [
+          {
+            role: 'system',
+            content: [
+              'Convert the user request into one Portal360 action.',
+              'Allowed intents: create_task, create_entity, create_worksheet, send_chat_message, send_email.',
+              'Return strict JSON only: {"intent":"...","summary":"...","parameters":{...}}.',
+              'If the prompt includes [Automation target worksheet], you MUST set parameters.worksheetId and/or parameters.worksheetName from that block for create_task.',
+              'Use worksheetName instead of worksheetId when only the worksheet name is mentioned.',
+              'Use ISO timestamps only when the user clearly specified a date; otherwise omit dates.',
+            ].join(' '),
+          },
+          {
+            role: 'user',
+            content: prompt.trim(),
+          },
+        ],
+      });
+      return this.parseJson<PromptActionPlan>(raw);
+    } catch (error) {
+      this.logger.warn(
+        `AI prompt interpretation failed, falling back to heuristic: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+      return null;
+    }
   }
 
   private async generateDraftWithAi(
@@ -670,55 +842,83 @@ export class WorkflowAutomationService {
     triggerType?: WorkflowTriggerType,
   ): Promise<DraftPayload | null> {
     if (!this.azureOpenAi.isConfigured()) return null;
-    const raw = await this.azureOpenAi.chat({
-      temperature: 0.2,
-      maxTokens: 900,
-      messages: [
-        {
-          role: 'system',
-          content: [
-            'Design a Portal360 workflow draft from the prompt.',
-            'Allowed trigger types: MANUAL, TASK_CREATED.',
-            'Allowed action keys: create_task, create_entity, create_worksheet, send_chat_message, send_email.',
-            'Return strict JSON only: {"name":"...","description":"...","triggerType":"MANUAL","nodes":[...],"edges":[...]}.',
-            'Each node must have id, type, label, optional actionKey, optional config, optional order.',
-            'Include one trigger node first, then one or more action nodes.',
-            triggerType
-              ? `Force triggerType to ${triggerType}.`
-              : 'Infer triggerType from the prompt.',
-          ].join(' '),
-        },
-        {
-          role: 'user',
-          content: prompt.trim(),
-        },
-      ],
-    });
-    return this.parseJson<DraftPayload>(raw);
+    try {
+      const raw = await this.azureOpenAi.chat({
+        temperature: 0.2,
+        maxTokens: 900,
+        messages: [
+          {
+            role: 'system',
+            content: [
+              'Design a Portal360 workflow draft from the prompt.',
+              'Allowed trigger types: MANUAL, TASK_CREATED.',
+              'Allowed action keys: create_task, create_entity, create_worksheet, send_chat_message, send_email.',
+              'Return strict JSON only: {"name":"...","description":"...","triggerType":"MANUAL","nodes":[...],"edges":[...]}.',
+              'Each node must have id, type, label, optional actionKey, optional config, optional order.',
+              'Include one trigger node first, then one or more action nodes.',
+              triggerType
+                ? `Force triggerType to ${triggerType}.`
+                : 'Infer triggerType from the prompt.',
+            ].join(' '),
+          },
+          {
+            role: 'user',
+            content: prompt.trim(),
+          },
+        ],
+      });
+      return this.parseJson<DraftPayload>(raw);
+    } catch (error) {
+      this.logger.warn(
+        `AI draft generation failed, falling back to heuristic: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+      return null;
+    }
   }
 
   private heuristicPromptAction(prompt: string): PromptActionPlan | null {
-    const normalized = prompt.trim();
+    const normalized = prompt.trim().replace(/\s+/g, ' ');
     const lower = normalized.toLowerCase();
-    if (lower.includes('create task')) {
+    const hasTaskKeyword = /\b(task|tasks|todo|todos|kaam|kam)\b/i.test(lower);
+    const hasCreateVerb =
+      /\b(create|add|make|generate|build|prepare|bna|banao|bana|bana do|banado|bnado|bna do|bna de|bna dy|banade|banady|kar do|kr do|daal do|dal do)\b/i.test(
+        lower,
+      );
+    const hasSheetHint = /\b(sheet|worksheet|board)\b/i.test(lower);
+    const wantsTaskCreate =
+      (hasTaskKeyword && hasCreateVerb) ||
+      (hasSheetHint && hasCreateVerb) ||
+      (hasCreateVerb && /\b(blank|empty|khali)\b/i.test(lower));
+    if (wantsTaskCreate || lower.includes('create task')) {
+      const count = this.extractTaskCount(normalized);
+      const blankRequested = /\b(blank|empty|khali)\b/i.test(lower);
       const title =
         this.extractQuoted(normalized) ||
         this.extractNamedValue(
           normalized,
           /task(?: called| named| titled)?\s+(.+?)(?:\s+in\s+.+worksheet|\s+due\s+.+|$)/i,
         ) ||
-        'New task';
+        (blankRequested ? 'Blank task' : 'New task');
       const worksheetName = this.extractNamedValue(
         normalized,
-        /in\s+(.+?)\s+worksheet/i,
+        /(?:in|on)\s+(.+?)\s+(?:worksheet|sheet)\b/i,
       );
+      const useDefaultWorksheet =
+        /\b(this|current|is|iss|isi|ye|yahi)\s+(?:worksheet|sheet|board)\b/i.test(
+          lower,
+        ) || /\b(?:worksheet|sheet|board)\s+(mein|me)\b/i.test(lower);
       return {
         intent: 'create_task',
-        summary: `Create task ${title}`,
+        summary: count > 1 ? `Create ${count} tasks` : `Create task ${title}`,
         parameters: {
           title,
           worksheetName,
           dueDate: this.parseRelativeDate(normalized),
+          count,
+          blankRequested,
+          useDefaultWorksheet,
         },
       };
     }
@@ -973,13 +1173,41 @@ export class WorkflowAutomationService {
   }
 
   private async getWorkflowOrThrow(clientId: string, workflowId: string) {
-    const workflow = await this.prisma.workflowAutomation.findFirst({
-      where: { id: workflowId, clientId },
-    });
+    let workflow: Awaited<
+      ReturnType<typeof this.prisma.workflowAutomation.findFirst>
+    >;
+    try {
+      workflow = await this.prisma.workflowAutomation.findFirst({
+        where: { id: workflowId, clientId },
+      });
+    } catch (error) {
+      this.rethrowIfWorkflowStorageMissing(error);
+      throw error;
+    }
     if (!workflow) {
       throw new NotFoundException('Workflow not found');
     }
     return workflow;
+  }
+
+  private isWorkflowStorageMissing(error: unknown): boolean {
+    if (!(error instanceof Prisma.PrismaClientKnownRequestError)) {
+      return false;
+    }
+    if (error.code !== 'P2021') {
+      return false;
+    }
+    return /WorkflowAutomationRun|WorkflowAutomation/i.test(error.message);
+  }
+
+  private rethrowIfWorkflowStorageMissing(error: unknown): void {
+    if (!this.isWorkflowStorageMissing(error)) return;
+    this.logger.warn(
+      'Workflow automation tables are missing. Run pending Prisma migrations.',
+    );
+    throw new ServiceUnavailableException(
+      'Workflow automation setup is pending. Please run database migrations and try again.',
+    );
   }
 
   private async resolveWorksheet(
@@ -1022,6 +1250,23 @@ export class WorkflowAutomationService {
     throw new BadRequestException(
       'Could not resolve the target worksheet for this automation',
     );
+  }
+
+  private async resolveDefaultWorksheet(clientId: string) {
+    const row = await this.prisma.worksheet.findFirst({
+      where: {
+        clientId,
+        isDeleted: false,
+      },
+      orderBy: [{ updatedAt: 'desc' }],
+      select: { id: true, name: true },
+    });
+    if (!row) {
+      throw new BadRequestException(
+        'No active worksheet found in this workspace for task creation',
+      );
+    }
+    return row;
   }
 
   private async pickAvailableEmailProvider(
@@ -1148,5 +1393,40 @@ export class WorkflowAutomationService {
       return now.toISOString();
     }
     return null;
+  }
+
+  private extractTaskCount(value: string): number {
+    const numeric = value.match(/\b(\d{1,3})\b/);
+    if (numeric) {
+      return this.resolveTaskBatchCount(Number(numeric[1]));
+    }
+    const lower = value.toLowerCase();
+    const words: Array<[RegExp, number]> = [
+      [/\bone\b/, 1],
+      [/\btwo\b|\bdo\b/, 2],
+      [/\bthree\b|\bteen\b/, 3],
+      [/\bfour\b|\bchar\b|\bchaar\b/, 4],
+      [/\bfive\b|\bpanch\b|\bpaanch\b/, 5],
+      [/\bsix\b|\bche\b|\bchhe\b/, 6],
+      [/\bseven\b|\bsaat\b/, 7],
+      [/\beight\b|\baath\b/, 8],
+      [/\bnine\b|\bnau\b/, 9],
+      [/\bten\b|\bdas\b/, 10],
+    ];
+    for (const [pattern, count] of words) {
+      if (pattern.test(lower)) return count;
+    }
+    return 1;
+  }
+
+  private resolveTaskBatchCount(value: unknown): number {
+    const numberValue =
+      typeof value === 'number'
+        ? value
+        : typeof value === 'string'
+          ? Number.parseInt(value, 10)
+          : Number.NaN;
+    if (!Number.isFinite(numberValue) || numberValue <= 1) return 1;
+    return Math.min(Math.max(Math.floor(numberValue), 1), 50);
   }
 }

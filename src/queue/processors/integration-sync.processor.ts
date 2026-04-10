@@ -3,6 +3,8 @@ import { Logger } from '@nestjs/common';
 import { Job } from 'bullmq';
 import { IntegrationProvider } from '@prisma/client';
 import { IntegrationSyncOrchestratorService } from '../../modules/integrations/integration-sync-orchestrator.service';
+import { PrismaClientManager } from '../../prisma/prisma-client.manager';
+import { TenantContextService } from '../../tenant/tenant-context.service';
 import { QUEUE_INTEGRATION_SYNC } from '../queue.constants';
 
 export type IntegrationSyncJobData = {
@@ -10,6 +12,8 @@ export type IntegrationSyncJobData = {
   provider: IntegrationProvider;
   jobType: 'full' | 'incremental';
   requestedByUserId?: string;
+  resourceScope?: string;
+  cursorCheckpoint?: string;
 };
 
 /**
@@ -22,12 +26,15 @@ export class IntegrationSyncProcessor extends WorkerHost {
 
   constructor(
     private readonly orchestrator: IntegrationSyncOrchestratorService,
+    private readonly prismaManager: PrismaClientManager,
+    private readonly tenantContext: TenantContextService,
   ) {
     super();
   }
 
   async process(job: Job<IntegrationSyncJobData>): Promise<void> {
     const { clientId, provider, jobType } = job.data;
+    const startedAt = Date.now();
     this.logger.log({
       msg: 'integration_sync_job',
       jobId: job.id,
@@ -35,7 +42,18 @@ export class IntegrationSyncProcessor extends WorkerHost {
       provider,
       jobType,
     });
-    await this.orchestrator.run(job.data);
+    const prisma = await this.prismaManager.resolvePrismaForClient(clientId);
+    await this.tenantContext.runAsync({ clientId, prisma }, () =>
+      this.orchestrator.run(job.data),
+    );
+    this.logger.log({
+      msg: 'integration_sync_done',
+      jobId: job.id,
+      clientId,
+      provider,
+      jobType,
+      durationMs: Date.now() - startedAt,
+    });
   }
 
   @OnWorkerEvent('failed')

@@ -5,6 +5,7 @@ import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
 import type { AuthenticatedUser } from '../../common/interfaces/authenticated-user.interface';
 import { CreateAddClientWizardDto } from './dto/create-add-client-wizard.dto';
+import { CreateEntityFromXeroSyncedContactDto } from './dto/create-entity-from-xero-synced-contact.dto';
 import { CreateCrmV2ContactDto } from './dto/create-crm-v2-contact.dto';
 import { ListCrmV2EntitiesDto } from './dto/list-crm-v2-entities.dto';
 import { UpdateCrmV2ContactDto } from './dto/update-crm-v2-contact.dto';
@@ -24,6 +25,15 @@ export class CrmV2Controller {
     @Body() dto: CreateAddClientWizardDto,
   ) {
     return this.crmV2Service.addClientWizard(user, dto);
+  }
+
+  @Roles(UserRole.USER)
+  @Post('entities/from-xero-synced-contact')
+  createEntityFromXeroSyncedContact(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: CreateEntityFromXeroSyncedContactDto,
+  ) {
+    return this.crmV2Service.createEntityFromXeroSyncedContact(user, dto);
   }
 
   @Roles(UserRole.USER, UserRole.CLIENT)

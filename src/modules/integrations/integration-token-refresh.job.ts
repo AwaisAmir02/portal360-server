@@ -1,7 +1,12 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Cron, CronExpression } from '@nestjs/schedule';
-import { IntegrationProvider } from '@prisma/client';
+import {
+  IntegrationProvider,
+  TenantRoutingMode,
+  type IntegrationConnection,
+} from '@prisma/client';
+import { PrismaClientManager } from '../../prisma/prisma-client.manager';
 import { IntegrationTokenService } from './integration-token.service';
 import { IntegrationsRepository } from './integrations.repository';
 
@@ -13,6 +18,7 @@ export class IntegrationTokenRefreshJob {
     private readonly repo: IntegrationsRepository,
     private readonly tokens: IntegrationTokenService,
     private readonly config: ConfigService,
+    private readonly prismaManager: PrismaClientManager,
   ) {}
 
   @Cron(CronExpression.EVERY_6_HOURS)
@@ -24,51 +30,92 @@ export class IntegrationTokenRefreshJob {
     }
 
     const horizon = new Date(Date.now() + 24 * 60 * 60 * 1000);
-    const list =
+    const sharedList =
       await this.repo.findManyConnectionsForProactiveTokenRefresh(horizon);
 
     let ok = 0;
     let failed = 0;
-    for (const conn of list) {
-      try {
-        switch (conn.provider) {
-          case IntegrationProvider.XERO:
-            await this.tokens.ensureXeroAccessToken(conn);
-            break;
-          case IntegrationProvider.MYOB:
-            await this.tokens.ensureMyobAccessToken(conn);
-            break;
-          case IntegrationProvider.QUICKBOOKS:
-            await this.tokens.ensureQuickbooksAccessToken(conn);
-            break;
-          case IntegrationProvider.GMAIL:
-            await this.tokens.ensureGmailAccessToken(conn);
-            break;
-          case IntegrationProvider.OUTLOOK:
-            await this.tokens.ensureOutlookAccessToken(conn);
-            break;
-          default:
-            continue;
-        }
-        ok += 1;
-      } catch (e) {
-        failed += 1;
-        this.logger.warn({
-          msg: 'integration_token_refresh_failed',
-          connectionId: conn.id,
-          provider: conn.provider,
-          err: (e as Error).message,
-        });
+    for (const conn of sharedList) {
+      const r = await this.refreshOneConnection(conn);
+      ok += r.ok;
+      failed += r.failed;
+    }
+
+    const dedicatedRows = await this.prismaManager
+      .getSharedBase()
+      .tenantDeployment.findMany({
+        where: {
+          routingMode: TenantRoutingMode.DEDICATED,
+          dedicatedDatabaseUrl: { not: null },
+        },
+        select: { clientId: true },
+      });
+
+    let dedicatedChecked = 0;
+    for (const row of dedicatedRows) {
+      const prisma = await this.prismaManager.resolvePrismaForClient(
+        row.clientId,
+      );
+      const list = await prisma.integrationConnection.findMany({
+        where: {
+          refreshTokenEnc: { not: null },
+          OR: [{ tokenExpiresAt: null }, { tokenExpiresAt: { lte: horizon } }],
+        },
+      });
+      dedicatedChecked += list.length;
+      for (const conn of list) {
+        const r = await this.refreshOneConnection(conn);
+        ok += r.ok;
+        failed += r.failed;
       }
     }
 
-    if (list.length) {
+    const total = sharedList.length + dedicatedChecked;
+    if (total) {
       this.logger.log({
         msg: 'integration_token_refresh_sweep',
-        checked: list.length,
+        checked: total,
         refreshed: ok,
         failed,
+        sharedPool: sharedList.length,
+        dedicatedPools: dedicatedRows.length,
       });
+    }
+  }
+
+  private async refreshOneConnection(conn: IntegrationConnection): Promise<{
+    ok: number;
+    failed: number;
+  }> {
+    try {
+      switch (conn.provider) {
+        case IntegrationProvider.XERO:
+          await this.tokens.ensureXeroAccessToken(conn);
+          break;
+        case IntegrationProvider.MYOB:
+          await this.tokens.ensureMyobAccessToken(conn);
+          break;
+        case IntegrationProvider.QUICKBOOKS:
+          await this.tokens.ensureQuickbooksAccessToken(conn);
+          break;
+        case IntegrationProvider.GMAIL:
+          await this.tokens.ensureGmailAccessToken(conn);
+          break;
+        case IntegrationProvider.OUTLOOK:
+          await this.tokens.ensureOutlookAccessToken(conn);
+          break;
+        default:
+          return { ok: 0, failed: 0 };
+      }
+      return { ok: 1, failed: 0 };
+    } catch (e) {
+      this.logger.warn({
+        msg: 'integration_token_refresh_failed',
+        connectionId: conn.id,
+        provider: conn.provider,
+        err: (e as Error).message,
+      });
+      return { ok: 0, failed: 1 };
     }
   }
 }
