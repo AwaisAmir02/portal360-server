@@ -1,4 +1,5 @@
 import { Prisma } from '@prisma/client';
+import type { PrismaClient } from '@prisma/client';
 
 /**
  * Models that carry a direct `clientId` column for tenant isolation on the **shared** database.
@@ -71,9 +72,27 @@ function mergeCreateData(
   return { ...data, clientId };
 }
 
-export function createSharedTenantScopeExtension(ctx: {
-  getClientId: () => string | undefined;
-}) {
+function getModelDelegate(client: PrismaClient, model: string) {
+  const key = model.charAt(0).toLowerCase() + model.slice(1);
+  return (client as unknown as Record<string, unknown>)[key] as
+    | {
+        findFirst: (args: unknown) => Promise<unknown>;
+        findFirstOrThrow: (args: unknown) => Promise<unknown>;
+      }
+    | undefined;
+}
+
+/**
+ * `findUnique` / `findUniqueOrThrow` only accept a unique selector (e.g. `id`).
+ * Merging tenant scope with `AND: [{ id }, { clientId }]` is invalid for `findUnique`
+ * and throws PrismaClientValidationError (HTTP 400). Use `findFirst` / `findFirstOrThrow` instead.
+ *
+ * `delegateClient` must be the same base `PrismaClient` this extension is applied to (used for model delegates).
+ */
+export function createSharedTenantScopeExtension(
+  ctx: { getClientId: () => string | undefined },
+  delegateClient: PrismaClient,
+) {
   return Prisma.defineExtension({
     name: 'shared-tenant-scope',
     query: {
@@ -98,7 +117,17 @@ export function createSharedTenantScopeExtension(ctx: {
             }
             case 'findUnique':
             case 'findUniqueOrThrow': {
-              return q(mergeWhere(a, clientId));
+              const merged = mergeWhere(a, clientId);
+              const delegate = getModelDelegate(delegateClient, model);
+              if (!delegate?.findFirst) {
+                throw new Error(
+                  `shared-tenant-scope: missing Prisma delegate for model "${model}"`,
+                );
+              }
+              if (operation === 'findUnique') {
+                return delegate.findFirst(merged);
+              }
+              return delegate.findFirstOrThrow(merged);
             }
             case 'create': {
               const data = a.data as Record<string, unknown> | undefined;

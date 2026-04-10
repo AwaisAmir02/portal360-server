@@ -45,9 +45,12 @@ export class PrismaClientManager implements OnModuleInit, OnModuleDestroy {
       adapter: new PrismaPg({ connectionString }),
     });
     this.sharedScoped = this.sharedBase.$extends(
-      createSharedTenantScopeExtension({
-        getClientId: () => this.tenantCtx.getCurrentClientId(),
-      }),
+      createSharedTenantScopeExtension(
+        {
+          getClientId: () => this.tenantCtx.getCurrentClientId(),
+        },
+        this.sharedBase,
+      ),
     ) as unknown as PrismaClient;
   }
 
