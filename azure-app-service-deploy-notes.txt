@@ -1,0 +1,46 @@
+Azure App Service (Linux) — fast cold start (avoid node_modules.tar.gz delay at runtime)
+========================================================================================
+
+Problem
+-------
+Logs like "extracting node_modules.tar.gz" during startup mean dependency work is happening
+when the container starts, not during deployment. That steals time before `node` binds `PORT`
+and can exceed the ~230s startup window.
+
+Fix (deployment)
+----------------
+1) Build and install dependencies during DEPLOY, not on container boot:
+   - Application Setting: SCM_DO_BUILD_DURING_DEPLOYMENT = true
+   - Application Setting: WEBSITE_NODE_DEFAULT_VERSION = ~20 (or match engines in package.json)
+   - Deploy with `npm ci` (or `npm install`) + `npm run build` as part of the build step
+     (Oryx runs `npm run build` when package.json has a "build" script).
+
+2) Do NOT use `npm start` as the Azure Startup Command if you can avoid it — it adds an extra
+   npm process. Prefer:
+      node dist/main.js
+   Or:
+      bash scripts/azure-start.sh
+   (Ensure scripts/azure-start.sh is executable in the deployed artifact if you use it.)
+
+3) Production install (smaller node_modules, faster deploy):
+      npm ci --omit=dev
+   Run `npm run build` BEFORE or after ci as your pipeline requires; Prisma client is generated
+   via postinstall/prebuild.
+
+4) If using GitHub Actions / Azure DevOps, build in the pipeline and deploy the folder that
+   already contains `dist/` and production `node_modules/` — then startup is only `node dist/main.js`.
+
+5) Optional Application Settings:
+   - NODE_ENV = production
+   - PORT is set automatically by Azure (often 8080); the app reads process.env.PORT.
+
+6) If you use custom containers (Dockerfile), run `npm ci --omit=dev && npm run build` in the
+   image build stage — never download/extract node_modules at container entrypoint.
+
+Startup command (recommended)
+-----------------------------
+   node dist/main.js
+
+Working directory
+-----------------
+   /home/site/wwwroot   (default when deploying this repo as the site root)

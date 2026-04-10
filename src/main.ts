@@ -192,9 +192,9 @@ async function bootstrap() {
     process.env.API_PUBLIC_URL?.trim().replace(/\/$/, '') ||
     'https://portal360v2backend.azurewebsites.net';
 
-  /** Azure App Service / containers set `PORT` (often 8080). Never hardcode in production. */
-  const parsedPort = Number.parseInt(process.env.PORT ?? '', 10);
-  const port =
+  /** Azure App Service / Linux containers inject `PORT` (commonly 8080). */
+  const parsedPort = Number.parseInt(String(process.env.PORT ?? ''), 10);
+  const PORT =
     Number.isFinite(parsedPort) && parsedPort > 0
       ? parsedPort
       : process.env.NODE_ENV === 'production'
@@ -208,10 +208,11 @@ async function bootstrap() {
   );
 
   /** Bind TCP early — critical for Azure container health probes (startup timeout ~230s). */
-  await app.listen(port, '0.0.0.0');
+  await app.listen(PORT, '0.0.0.0');
   const listenMs = Date.now() - bootStartedAt;
+  console.log(`App started on port: ${PORT}`);
   boot.log(
-    `HTTP server listening on http://0.0.0.0:${port} (PORT=${process.env.PORT ?? 'unset'}, resolved=${port}, ${listenMs}ms since process start)`,
+    `HTTP server listening on http://0.0.0.0:${PORT} (process.env.PORT=${process.env.PORT ?? 'unset'}, resolved=${PORT}, ${listenMs}ms since process start)`,
   );
   boot.log(
     `Probes: GET / (OK), GET /health, GET /livez, GET /readyz (DB+Redis), API prefix: /api`,
@@ -219,7 +220,7 @@ async function bootstrap() {
 
   if (shouldExposeSwaggerUi()) {
     try {
-      await mountSwaggerDocumentation(app, boot, apiPublicUrl, port);
+      await mountSwaggerDocumentation(app, boot, apiPublicUrl, PORT);
     } catch (e: unknown) {
       boot.warn(
         `Swagger setup failed (${e instanceof Error ? e.message : String(e)}); API still running`,
