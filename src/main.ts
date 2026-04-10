@@ -10,6 +10,25 @@ import { AppModule } from './app.module';
 import { isRedisDisabled } from './config/runtime-flags';
 import { RedisIoAdapter } from './redis/redis-io.adapter';
 
+/** Azure Log Stream / container logs — always stdout so probes and crashes are visible. */
+function logStartup(message: string, data?: Record<string, unknown>): void {
+  const payload =
+    data !== undefined
+      ? `[portal360-backend] ${message} ${JSON.stringify(data)}`
+      : `[portal360-backend] ${message}`;
+  console.log(payload);
+}
+
+process.on('unhandledRejection', (reason: unknown) => {
+  console.error(
+    '[portal360-backend] unhandledRejection',
+    reason instanceof Error ? reason.stack ?? reason.message : reason,
+  );
+});
+process.on('uncaughtException', (err: Error) => {
+  console.error('[portal360-backend] uncaughtException', err?.stack ?? err);
+});
+
 /**
  * Swagger/OpenAPI is expensive (deep route scan). In production it is off by default so the HTTP
  * server binds quickly — Azure App Service / containers often allow ~230s before the port must listen.
@@ -122,8 +141,29 @@ async function mountSwaggerDocumentation(
   boot.log(`OpenAPI docs available at /api/docs`);
 }
 
+function resolveListenPort(config: ConfigService): number {
+  const raw = process.env.PORT?.trim();
+  if (raw) {
+    const n = Number.parseInt(raw, 10);
+    if (Number.isFinite(n) && n > 0) {
+      return n;
+    }
+    logStartup('Invalid PORT env; using default', { PORT: raw });
+  }
+  /** Azure App Service injects PORT (often 8080). */
+  return process.env.NODE_ENV === 'production'
+    ? 8080
+    : (config.get<number>('port', { infer: true }) ?? 3000);
+}
+
 async function bootstrap() {
   const bootStartedAt = Date.now();
+  logStartup('Process starting', {
+    node: process.version,
+    cwd: process.cwd(),
+    NODE_ENV: process.env.NODE_ENV ?? 'undefined',
+    PORT: process.env.PORT ?? 'unset',
+  });
   assertProductionEnvOrExit();
 
   const boot = new Logger('Bootstrap');
@@ -192,25 +232,26 @@ async function bootstrap() {
     process.env.API_PUBLIC_URL?.trim().replace(/\/$/, '') ||
     'https://portal360v2backend.azurewebsites.net';
 
-  /** Azure App Service / Linux containers inject `PORT` (commonly 8080). */
-  const parsedPort = Number.parseInt(String(process.env.PORT ?? ''), 10);
-  const PORT =
-    Number.isFinite(parsedPort) && parsedPort > 0
-      ? parsedPort
-      : process.env.NODE_ENV === 'production'
-        ? 8080
-        : (config.get<number>('port', { infer: true }) ?? 3000);
+  const PORT = resolveListenPort(config);
 
   const expressInstance = app.getHttpAdapter().getInstance();
+  /** Warmup / root probe — must respond before heavy init completes elsewhere. */
   expressInstance.get('/', (_req: unknown, res: any) => res.status(200).send('OK'));
   expressInstance.get('/health', (_req: unknown, res: any) =>
     res.status(200).json({ status: 'ok' }),
   );
 
-  /** Bind TCP early — critical for Azure container health probes (startup timeout ~230s). */
-  await app.listen(PORT, '0.0.0.0');
+  logStartup('Binding HTTP server', {
+    host: '0.0.0.0',
+    resolvedPort: PORT,
+    processEnvPORT: process.env.PORT ?? 'unset',
+  });
+
+  /** Bind TCP on all interfaces — required for Azure; warmup probe hits PORT (often 8080). */
+  await app.listen(PORT, '0.0.0.0', () => {
+    console.log(`Server running on port ${PORT}`);
+  });
   const listenMs = Date.now() - bootStartedAt;
-  console.log(`App started on port: ${PORT}`);
   boot.log(
     `HTTP server listening on http://0.0.0.0:${PORT} (process.env.PORT=${process.env.PORT ?? 'unset'}, resolved=${PORT}, ${listenMs}ms since process start)`,
   );
@@ -253,8 +294,10 @@ bootstrap().catch((err: unknown) => {
   const logger = new Logger('Bootstrap');
   if (err instanceof Error) {
     logger.error(err.message, err.stack);
+    console.error('[portal360-backend] Bootstrap failed:', err.message, err.stack);
   } else {
     logger.error(String(err));
+    console.error('[portal360-backend] Bootstrap failed:', String(err));
   }
   process.exit(1);
 });
