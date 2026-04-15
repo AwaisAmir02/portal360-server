@@ -230,9 +230,12 @@ async function bootstrap() {
 
   const apiPublicUrl =
     process.env.API_PUBLIC_URL?.trim().replace(/\/$/, '') ||
-    'https://portal360v2backend.azurewebsites.net';
+    'https://portal360v2backend-chhyc3dccdcug6d9.australiaeast-01.azurewebsites.net';
 
   const PORT = resolveListenPort(config);
+  const HOST =
+    process.env.HOST?.trim() ||
+    (process.env.NODE_ENV === 'production' ? '0.0.0.0' : '127.0.0.1');
 
   const expressInstance = app.getHttpAdapter().getInstance();
   /** Warmup / root probe — must respond before heavy init completes elsewhere. */
@@ -242,18 +245,18 @@ async function bootstrap() {
   );
 
   logStartup('Binding HTTP server', {
-    host: '0.0.0.0',
+    host: HOST,
     resolvedPort: PORT,
     processEnvPORT: process.env.PORT ?? 'unset',
   });
 
-  /** Bind TCP on all interfaces — required for Azure; warmup probe hits PORT (often 8080). */
-  await app.listen(PORT, '0.0.0.0', () => {
+  /** Bind TCP locally in dev; production can override with HOST=0.0.0.0. */
+  await app.listen(PORT, HOST, () => {
     console.log(`Server running on port ${PORT}`);
   });
   const listenMs = Date.now() - bootStartedAt;
   boot.log(
-    `HTTP server listening on http://0.0.0.0:${PORT} (process.env.PORT=${process.env.PORT ?? 'unset'}, resolved=${PORT}, ${listenMs}ms since process start)`,
+    `HTTP server listening on http://${HOST}:${PORT} (process.env.PORT=${process.env.PORT ?? 'unset'}, resolved=${PORT}, ${listenMs}ms since process start)`,
   );
   boot.log(
     `Probes: GET / (OK), GET /health, GET /livez, GET /readyz (DB+Redis), API prefix: /api`,

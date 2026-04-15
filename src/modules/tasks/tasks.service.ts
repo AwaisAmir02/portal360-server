@@ -155,6 +155,33 @@ export class TasksService {
     return task;
   }
 
+  private sanitizeJsonValue(value: unknown): unknown {
+    if (value === undefined) return undefined;
+    if (value === null) return null;
+    if (
+      typeof value === 'string' ||
+      typeof value === 'number' ||
+      typeof value === 'boolean'
+    ) {
+      return value;
+    }
+    if (value instanceof Date) {
+      return value.toISOString();
+    }
+    if (Array.isArray(value)) {
+      return value
+        .map((item) => this.sanitizeJsonValue(item))
+        .filter((item) => item !== undefined);
+    }
+    if (typeof value === 'object') {
+      const entries = Object.entries(value as Record<string, unknown>)
+        .map(([key, item]) => [key, this.sanitizeJsonValue(item)] as const)
+        .filter(([, item]) => item !== undefined);
+      return Object.fromEntries(entries) as Prisma.InputJsonObject;
+    }
+    return String(value);
+  }
+
   private resolveCreateAssigneeIds(dto: CreateTaskDto): string[] {
     if (dto.assignedToIds !== undefined) {
       return [
@@ -287,13 +314,15 @@ export class TasksService {
     notes?: string;
     changes?: Record<string, unknown>;
   }) {
+    const changes =
+      (this.sanitizeJsonValue(params.changes ?? {}) as Prisma.InputJsonObject) || {};
     await this.prisma.taskLog.create({
       data: {
         taskId: params.taskId,
         action: params.action,
         performedBy: params.performedBy,
         notes: params.notes,
-        changes: (params.changes ?? {}) as Prisma.InputJsonValue,
+        changes,
       },
     });
   }
@@ -315,6 +344,8 @@ export class TasksService {
     userId?: string | null;
     meta?: Record<string, unknown>;
   }) {
+    const meta =
+      (this.sanitizeJsonValue(data.meta ?? {}) as Prisma.InputJsonObject) || {};
     await this.prisma.notification.create({
       data: {
         event: data.event,
@@ -322,14 +353,14 @@ export class TasksService {
         body: data.body,
         clientId: data.clientId ?? null,
         userId: data.userId ?? null,
-        meta: (data.meta ?? {}) as Prisma.InputJsonValue,
+        meta,
       },
     });
     const wsPayload = {
       title: data.title,
       body: data.body,
       event: data.event,
-      meta: data.meta ?? {},
+      meta,
     };
     /** Always publish — task notifications must not depend on a Bull worker process. */
     await this.redis.publishWs({
@@ -396,26 +427,28 @@ export class TasksService {
     }
 
     const task = await this.prisma.$transaction(async (tx) => {
+      const createData: Prisma.TaskUncheckedCreateInput = {
+        title: dto.title.trim(),
+        status: dto.status ?? TaskStatus.TODO,
+        priority: dto.priority ?? 'MEDIUM',
+        worksheetId: worksheet.id,
+        createdBy: actor.userId,
+        clientId,
+        isLodgement: dto.isLodgement ?? false,
+        isRecurring: dto.isRecurring ?? false,
+        ...(description ? { description } : {}),
+        ...(dto.dueDate ? { dueDate: new Date(dto.dueDate) } : {}),
+        ...(dto.startDate ? { startDate: new Date(dto.startDate) } : {}),
+        ...(dto.endDate ? { endDate: new Date(dto.endDate) } : {}),
+        ...(assigneeIds.length
+          ? { assignedBy: actor.userId, assignedTo: assigneeIds[0] }
+          : {}),
+        ...(dto.recurrenceRule !== undefined
+          ? { recurrenceRule: dto.recurrenceRule as Prisma.InputJsonValue }
+          : {}),
+      };
       const created = await tx.task.create({
-        data: {
-          title: dto.title.trim(),
-          description,
-          status: dto.status ?? TaskStatus.TODO,
-          priority: dto.priority ?? 'MEDIUM',
-          dueDate: dto.dueDate ? new Date(dto.dueDate) : undefined,
-          startDate: dto.startDate ? new Date(dto.startDate) : undefined,
-          endDate: dto.endDate ? new Date(dto.endDate) : undefined,
-          assignedBy: assigneeIds.length ? actor.userId : undefined,
-          assignedTo: assigneeIds[0] ?? null,
-          worksheetId: worksheet.id,
-          createdBy: actor.userId,
-          clientId,
-          isLodgement: dto.isLodgement ?? false,
-          isRecurring: dto.isRecurring ?? false,
-          ...(dto.recurrenceRule !== undefined
-            ? { recurrenceRule: dto.recurrenceRule as Prisma.InputJsonValue }
-            : {}),
-        },
+        data: createData,
       });
       if (assigneeIds.length) {
         await this.syncTaskAssignees(tx, created.id, assigneeIds);
@@ -714,91 +747,122 @@ export class TasksService {
       assignPatch.shouldUpdate && assignPatch.ids !== undefined;
     const assigneeIds = assignPatch.ids ?? [];
 
-    const updated = shouldSyncAssignees
-      ? await this.prisma.$transaction(async (tx) => {
+    const baseUpdateData: Prisma.TaskUncheckedUpdateInput = {
+      ...(dto.title !== undefined ? { title: dto.title.trim() } : {}),
+      ...(dto.description !== undefined
+        ? { description: dto.description.trim() }
+        : {}),
+      ...(dto.status !== undefined ? { status: dto.status } : {}),
+      ...(dto.priority !== undefined ? { priority: dto.priority } : {}),
+      ...(dto.dueDate !== undefined ? { dueDate: new Date(dto.dueDate) } : {}),
+      ...(dto.startDate !== undefined
+        ? { startDate: new Date(dto.startDate) }
+        : {}),
+      ...(dto.endDate !== undefined ? { endDate: new Date(dto.endDate) } : {}),
+      ...(dto.isBlocked !== undefined ? { isBlocked: dto.isBlocked } : {}),
+      ...(dto.internalApproval !== undefined
+        ? { internalApproval: dto.internalApproval }
+        : {}),
+      ...(dto.clientApproval !== undefined
+        ? { clientApproval: dto.clientApproval }
+        : {}),
+      ...(dto.isLodgement !== undefined ? { isLodgement: dto.isLodgement } : {}),
+      ...(dto.isRecurring !== undefined ? { isRecurring: dto.isRecurring } : {}),
+      ...(dto.recurrenceRule !== undefined
+        ? { recurrenceRule: dto.recurrenceRule as Prisma.InputJsonValue }
+        : {}),
+    };
+
+    let updated: Prisma.TaskGetPayload<{ include: typeof taskReturnInclude }>;
+    try {
+      updated = shouldSyncAssignees
+        ? await this.prisma.$transaction(async (tx) => {
           await this.syncTaskAssignees(tx, task.id, assigneeIds);
           return tx.task.update({
             where: { id: task.id },
             data: {
-              title: dto.title?.trim(),
-              description: dto.description?.trim(),
-              status: dto.status,
-              priority: dto.priority,
-              dueDate: dto.dueDate ? new Date(dto.dueDate) : undefined,
-              startDate: dto.startDate ? new Date(dto.startDate) : undefined,
-              endDate: dto.endDate ? new Date(dto.endDate) : undefined,
-              isBlocked: dto.isBlocked,
-              internalApproval: dto.internalApproval,
-              clientApproval: dto.clientApproval,
+              ...baseUpdateData,
               assignedTo: assigneeIds[0] ?? null,
-              assignedBy: assigneeIds.length ? actor.userId : undefined,
-              isLodgement: dto.isLodgement,
-              isRecurring: dto.isRecurring,
-              ...(dto.recurrenceRule !== undefined
-                ? {
-                    recurrenceRule: dto.recurrenceRule as Prisma.InputJsonValue,
-                  }
-                : {}),
+              assignedBy: assigneeIds.length ? actor.userId : null,
             },
+              include: taskReturnInclude,
+            });
+          })
+        : await this.prisma.task.update({
+            where: { id: task.id },
+            data: baseUpdateData,
             include: taskReturnInclude,
           });
-        })
-      : await this.prisma.task.update({
-          where: { id: task.id },
-          data: {
-            title: dto.title?.trim(),
-            description: dto.description?.trim(),
-            status: dto.status,
-            priority: dto.priority,
-            dueDate: dto.dueDate ? new Date(dto.dueDate) : undefined,
-            startDate: dto.startDate ? new Date(dto.startDate) : undefined,
-            endDate: dto.endDate ? new Date(dto.endDate) : undefined,
-            isBlocked: dto.isBlocked,
-            internalApproval: dto.internalApproval,
-            clientApproval: dto.clientApproval,
-            isLodgement: dto.isLodgement,
-            isRecurring: dto.isRecurring,
-            ...(dto.recurrenceRule !== undefined
-              ? { recurrenceRule: dto.recurrenceRule as Prisma.InputJsonValue }
-              : {}),
-          },
-          include: taskReturnInclude,
-        });
+    } catch (error) {
+      console.error('[tasks.update] update failed', {
+        taskId: task.id,
+        actorId: actor.userId,
+        shouldSyncAssignees,
+        assigneeIds,
+        patch: dto,
+        baseUpdateData,
+        error,
+      });
+      throw error;
+    }
 
-    await this.createLog({
-      taskId: updated.id,
-      action: shouldSyncAssignees ? 'assign' : 'update',
-      performedBy: actor.userId,
-      changes: {
-        status: dto.status,
-        priority: dto.priority,
-        dueDate: dto.dueDate,
-        startDate: dto.startDate,
-        endDate: dto.endDate,
-        assignedTo: updated.assignedTo,
-        assigneeIds: this.assigneeUserIdsFromTask(updated),
-        isBlocked: dto.isBlocked,
-        internalApproval: dto.internalApproval,
-        clientApproval: dto.clientApproval,
-        isLodgement: dto.isLodgement,
-        isRecurring: dto.isRecurring,
-      },
-    });
+    try {
+      await this.createLog({
+        taskId: updated.id,
+        action: shouldSyncAssignees ? 'assign' : 'update',
+        performedBy: actor.userId,
+        changes: {
+          status: dto.status,
+          priority: dto.priority,
+          dueDate: dto.dueDate,
+          startDate: dto.startDate,
+          endDate: dto.endDate,
+          assignedTo: updated.assignedTo,
+          assigneeIds: this.assigneeUserIdsFromTask(updated),
+          isBlocked: dto.isBlocked,
+          internalApproval: dto.internalApproval,
+          clientApproval: dto.clientApproval,
+          isLodgement: dto.isLodgement,
+          isRecurring: dto.isRecurring,
+        },
+      });
+    } catch (error) {
+      console.error('[tasks.update] createLog failed', {
+        taskId: updated.id,
+        actorId: actor.userId,
+        patch: dto,
+        updatedAssignedTo: updated.assignedTo,
+        updatedAssigneeIds: this.assigneeUserIdsFromTask(updated),
+        error,
+      });
+      throw error;
+    }
 
     const recipients = this.assigneeUserIdsFromTask(updated);
-    await this.notifyUsers(
-      updated.status === TaskStatus.COMPLETED
-        ? 'task_completed'
-        : 'task_updated',
-      updated.status === TaskStatus.COMPLETED
-        ? 'Task completed'
-        : 'Task updated',
-      `${updated.title} was updated`,
-      updated.clientId,
-      recipients,
-      { taskId: updated.id, status: updated.status },
-      actor.userId,
-    );
+    try {
+      await this.notifyUsers(
+        updated.status === TaskStatus.COMPLETED
+          ? 'task_completed'
+          : 'task_updated',
+        updated.status === TaskStatus.COMPLETED
+          ? 'Task completed'
+          : 'Task updated',
+        `${updated.title} was updated`,
+        updated.clientId,
+        recipients,
+        { taskId: updated.id, status: updated.status },
+        actor.userId,
+      );
+    } catch (error) {
+      console.error('[tasks.update] notifyUsers failed', {
+        taskId: updated.id,
+        actorId: actor.userId,
+        recipients,
+        patch: dto,
+        error,
+      });
+      throw error;
+    }
 
     this.statsPulse(task.clientId);
     return updated;
