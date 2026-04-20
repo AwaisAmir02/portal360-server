@@ -327,18 +327,24 @@ export class EmailSyncService {
     const toLine = dto.to.join(', ');
     const ccLine = dto.cc?.join(', ') ?? '';
     const bccLine = dto.bcc?.join(', ') ?? '';
-    const raw = [
+    const headers = [
       `To: ${toLine}`,
       ccLine ? `Cc: ${ccLine}` : '',
       bccLine ? `Bcc: ${bccLine}` : '',
       `Subject: ${dto.subject}`,
       'MIME-Version: 1.0',
-      'Content-Type: text/html; charset=UTF-8',
-      '',
-      dto.bodyHtml ?? dto.bodyText ?? '',
-    ]
-      .filter((l, i) => i < 5 || l !== '')
-      .join('\r\n');
+    ].filter(Boolean);
+    const body = dto.bodyHtml ?? dto.bodyText ?? '';
+    const files = dto.attachmentFiles ?? [];
+    const raw =
+      files.length > 0
+        ? this.buildGmailMultipartMessage(headers, body, files)
+        : [
+            ...headers,
+            'Content-Type: text/html; charset=UTF-8',
+            '',
+            body,
+          ].join('\r\n');
 
     const encoded = Buffer.from(raw).toString('base64url');
     const res = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', {
@@ -365,6 +371,12 @@ export class EmailSyncService {
         toRecipients: dto.to.map((a) => ({ emailAddress: { address: a } })),
         ccRecipients: (dto.cc ?? []).map((a) => ({ emailAddress: { address: a } })),
         bccRecipients: (dto.bcc ?? []).map((a) => ({ emailAddress: { address: a } })),
+        attachments: (dto.attachmentFiles ?? []).map((file) => ({
+          '@odata.type': '#microsoft.graph.fileAttachment',
+          name: file.name,
+          contentType: file.contentType ?? 'application/octet-stream',
+          contentBytes: file.contentBase64,
+        })),
       },
       saveToSentItems: true,
     };
@@ -378,6 +390,39 @@ export class EmailSyncService {
     });
     if (!res.ok) throw new Error(`Outlook send failed: ${res.status}`);
     return { success: true };
+  }
+
+  private buildGmailMultipartMessage(
+    headers: string[],
+    bodyHtml: string,
+    files: Array<{ name: string; contentType?: string; contentBase64: string }>,
+  ): string {
+    const boundary = `portal360_${Date.now().toString(36)}`;
+    const parts = [
+      ...headers,
+      `Content-Type: multipart/mixed; boundary="${boundary}"`,
+      '',
+      `--${boundary}`,
+      'Content-Type: text/html; charset=UTF-8',
+      'Content-Transfer-Encoding: 7bit',
+      '',
+      bodyHtml,
+    ];
+
+    for (const file of files) {
+      const filename = file.name.replace(/"/g, '\\"');
+      parts.push(
+        `--${boundary}`,
+        `Content-Type: ${file.contentType ?? 'application/octet-stream'}; name="${filename}"`,
+        'Content-Transfer-Encoding: base64',
+        `Content-Disposition: attachment; filename="${filename}"`,
+        '',
+        file.contentBase64,
+      );
+    }
+
+    parts.push(`--${boundary}--`);
+    return parts.join('\r\n');
   }
 
   async handleWebhook(provider: string, body: unknown): Promise<{ received: boolean }> {

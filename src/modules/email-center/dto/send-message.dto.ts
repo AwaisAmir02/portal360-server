@@ -5,7 +5,24 @@ import {
   IsEmail,
   IsOptional,
   IsString,
+  ValidateNested,
 } from 'class-validator';
+import { Type } from 'class-transformer';
+
+class SendAttachmentDto {
+  @ApiProperty()
+  @IsString()
+  name!: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  contentType?: string;
+
+  @ApiProperty()
+  @IsString()
+  contentBase64!: string;
+}
 
 export class SendMessageDto {
   @ApiProperty()
@@ -63,4 +80,11 @@ export class SendMessageDto {
   @IsArray()
   @IsString({ each: true })
   attachmentUrls?: string[];
+
+  @ApiPropertyOptional({ type: [SendAttachmentDto], description: 'Files to attach' })
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => SendAttachmentDto)
+  attachmentFiles?: SendAttachmentDto[];
 }
