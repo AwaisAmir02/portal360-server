@@ -248,6 +248,21 @@ async function bootstrap() {
     res.status(200).json({ status: 'ok' }),
   );
 
+  /* ── Swagger must be mounted BEFORE listen so routes are registered ── */
+  if (shouldExposeSwaggerUi()) {
+    try {
+      await mountSwaggerDocumentation(app, boot, apiPublicUrl, PORT);
+    } catch (e: unknown) {
+      boot.warn(
+        `Swagger setup failed (${e instanceof Error ? e.message : String(e)}); API still running`,
+      );
+    }
+  } else {
+    boot.log(
+      'Swagger UI disabled (production default). Set ENABLE_SWAGGER_UI=true to enable.',
+    );
+  }
+
   logStartup('Binding HTTP server', {
     host: HOST,
     resolvedPort: PORT,
@@ -265,20 +280,6 @@ async function bootstrap() {
   boot.log(
     `Probes: GET / (OK), GET /health, GET /livez, GET /readyz (DB+Redis), API prefix: /api`,
   );
-
-  if (shouldExposeSwaggerUi()) {
-    try {
-      await mountSwaggerDocumentation(app, boot, apiPublicUrl, PORT);
-    } catch (e: unknown) {
-      boot.warn(
-        `Swagger setup failed (${e instanceof Error ? e.message : String(e)}); API still running`,
-      );
-    }
-  } else {
-    boot.log(
-      'Swagger UI disabled (production default). Set ENABLE_SWAGGER_UI=true to enable.',
-    );
-  }
 
   if (redisUrl && !redisDisabled) {
     void wsAdapter.connectToRedis(redisUrl).catch((e: unknown) => {
