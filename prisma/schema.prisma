@@ -175,33 +175,33 @@ enum TenantRoutingMode {
 
 /// Tenant / company. Created when a USER (owner) registers.
 model Client {
-  id           String   @id @default(cuid())
-  name         String
-  slug         String   @unique
-  industry     String?
-  companySize  String?
-  logo         String?
-  website      String?
-  stripeCustomerId String?
-  ownerId      String   @unique
-  owner        User     @relation("ClientOwner", fields: [ownerId], references: [id], onDelete: Cascade)
-  members      User[]   @relation("ClientMembers")
-  invites      TeamInvite[]
-  subscription Subscription?
-  cmsContents  CmsContent[]
-  usages       Usage[]
-  leads        CrmLead[]
-  crmContacts  CrmContact[]
-  worksheets   Worksheet[]
-  tasks        Task[]
-  notifications Notification[]
-  integrationConnections IntegrationConnection[]
-  syncedExternalRecords  SyncedExternalRecord[]
-  externalContactMappings ExternalContactMapping[]
-  communicationFolders   CommunicationFolder[]
-  communicationFiles     CommunicationFile[]
-  feedbacks              Feedback[]
-  tenantChatMessages     TenantChatMessage[]
+  id                        String                       @id @default(cuid())
+  name                      String
+  slug                      String                       @unique
+  industry                  String?
+  companySize               String?
+  logo                      String?
+  website                   String?
+  stripeCustomerId          String?
+  ownerId                   String                       @unique
+  owner                     User                         @relation("ClientOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  members                   User[]                       @relation("ClientMembers")
+  invites                   TeamInvite[]
+  subscription              Subscription?
+  cmsContents               CmsContent[]
+  usages                    Usage[]
+  leads                     CrmLead[]
+  crmContacts               CrmContact[]
+  worksheets                Worksheet[]
+  tasks                     Task[]
+  notifications             Notification[]
+  integrationConnections    IntegrationConnection[]
+  syncedExternalRecords     SyncedExternalRecord[]
+  externalContactMappings   ExternalContactMapping[]
+  communicationFolders      CommunicationFolder[]
+  communicationFiles        CommunicationFile[]
+  feedbacks                 Feedback[]
+  tenantChatMessages        TenantChatMessage[]
   crmCustomFieldDefinitions CrmCustomFieldDefinition[]
   crmCustomFieldValues      CrmCustomFieldValue[]
   crmV2Entities             CrmEntityV2[]
@@ -213,17 +213,25 @@ model Client {
   crmV2SavedFilters         CrmSavedFilterV2[]
   crmV2FieldPolicies        CrmFieldProtectionPolicyV2[]
   crmV2FieldRevealAudits    CrmFieldRevealAuditV2[]
-  portalCallLogs         PortalCallLog[]
-  checklistTemplates     ChecklistTemplate[]
-  taskTemplates          TaskTemplate[]
-  meetings               Meeting[]
-  reminders              Reminder[]
-  storedAssets           StoredAsset[]
-  workflowAutomations    WorkflowAutomation[]
-  workflowAutomationRuns WorkflowAutomationRun[]
-  tenantDeployment       TenantDeployment?
-  createdAt              DateTime @default(now())
-  updatedAt              DateTime @updatedAt
+  portalCallLogs            PortalCallLog[]
+  checklistTemplates        ChecklistTemplate[]
+  taskTemplates             TaskTemplate[]
+  meetings                  Meeting[]
+  reminders                 Reminder[]
+  storedAssets              StoredAsset[]
+  workflowAutomations       WorkflowAutomation[]
+  workflowAutomationRuns    WorkflowAutomationRun[]
+  tenantDeployment          TenantDeployment?
+  emailAccounts             EmailAccount[]
+  emailMessages             EmailMessage[]
+  emailThreads              EmailThread[]
+  emailTags                 EmailTag[]
+  sharedMailboxes           SharedMailbox[]
+  emailDrafts               EmailDraft[]
+  emailTemplates            EmailTemplate[]
+  emailRules                EmailRule[]
+  createdAt                 DateTime                     @default(now())
+  updatedAt                 DateTime                     @updatedAt
 }
 
 /// Master routing table (always on shared `DATABASE_URL`). Maps `clientId` → shared vs dedicated PostgreSQL.
@@ -242,61 +250,69 @@ model TenantDeployment {
 }
 
 model User {
-  id               String    @id @default(cuid())
-  email            String    @unique
-  passwordHash     String
-  firstName        String?
-  lastName         String?
-  fullName         String?
-  profileImage     String?
-  phone            String?
-  dateOfBirth      DateTime?
-  companySize      String?
-  designation      String?
-  country          String?
-  timezone         String?
-  profileCompleted Boolean   @default(false)
-  isActive         Boolean   @default(true)
-  role             UserRole
+  id                         String                      @id @default(cuid())
+  email                      String                      @unique
+  passwordHash               String
+  firstName                  String?
+  lastName                   String?
+  fullName                   String?
+  profileImage               String?
+  phone                      String?
+  dateOfBirth                DateTime?
+  companySize                String?
+  designation                String?
+  country                    String?
+  timezone                   String?
+  profileCompleted           Boolean                     @default(false)
+  isActive                   Boolean                     @default(true)
+  role                       UserRole
   /// Set for tenant members with role CLIENT: internal staff vs external client portal (legacy-style split).
-  memberKind       TenantMemberKind?
+  memberKind                 TenantMemberKind?
   /// Tenant membership (null for platform ADMIN only)
-  clientId         String?
-  client           Client?   @relation("ClientMembers", fields: [clientId], references: [id], onDelete: Cascade)
-  ownedClient      Client?   @relation("ClientOwner")
-  invitesSent      TeamInvite[] @relation("InviteInviter")
-  worksheets       Worksheet[]  @relation("WorksheetCreator")
-  tasksCreated     Task[]       @relation("TaskCreator")
-  tasksAssigned    Task[]       @relation("TaskAssignee")
-  taskMultiAssignees TaskAssignee[] @relation("TaskMultiAssignee")
-  subtaskAssignees TaskSubtaskAssignee[] @relation("TaskSubtaskAssigneeUser")
-  taskComments     Comment[]
-  taskAttachments  Attachment[]
-  notifications    Notification[]
-  refreshTokens    RefreshToken[]
-  otpCodes         OTP[]
-  twoFactorSecret  TwoFactorSecret?
-  integrationConnections IntegrationConnection[] @relation("IntegrationConnector")
-  foldersCreated     CommunicationFolder[]       @relation("FolderCreator")
-  folderMemberships  CommunicationFolderMember[] @relation("FolderMemberUser")
-  communicationFiles CommunicationFile[]       @relation("CommunicationFileUploader")
-  feedbacks          Feedback[]
-  tenantChatMessages TenantChatMessage[]
-  crmV2EntitiesCreated       CrmEntityV2[] @relation("CrmV2EntityCreator")
-  crmV2ContactsCreated       CrmContactV2[] @relation("CrmV2ContactCreator")
-  crmV2ActivitiesCreated     CrmActivityV2[] @relation("CrmV2ActivityCreator")
+  clientId                   String?
+  client                     Client?                     @relation("ClientMembers", fields: [clientId], references: [id], onDelete: Cascade)
+  ownedClient                Client?                     @relation("ClientOwner")
+  invitesSent                TeamInvite[]                @relation("InviteInviter")
+  worksheets                 Worksheet[]                 @relation("WorksheetCreator")
+  tasksCreated               Task[]                      @relation("TaskCreator")
+  tasksAssigned              Task[]                      @relation("TaskAssignee")
+  taskMultiAssignees         TaskAssignee[]              @relation("TaskMultiAssignee")
+  subtaskAssignees           TaskSubtaskAssignee[]       @relation("TaskSubtaskAssigneeUser")
+  taskComments               Comment[]
+  taskAttachments            Attachment[]
+  notifications              Notification[]
+  refreshTokens              RefreshToken[]
+  otpCodes                   OTP[]
+  twoFactorSecret            TwoFactorSecret?
+  integrationConnections     IntegrationConnection[]     @relation("IntegrationConnector")
+  foldersCreated             CommunicationFolder[]       @relation("FolderCreator")
+  folderMemberships          CommunicationFolderMember[] @relation("FolderMemberUser")
+  communicationFiles         CommunicationFile[]         @relation("CommunicationFileUploader")
+  feedbacks                  Feedback[]
+  tenantChatMessages         TenantChatMessage[]
+  crmV2EntitiesCreated       CrmEntityV2[]               @relation("CrmV2EntityCreator")
+  crmV2ContactsCreated       CrmContactV2[]              @relation("CrmV2ContactCreator")
+  crmV2ActivitiesCreated     CrmActivityV2[]             @relation("CrmV2ActivityCreator")
   crmV2FieldRevealAudits     CrmFieldRevealAuditV2[]
   portalCallLogs             PortalCallLog[]
   userPersonalFolders        UserPersonalFolder[]
   userPersonalFiles          UserPersonalFile[]
-  checklistTemplatesCreated  ChecklistTemplate[] @relation("ChecklistTemplateCreator")
-  taskTemplatesCreated       TaskTemplate[] @relation("TaskTemplateCreator")
+  checklistTemplatesCreated  ChecklistTemplate[]         @relation("ChecklistTemplateCreator")
+  taskTemplatesCreated       TaskTemplate[]              @relation("TaskTemplateCreator")
   reminders                  Reminder[]
-  storedAssets               StoredAsset[] @relation("StoredAssetOwner")
-  createdWorkflowAutomations WorkflowAutomation[] @relation("WorkflowAutomationCreator")
-  workflowAutomationRuns     WorkflowAutomationRun[] @relation("WorkflowAutomationRunStarter")
-  createdAt        DateTime  @default(now())
-  updatedAt        DateTime  @updatedAt
+  storedAssets               StoredAsset[]               @relation("StoredAssetOwner")
+  createdWorkflowAutomations WorkflowAutomation[]        @relation("WorkflowAutomationCreator")
+  workflowAutomationRuns     WorkflowAutomationRun[]     @relation("WorkflowAutomationRunStarter")
+  emailAccounts              EmailAccount[]              @relation("EmailAccountOwner")
+  emailAssignments           EmailMessage[]              @relation("EmailAssignee")
+  emailDrafts                EmailDraft[]                @relation("EmailDraftAuthor")
+  emailSignatures            EmailSignature[]            @relation("EmailSignatureOwner")
+  emailTemplatesCreated      EmailTemplate[]             @relation("EmailTemplateCreator")
+  emailRulesCreated          EmailRule[]                 @relation("EmailRuleCreator")
+  sharedMailboxesCreated     SharedMailbox[]             @relation("SharedMailboxCreator")
+  sharedMailboxMemberships   SharedMailboxMember[]       @relation("SharedMailboxMembership")
+  createdAt                  DateTime                    @default(now())
+  updatedAt                  DateTime                    @updatedAt
 
   @@index([clientId])
   @@index([email])
@@ -304,21 +320,21 @@ model User {
 
 /// Personal workspace folders (sidebar File Center) — per-user tree, not client CommunicationFolder.
 model UserPersonalFolder {
-  id         String   @id @default(cuid())
+  id         String               @id @default(cuid())
   userId     String
-  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user       User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
   parentId   String?
   parent     UserPersonalFolder?  @relation("UserPersonalFolderTree", fields: [parentId], references: [id], onDelete: Cascade)
-  children   UserPersonalFolder[]   @relation("UserPersonalFolderTree")
+  children   UserPersonalFolder[] @relation("UserPersonalFolderTree")
   name       String
   /// UI accent: slate | orange | red | amber | emerald | violet
-  colorKey   String   @default("slate")
-  tags       String[] @default([])
-  isFavorite Boolean  @default(false)
-  sortOrder  Int      @default(0)
+  colorKey   String               @default("slate")
+  tags       String[]             @default([])
+  isFavorite Boolean              @default(false)
+  sortOrder  Int                  @default(0)
   files      UserPersonalFile[]
-  createdAt  DateTime @default(now())
-  updatedAt  DateTime @updatedAt
+  createdAt  DateTime             @default(now())
+  updatedAt  DateTime             @updatedAt
 
   @@index([userId])
   @@index([userId, parentId])
@@ -366,24 +382,24 @@ model StoredAsset {
 
 /// OAuth connection for Xero / MYOB / QuickBooks — tokens stored encrypted at rest.
 model IntegrationConnection {
-  id                 String              @id @default(cuid())
-  clientId           String
-  client             Client              @relation(fields: [clientId], references: [id], onDelete: Cascade)
-  provider           IntegrationProvider
-  connectedByUserId  String?
-  connectedBy        User?               @relation("IntegrationConnector", fields: [connectedByUserId], references: [id], onDelete: SetNull)
-  status             String              @default("connected")
-  externalOrgId      String?
-  externalOrgName    String?
-  accessTokenEnc     String
-  refreshTokenEnc    String?
-  tokenExpiresAt     DateTime?
+  id                String              @id @default(cuid())
+  clientId          String
+  client            Client              @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  provider          IntegrationProvider
+  connectedByUserId String?
+  connectedBy       User?               @relation("IntegrationConnector", fields: [connectedByUserId], references: [id], onDelete: SetNull)
+  status            String              @default("connected")
+  externalOrgId     String?
+  externalOrgName   String?
+  accessTokenEnc    String
+  refreshTokenEnc   String?
+  tokenExpiresAt    DateTime?
   /// Integration runtime contract (syncPolicy/checkpoints/syncSummary) for phase-safe upgrades.
-  metadata           Json?
-  lastSyncAt         DateTime?
-  lastSyncError      String?
-  createdAt          DateTime            @default(now())
-  updatedAt          DateTime            @updatedAt
+  metadata          Json?
+  lastSyncAt        DateTime?
+  lastSyncError     String?
+  createdAt         DateTime            @default(now())
+  updatedAt         DateTime            @updatedAt
 
   @@unique([clientId, provider])
   @@index([provider])
@@ -409,59 +425,59 @@ model SyncedExternalRecord {
 
 /// Maps a synced external contact row to an internal CRM lead (Portal360 “client entity” for sales).
 model ExternalContactMapping {
-  id              String                  @id @default(cuid())
+  id              String                @id @default(cuid())
   clientId        String
-  client          Client                  @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  client          Client                @relation(fields: [clientId], references: [id], onDelete: Cascade)
   provider        IntegrationProvider
   resourceType    String
   externalId      String
-  status          ExternalMappingStatus   @default(PENDING)
+  status          ExternalMappingStatus @default(PENDING)
   crmLeadId       String?
-  crmLead         CrmLead?                @relation(fields: [crmLeadId], references: [id], onDelete: SetNull)
+  crmLead         CrmLead?              @relation(fields: [crmLeadId], references: [id], onDelete: SetNull)
   notes           String?
   createdByUserId String?
-  createdAt       DateTime                @default(now())
-  updatedAt       DateTime                @updatedAt
+  createdAt       DateTime              @default(now())
+  updatedAt       DateTime              @updatedAt
 
   @@unique([clientId, provider, resourceType, externalId])
   @@index([clientId, provider, status])
 }
 
 model TeamInvite {
-  id          String   @id @default(cuid())
+  id          String           @id @default(cuid())
   email       String
   clientId    String
-  client      Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  client      Client           @relation(fields: [clientId], references: [id], onDelete: Cascade)
   invitedById String?
-  invitedBy   User?    @relation("InviteInviter", fields: [invitedById], references: [id], onDelete: SetNull)
+  invitedBy   User?            @relation("InviteInviter", fields: [invitedById], references: [id], onDelete: SetNull)
   memberKind  TenantMemberKind @default(STAFF)
-  token       String   @unique @default(cuid())
+  token       String           @unique @default(cuid())
   expiresAt   DateTime
-  createdAt   DateTime @default(now())
+  createdAt   DateTime         @default(now())
 
   @@unique([clientId, email])
   @@index([token])
 }
 
 model Plan {
-  id              String         @id @default(cuid())
-  code            String         @unique
-  name            String
-  description     String?
-  monthlyPrice    Int            @default(0)
-  annualPrice     Int            @default(0)
-  launchPriceMonthly Int         @default(0)
-  launchPriceAnnual  Int         @default(0)
-  discountPercentage Int         @default(0)
-  limits          Json?
-  featuresJson    Json?
-  priceCents      Int            @default(0)
-  billingInterval String         @default("monthly")
-  features        PlanFeature[]
-  subscriptions   Subscription[]
-  addons          AddOn[]
-  createdAt       DateTime       @default(now())
-  updatedAt       DateTime       @updatedAt
+  id                 String         @id @default(cuid())
+  code               String         @unique
+  name               String
+  description        String?
+  monthlyPrice       Int            @default(0)
+  annualPrice        Int            @default(0)
+  launchPriceMonthly Int            @default(0)
+  launchPriceAnnual  Int            @default(0)
+  discountPercentage Int            @default(0)
+  limits             Json?
+  featuresJson       Json?
+  priceCents         Int            @default(0)
+  billingInterval    String         @default("monthly")
+  features           PlanFeature[]
+  subscriptions      Subscription[]
+  addons             AddOn[]
+  createdAt          DateTime       @default(now())
+  updatedAt          DateTime       @updatedAt
 }
 
 model PlanFeature {
@@ -475,41 +491,41 @@ model PlanFeature {
 }
 
 model Subscription {
-  id                 String             @id @default(cuid())
-  clientId           String             @unique
-  client             Client             @relation(fields: [clientId], references: [id], onDelete: Cascade)
-  planId             String
-  plan               Plan               @relation(fields: [planId], references: [id])
+  id                   String              @id @default(cuid())
+  clientId             String              @unique
+  client               Client              @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  planId               String
+  plan                 Plan                @relation(fields: [planId], references: [id])
   stripeSubscriptionId String?
-  stripePriceId      String?
-  addOns             SubscriptionAddOn[]
-  billingCycle       BillingCycle       @default(MONTHLY)
-  status             SubscriptionStatus @default(TRIALING)
-  startDate          DateTime           @default(now())
-  endDate            DateTime
-  currentPeriodStart DateTime
-  currentPeriodEnd   DateTime
-  cancelAtPeriodEnd  Boolean            @default(false)
-  createdAt          DateTime           @default(now())
-  updatedAt          DateTime           @updatedAt
+  stripePriceId        String?
+  addOns               SubscriptionAddOn[]
+  billingCycle         BillingCycle        @default(MONTHLY)
+  status               SubscriptionStatus  @default(TRIALING)
+  startDate            DateTime            @default(now())
+  endDate              DateTime
+  currentPeriodStart   DateTime
+  currentPeriodEnd     DateTime
+  cancelAtPeriodEnd    Boolean             @default(false)
+  createdAt            DateTime            @default(now())
+  updatedAt            DateTime            @updatedAt
 
   @@index([status, endDate])
 }
 
 model AddOn {
-  id        String   @id @default(cuid())
-  code      String   @unique
-  name      String   @unique
-  price     Int
-  unit      String
-  description String?
-  isActive  Boolean  @default(true)
-  metadata  Json?
-  planId    String?
-  plan      Plan?    @relation(fields: [planId], references: [id], onDelete: SetNull)
+  id            String              @id @default(cuid())
+  code          String              @unique
+  name          String              @unique
+  price         Int
+  unit          String
+  description   String?
+  isActive      Boolean             @default(true)
+  metadata      Json?
+  planId        String?
+  plan          Plan?               @relation(fields: [planId], references: [id], onDelete: SetNull)
   subscriptions SubscriptionAddOn[]
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  createdAt     DateTime            @default(now())
+  updatedAt     DateTime            @updatedAt
 }
 
 model SubscriptionAddOn {
@@ -541,87 +557,87 @@ model Usage {
 }
 
 model CrmLead {
-  id        String   @id @default(cuid())
-  clientId  String
-  client    Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
-  title     String
-  status    CrmLeadStatus @default(NEW)
+  id                      String                   @id @default(cuid())
+  clientId                String
+  client                  Client                   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  title                   String
+  status                  CrmLeadStatus            @default(NEW)
   /// Order within a Kanban column (same status).
-  boardPosition Int @default(0)
+  boardPosition           Int                      @default(0)
   /// When true, treated as a draft in multi-step flows.
-  isDraft   Boolean @default(false)
+  isDraft                 Boolean                  @default(false)
   /// Optional parent lead for hierarchy (e.g. child entities under a group).
-  parentLeadId String?
-  parentLead   CrmLead? @relation("CrmLeadParent", fields: [parentLeadId], references: [id])
-  childLeads   CrmLead[] @relation("CrmLeadParent")
-  firstName  String?
-  lastName   String?
-  email      String?
-  phone      String?
-  companyName String?
-  source     String?
-  notes      String?
-  assignedToUserId String?
-  industry   String?
-  leadScore  Int?
-  tags       Json?
-  nextFollowUpAt  DateTime?
-  lastContactedAt DateTime?
-  statusHistory     Json?
+  parentLeadId            String?
+  parentLead              CrmLead?                 @relation("CrmLeadParent", fields: [parentLeadId], references: [id])
+  childLeads              CrmLead[]                @relation("CrmLeadParent")
+  firstName               String?
+  lastName                String?
+  email                   String?
+  phone                   String?
+  companyName             String?
+  source                  String?
+  notes                   String?
+  assignedToUserId        String?
+  industry                String?
+  leadScore               Int?
+  tags                    Json?
+  nextFollowUpAt          DateTime?
+  lastContactedAt         DateTime?
+  statusHistory           Json?
   /// Structured client/entity wizard payload (ABN, addresses, bank, custom fields, etc.).
-  extendedProfile   Json?
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  extendedProfile         Json?
+  createdAt               DateTime                 @default(now())
+  updatedAt               DateTime                 @updatedAt
+  externalContactMappings ExternalContactMapping[]
+  contacts                CrmContact[]
+  customFieldValues       CrmCustomFieldValue[]
 
   @@index([clientId])
   @@index([email])
   @@index([clientId, status])
   @@index([clientId, status, boardPosition])
-  externalContactMappings ExternalContactMapping[]
-  contacts CrmContact[]
-  customFieldValues CrmCustomFieldValue[]
 }
 
 /// CRM person (not the same as workspace User). Optional link to a deal/lead.
 model CrmContact {
-  id          String   @id @default(cuid())
-  clientId    String
-  client      Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
-  firstName   String?
-  lastName    String?
-  email       String?
-  phone       String?
-  jobTitle    String?
-  companyName String?
-  crmLeadId   String?
-  crmLead     CrmLead? @relation(fields: [crmLeadId], references: [id], onDelete: SetNull)
-  notes       String?
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  id                String                @id @default(cuid())
+  clientId          String
+  client            Client                @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  firstName         String?
+  lastName          String?
+  email             String?
+  phone             String?
+  jobTitle          String?
+  companyName       String?
+  crmLeadId         String?
+  crmLead           CrmLead?              @relation(fields: [crmLeadId], references: [id], onDelete: SetNull)
+  notes             String?
+  createdAt         DateTime              @default(now())
+  updatedAt         DateTime              @updatedAt
+  customFieldValues CrmCustomFieldValue[]
 
   @@index([clientId])
   @@index([email])
   @@index([crmLeadId])
-  customFieldValues CrmCustomFieldValue[]
 }
 
 /// Per-tenant CRM custom field definition (e.g. \"Industry segment\", \"Group\", etc.).
 model CrmCustomFieldDefinition {
-  id          String                    @id @default(cuid())
-  clientId    String
-  client      Client                    @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  id           String                     @id @default(cuid())
+  clientId     String
+  client       Client                     @relation(fields: [clientId], references: [id], onDelete: Cascade)
   resourceType CrmCustomFieldResourceType
   /// Stable key used in APIs and expressions; unique per client + resourceType.
-  name        String
+  name         String
   /// Human-friendly label shown in UI.
-  label       String
-  type        CrmCustomFieldType
+  label        String
+  type         CrmCustomFieldType
   /// Optional configuration (e.g. dropdown options, validation rules).
-  options     Json?
-  isActive    Boolean                   @default(true)
-  createdAt   DateTime                  @default(now())
-  updatedAt   DateTime                  @updatedAt
-  values      CrmCustomFieldValue[]
+  options      Json?
+  isActive     Boolean                    @default(true)
+  createdAt    DateTime                   @default(now())
+  updatedAt    DateTime                   @updatedAt
+  values       CrmCustomFieldValue[]
 
   @@unique([clientId, resourceType, name])
   @@index([clientId, resourceType])
@@ -629,23 +645,23 @@ model CrmCustomFieldDefinition {
 
 /// Concrete value for a custom field, attached to one CRM record (lead/contact/client).
 model CrmCustomFieldValue {
-  id        String   @id @default(cuid())
-  clientId  String
-  client    Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
-  fieldId   String
-  field     CrmCustomFieldDefinition @relation(fields: [fieldId], references: [id], onDelete: Cascade)
+  id             String                   @id @default(cuid())
+  clientId       String
+  client         Client                   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  fieldId        String
+  field          CrmCustomFieldDefinition @relation(fields: [fieldId], references: [id], onDelete: Cascade)
   /// Only one of these resource foreign keys should be set for a given row.
-  leadId    String?
-  lead      CrmLead? @relation(fields: [leadId], references: [id], onDelete: Cascade)
-  contactId String?
-  contact   CrmContact? @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  leadId         String?
+  lead           CrmLead?                 @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  contactId      String?
+  contact        CrmContact?              @relation(fields: [contactId], references: [id], onDelete: Cascade)
   /// Reserved for future entity/client-level attachment.
   clientEntityId String?
   valueString    String?
   valueNumber    Float?
   valueBoolean   Boolean?
-  createdAt      DateTime @default(now())
-  updatedAt      DateTime @updatedAt
+  createdAt      DateTime                 @default(now())
+  updatedAt      DateTime                 @updatedAt
 
   @@index([clientId, fieldId])
   @@index([leadId])
@@ -654,20 +670,21 @@ model CrmCustomFieldValue {
 
 /// Shared workspace folder (communication center — legacy “folder share”).
 model CommunicationFolder {
-  id          String   @id @default(cuid())
+  id          String                      @id @default(cuid())
   clientId    String
-  client      Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  client      Client                      @relation(fields: [clientId], references: [id], onDelete: Cascade)
   crmEntityId String?
-  crmEntity   CrmEntityV2? @relation(fields: [crmEntityId], references: [id], onDelete: SetNull)
+  crmEntity   CrmEntityV2?                @relation(fields: [crmEntityId], references: [id], onDelete: SetNull)
   name        String
   description String?
   createdById String
-  creator     User     @relation("FolderCreator", fields: [createdById], references: [id], onDelete: Cascade)
-  isActive    Boolean  @default(true)
+  creator     User                        @relation("FolderCreator", fields: [createdById], references: [id], onDelete: Cascade)
+  isActive    Boolean                     @default(true)
+  isSystemLocked Boolean                  @default(false)
   members     CommunicationFolderMember[]
   files       CommunicationFile[]
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  createdAt   DateTime                    @default(now())
+  updatedAt   DateTime                    @updatedAt
 
   @@index([clientId])
   @@index([clientId, crmEntityId])
@@ -686,21 +703,21 @@ model CommunicationFolderMember {
 }
 
 model CommunicationFile {
-  id          String              @id @default(cuid())
-  clientId    String
-  client      Client              @relation(fields: [clientId], references: [id], onDelete: Cascade)
-  crmEntityId String?
-  crmEntity   CrmEntityV2?        @relation(fields: [crmEntityId], references: [id], onDelete: SetNull)
-  folderId    String
-  folder      CommunicationFolder @relation(fields: [folderId], references: [id], onDelete: Cascade)
-  fileName    String
-  fileUrl     String
-  mimeType    String?
-  sizeBytes   Int?
+  id           String              @id @default(cuid())
+  clientId     String
+  client       Client              @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  crmEntityId  String?
+  crmEntity    CrmEntityV2?        @relation(fields: [crmEntityId], references: [id], onDelete: SetNull)
+  folderId     String
+  folder       CommunicationFolder @relation(fields: [folderId], references: [id], onDelete: Cascade)
+  fileName     String
+  fileUrl      String
+  mimeType     String?
+  sizeBytes    Int?
   uploadedById String
-  uploader    User                @relation("CommunicationFileUploader", fields: [uploadedById], references: [id], onDelete: Cascade)
-  createdAt   DateTime            @default(now())
-  updatedAt   DateTime            @updatedAt
+  uploader     User                @relation("CommunicationFileUploader", fields: [uploadedById], references: [id], onDelete: Cascade)
+  createdAt    DateTime            @default(now())
+  updatedAt    DateTime            @updatedAt
 
   @@index([clientId, folderId])
   @@index([clientId, crmEntityId, createdAt])
@@ -708,42 +725,42 @@ model CommunicationFile {
 }
 
 model RefreshToken {
-  id        String   @id @default(cuid())
+  id        String    @id @default(cuid())
   userId    String
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   tokenHash String
   expiresAt DateTime
   revokedAt DateTime?
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
 
   @@index([userId])
 }
 
 model OTP {
-  id         String   @id @default(cuid())
+  id         String    @id @default(cuid())
   userId     String?
-  user       User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  user       User?     @relation(fields: [userId], references: [id], onDelete: SetNull)
   email      String
   codeHash   String
   purpose    String
   expiresAt  DateTime
   consumedAt DateTime?
-  createdAt  DateTime @default(now())
+  createdAt  DateTime  @default(now())
 
   @@index([email, purpose])
 }
 
 model TwoFactorSecret {
-  id           String   @id @default(cuid())
-  userId       String   @unique
-  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  secret       String
-  isEnabled    Boolean  @default(false)
-  backupCodes  Json?
-  verifiedAt   DateTime?
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  id          String    @id @default(cuid())
+  userId      String    @unique
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  secret      String
+  isEnabled   Boolean   @default(false)
+  backupCodes Json?
+  verifiedAt  DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
 }
 
 model CmsContent {
@@ -761,55 +778,55 @@ model CmsContent {
 }
 
 model Worksheet {
-  id          String   @id @default(cuid())
+  id          String    @id @default(cuid())
   name        String
   description String?
   clientId    String
-  client      Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  client      Client    @relation(fields: [clientId], references: [id], onDelete: Cascade)
   createdBy   String
-  creator     User     @relation("WorksheetCreator", fields: [createdBy], references: [id], onDelete: Cascade)
+  creator     User      @relation("WorksheetCreator", fields: [createdBy], references: [id], onDelete: Cascade)
   tasks       Task[]
-  isDeleted   Boolean  @default(false)
+  isDeleted   Boolean   @default(false)
   deletedAt   DateTime?
   deletedBy   String?
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
 
   @@index([clientId])
   @@index([createdBy])
 }
 
 model Task {
-  id                 String       @id @default(cuid())
+  id                 String          @id @default(cuid())
   title              String
   description        String?
-  status             TaskStatus   @default(TODO)
-  priority           TaskPriority @default(MEDIUM)
+  status             TaskStatus      @default(TODO)
+  priority           TaskPriority    @default(MEDIUM)
   dueDate            DateTime?
   startDate          DateTime?
   endDate            DateTime?
   assignedTo         String?
   assignedBy         String?
-  assignee           User?        @relation("TaskAssignee", fields: [assignedTo], references: [id], onDelete: SetNull)
+  assignee           User?           @relation("TaskAssignee", fields: [assignedTo], references: [id], onDelete: SetNull)
   assignees          TaskAssignee[]
   worksheetId        String
-  worksheet          Worksheet    @relation(fields: [worksheetId], references: [id], onDelete: Cascade)
+  worksheet          Worksheet       @relation(fields: [worksheetId], references: [id], onDelete: Cascade)
   createdBy          String
-  creator            User         @relation("TaskCreator", fields: [createdBy], references: [id], onDelete: Cascade)
+  creator            User            @relation("TaskCreator", fields: [createdBy], references: [id], onDelete: Cascade)
   clientId           String
-  client             Client       @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  client             Client          @relation(fields: [clientId], references: [id], onDelete: Cascade)
   internalApproval   Boolean?
   clientApproval     Boolean?
-  timeTrackedSeconds Int          @default(0)
+  timeTrackedSeconds Int             @default(0)
   timerStartedAt     DateTime?
   timerStartedBy     String?
-  isBlocked          Boolean      @default(false)
+  isBlocked          Boolean         @default(false)
   /// Tax / lodgement style task (legacy `isLodgement`).
-  isLodgement        Boolean      @default(false)
+  isLodgement        Boolean         @default(false)
   /// When true, `recurrenceRule` may include `frequency`, `remaining`, `lastRecurredAt` (see `RecurringTasksJob`).
-  isRecurring        Boolean      @default(false)
+  isRecurring        Boolean         @default(false)
   recurrenceRule     Json?
-  isDeleted          Boolean      @default(false)
+  isDeleted          Boolean         @default(false)
   deletedAt          DateTime?
   deletedBy          String?
   subtasks           TaskSubtask[]
@@ -818,8 +835,8 @@ model Task {
   checklistItems     ChecklistItem[]
   logs               TaskLog[]
   timeEntries        TaskTimeEntry[]
-  createdAt          DateTime     @default(now())
-  updatedAt          DateTime     @updatedAt
+  createdAt          DateTime        @default(now())
+  updatedAt          DateTime        @updatedAt
 
   @@index([clientId, status])
   @@index([worksheetId])
@@ -838,20 +855,20 @@ model TaskAssignee {
 }
 
 model TaskSubtask {
-  id         String       @id @default(cuid())
+  id         String                @id @default(cuid())
   taskId     String
-  task       Task         @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  task       Task                  @relation(fields: [taskId], references: [id], onDelete: Cascade)
   title      String
   dueDate    DateTime?
-  priority   TaskPriority @default(MEDIUM)
-  isComplete Boolean      @default(false)
-  orderIndex Int          @default(0)
-  isDeleted  Boolean      @default(false)
+  priority   TaskPriority          @default(MEDIUM)
+  isComplete Boolean               @default(false)
+  orderIndex Int                   @default(0)
+  isDeleted  Boolean               @default(false)
   deletedAt  DateTime?
   deletedBy  String?
   assignees  TaskSubtaskAssignee[]
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  createdAt  DateTime              @default(now())
+  updatedAt  DateTime              @updatedAt
 
   @@index([taskId])
 }
@@ -861,7 +878,7 @@ model TaskSubtaskAssignee {
   subtask   TaskSubtask @relation(fields: [subtaskId], references: [id], onDelete: Cascade)
   userId    String
   user      User        @relation("TaskSubtaskAssigneeUser", fields: [userId], references: [id], onDelete: Cascade)
-  createdAt DateTime  @default(now())
+  createdAt DateTime    @default(now())
 
   @@id([subtaskId, userId])
   @@index([userId])
@@ -894,17 +911,17 @@ model ChecklistItem {
 
 /// Reusable checklist line lists for tasks (managed in Settings → Tasks).
 model ChecklistTemplate {
-  id        String   @id @default(cuid())
-  clientId  String
-  client    Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
-  name      String
+  id            String         @id @default(cuid())
+  clientId      String
+  client        Client         @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  name          String
   /// JSON array of strings (checklist lines).
-  items     Json
-  createdBy String
-  creator   User     @relation("ChecklistTemplateCreator", fields: [createdBy], references: [id], onDelete: Cascade)
+  items         Json
+  createdBy     String
+  creator       User           @relation("ChecklistTemplateCreator", fields: [createdBy], references: [id], onDelete: Cascade)
   taskTemplates TaskTemplate[]
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
 
   @@index([clientId])
 }
@@ -945,18 +962,18 @@ model Attachment {
 }
 
 model Notification {
-  id        String   @id @default(cuid())
+  id        String    @id @default(cuid())
   clientId  String?
-  client    Client?  @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  client    Client?   @relation(fields: [clientId], references: [id], onDelete: Cascade)
   userId    String?
-  user      User?    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user      User?     @relation(fields: [userId], references: [id], onDelete: Cascade)
   event     String
   title     String
   body      String
-  type      String   @default("system")
+  type      String    @default("system")
   meta      Json?
   readAt    DateTime?
-  createdAt DateTime @default(now())
+  createdAt DateTime  @default(now())
 
   @@index([clientId, createdAt])
   @@index([userId, createdAt])
@@ -964,30 +981,30 @@ model Notification {
 
 model TaskLog {
   id          String   @id @default(cuid())
-  taskId       String
-  task         Task     @relation(fields: [taskId], references: [id], onDelete: Cascade)
-  action       String
-  performedBy  String
-  notes        String?
-  changes      Json?
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  taskId      String
+  task        Task     @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  action      String
+  performedBy String
+  notes       String?
+  changes     Json?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
 
   @@index([taskId, createdAt])
 }
 
 model TaskTimeEntry {
-  id              String   @id @default(cuid())
+  id              String    @id @default(cuid())
   taskId          String
-  task            Task     @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  task            Task      @relation(fields: [taskId], references: [id], onDelete: Cascade)
   userId          String
   startTime       DateTime
   endTime         DateTime?
-  durationSeconds Int      @default(0)
+  durationSeconds Int       @default(0)
   notes           String?
-  isManualEntry   Boolean  @default(false)
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
+  isManualEntry   Boolean   @default(false)
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
 
   @@index([taskId, startTime])
   @@index([userId, startTime])
@@ -1012,32 +1029,32 @@ model Feedback {
 
 /// Tenant-wide chat history (roomKey default `general`; realtime still via Socket.IO `/chat`).
 model TenantChatMessage {
-  id        String   @id @default(cuid())
+  id        String     @id @default(cuid())
   clientId  String
-  client    Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  client    Client     @relation(fields: [clientId], references: [id], onDelete: Cascade)
   userId    String
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  roomKey   String   @default("general")
+  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  roomKey   String     @default("general")
   body      String
-  createdAt DateTime @default(now())
+  createdAt DateTime   @default(now())
   reminders Reminder[]
 
   @@index([clientId, roomKey, createdAt])
 }
 
 model CrmEntityV2 {
-  id                    String            @id @default(cuid())
+  id                    String                  @id @default(cuid())
   clientId              String
-  client                Client            @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  client                Client                  @relation(fields: [clientId], references: [id], onDelete: Cascade)
   entityName            String
   tradingName           String?
   entityType            CrmEntityTypeV2
   companyCategory       String?
   email                 String?
   phone                 String?
-  currency              String            @default("AUD")
+  currency              String                  @default("AUD")
   description           String?
-  status                CrmEntityStatusV2 @default(ACTIVE)
+  status                CrmEntityStatusV2       @default(ACTIVE)
   abn                   String?
   acn                   String?
   tfn                   String?
@@ -1047,25 +1064,25 @@ model CrmEntityV2 {
   suburb                String?
   state                 String?
   postcode              String?
-  country               String            @default("Australia")
+  country               String                  @default("Australia")
   financialYearStart    DateTime?
   financialYearEnd      DateTime?
-  financialYearType     String?           @default("Standard (1 Jul – 30 Jun)")
+  financialYearType     String?                 @default("Standard (1 Jul – 30 Jun)")
   bankName              String?
   accountName           String?
   bsb                   String?
   accountNumber         String?
-  basEnabled            Boolean           @default(false)
+  basEnabled            Boolean                 @default(false)
   basFrequency          CrmBasFrequencyV2?
   basRegistrationDate   DateTime?
   asicRegistrationDate  DateTime?
   asicLastRenewalDate   DateTime?
   asicNextRenewalDate   DateTime?
   asicRenewalDate       DateTime?
-  payrollEnabled        Boolean           @default(false)
+  payrollEnabled        Boolean                 @default(false)
   payrollState          String?
   payrollNumber         String?
-  workcoverEnabled      Boolean           @default(false)
+  workcoverEnabled      Boolean                 @default(false)
   workcoverState        String?
   workcoverPolicyNumber String?
   payrollTaxState       String?
@@ -1074,25 +1091,27 @@ model CrmEntityV2 {
   workCoverPolicyNumber String?
   shareClass            String?
   totalShares           Int?
-  paidUpValue           Decimal?          @db.Decimal(18, 2)
+  paidUpValue           Decimal?                @db.Decimal(18, 2)
   parentEntityId        String?
-  parentEntity          CrmEntityV2?      @relation("CrmV2EntityHierarchy", fields: [parentEntityId], references: [id], onDelete: SetNull)
-  childEntities         CrmEntityV2[]     @relation("CrmV2EntityHierarchy")
+  parentEntity          CrmEntityV2?            @relation("CrmV2EntityHierarchy", fields: [parentEntityId], references: [id], onDelete: SetNull)
+  childEntities         CrmEntityV2[]           @relation("CrmV2EntityHierarchy")
   createdById           String
   tenantId              String?
-  createdBy             User              @relation("CrmV2EntityCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  createdBy             User                    @relation("CrmV2EntityCreator", fields: [createdById], references: [id], onDelete: Restrict)
   contacts              CrmContactV2[]
   ownerships            CrmOwnershipV2[]
-  ownedEntityLinks      CrmOwnershipV2[]    @relation("CrmV2OwnerEntity")
+  ownedEntityLinks      CrmOwnershipV2[]        @relation("CrmV2OwnerEntity")
   activities            CrmActivityV2[]
   communicationFolders  CommunicationFolder[]
   communicationFiles    CommunicationFile[]
   portalCallLogs        PortalCallLog[]
   customFieldValues     CrmCustomFieldValueV2[]
+  emailMessages         EmailMessage[]
+  sharedMailboxes       SharedMailbox[]
   /// Xero Accounting API ContactID when this entity was created from a synced Xero contact (idempotent imports + invoice matching).
   xeroContactId         String?
-  createdAt             DateTime          @default(now())
-  updatedAt             DateTime          @updatedAt
+  createdAt             DateTime                @default(now())
+  updatedAt             DateTime                @updatedAt
 
   @@index([clientId, status, updatedAt])
   @@index([clientId, entityName])
@@ -1103,50 +1122,50 @@ model CrmEntityV2 {
 }
 
 model CrmContactV2 {
-  id               String      @id @default(cuid())
-  clientId         String
-  client           Client      @relation(fields: [clientId], references: [id], onDelete: Cascade)
-  entityId         String
-  entity           CrmEntityV2 @relation(fields: [entityId], references: [id], onDelete: Cascade)
-  firstName        String
-  lastName         String
-  email            String
-  phone            String
-  role             String?
-  tfn              String?
-  din              String?
-  isPrimaryContact Boolean     @default(false)
-  hasPortalAccess  Boolean     @default(false)
-  portalPassword   String?
-  createdById      String
-  createdBy        User        @relation("CrmV2ContactCreator", fields: [createdById], references: [id], onDelete: Restrict)
-  activities       CrmActivityV2[]
-  ownerships       CrmOwnershipV2[] @relation("CrmV2ContactOwnership")
+  id                String                  @id @default(cuid())
+  clientId          String
+  client            Client                  @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  entityId          String
+  entity            CrmEntityV2             @relation(fields: [entityId], references: [id], onDelete: Cascade)
+  firstName         String
+  lastName          String
+  email             String
+  phone             String
+  role              String?
+  tfn               String?
+  din               String?
+  isPrimaryContact  Boolean                 @default(false)
+  hasPortalAccess   Boolean                 @default(false)
+  portalPassword    String?
+  createdById       String
+  createdBy         User                    @relation("CrmV2ContactCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  activities        CrmActivityV2[]
+  ownerships        CrmOwnershipV2[]        @relation("CrmV2ContactOwnership")
   customFieldValues CrmCustomFieldValueV2[]
-  createdAt        DateTime    @default(now())
-  updatedAt        DateTime    @updatedAt
+  createdAt         DateTime                @default(now())
+  updatedAt         DateTime                @updatedAt
 
   @@index([clientId, entityId, isPrimaryContact])
   @@index([clientId, email])
 }
 
 model CrmOwnershipV2 {
-  id              String                  @id @default(cuid())
-  clientId        String
-  client          Client                  @relation(fields: [clientId], references: [id], onDelete: Cascade)
-  entityId        String
-  entity          CrmEntityV2             @relation(fields: [entityId], references: [id], onDelete: Cascade)
-  ownerType       CrmOwnershipOwnerTypeV2
-  ownerContactId  String?
-  ownerContact    CrmContactV2?           @relation("CrmV2ContactOwnership", fields: [ownerContactId], references: [id], onDelete: SetNull)
-  ownerEntityId   String?
-  ownerEntity     CrmEntityV2?            @relation("CrmV2OwnerEntity", fields: [ownerEntityId], references: [id], onDelete: SetNull)
-  ownershipPercentage Decimal?            @db.Decimal(5, 2)
-  percentage      Decimal?                @db.Decimal(5, 2)
-  shares          Int?
-  shareClass      String?
-  createdAt       DateTime                @default(now())
-  updatedAt       DateTime                @updatedAt
+  id                  String                  @id @default(cuid())
+  clientId            String
+  client              Client                  @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  entityId            String
+  entity              CrmEntityV2             @relation(fields: [entityId], references: [id], onDelete: Cascade)
+  ownerType           CrmOwnershipOwnerTypeV2
+  ownerContactId      String?
+  ownerContact        CrmContactV2?           @relation("CrmV2ContactOwnership", fields: [ownerContactId], references: [id], onDelete: SetNull)
+  ownerEntityId       String?
+  ownerEntity         CrmEntityV2?            @relation("CrmV2OwnerEntity", fields: [ownerEntityId], references: [id], onDelete: SetNull)
+  ownershipPercentage Decimal?                @db.Decimal(5, 2)
+  percentage          Decimal?                @db.Decimal(5, 2)
+  shares              Int?
+  shareClass          String?
+  createdAt           DateTime                @default(now())
+  updatedAt           DateTime                @updatedAt
 
   @@index([clientId, entityId])
   @@index([clientId, ownerType, ownerContactId])
@@ -1154,29 +1173,29 @@ model CrmOwnershipV2 {
 }
 
 model CrmActivityV2 {
-  id            String              @id @default(cuid())
-  clientId      String
-  client        Client              @relation(fields: [clientId], references: [id], onDelete: Cascade)
-  entityId      String
-  entity        CrmEntityV2         @relation(fields: [entityId], references: [id], onDelete: Cascade)
-  contactId     String?
-  contact       CrmContactV2?       @relation(fields: [contactId], references: [id], onDelete: SetNull)
-  type          CrmActivityTypeV2
-  title         String
-  description   String?
-  dueDate       DateTime?
-  notes         String?
-  meetingDate   DateTime?
-  subject       String?
-  body          String?
-  content       String?
-  status        CrmActivityStatusV2 @default(OPEN)
-  happenedAt    DateTime            @default(now())
-  metadata      Json?
-  createdById   String
-  createdBy     User                @relation("CrmV2ActivityCreator", fields: [createdById], references: [id], onDelete: Restrict)
-  createdAt     DateTime            @default(now())
-  updatedAt     DateTime            @updatedAt
+  id          String              @id @default(cuid())
+  clientId    String
+  client      Client              @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  entityId    String
+  entity      CrmEntityV2         @relation(fields: [entityId], references: [id], onDelete: Cascade)
+  contactId   String?
+  contact     CrmContactV2?       @relation(fields: [contactId], references: [id], onDelete: SetNull)
+  type        CrmActivityTypeV2
+  title       String
+  description String?
+  dueDate     DateTime?
+  notes       String?
+  meetingDate DateTime?
+  subject     String?
+  body        String?
+  content     String?
+  status      CrmActivityStatusV2 @default(OPEN)
+  happenedAt  DateTime            @default(now())
+  metadata    Json?
+  createdById String
+  createdBy   User                @relation("CrmV2ActivityCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  createdAt   DateTime            @default(now())
+  updatedAt   DateTime            @updatedAt
 
   @@index([clientId, entityId, happenedAt])
   @@index([clientId, entityId, type])
@@ -1184,43 +1203,43 @@ model CrmActivityV2 {
 }
 
 model CrmCustomFieldV2 {
-  id          String                 @id @default(cuid())
-  clientId    String
-  client      Client                 @relation(fields: [clientId], references: [id], onDelete: Cascade)
-  attachTo    CrmCustomFieldAttachToV2
-  appliesTo   CrmCustomFieldAttachToV2?
-  name        String
-  label       String
-  type        CrmCustomFieldTypeV2
-  options     Json?
-  isMasked    Boolean                @default(false)
-  isRequired  Boolean                @default(false)
-  isActive    Boolean                @default(true)
-  values      CrmCustomFieldValueV2[]
-  createdAt   DateTime               @default(now())
-  updatedAt   DateTime               @updatedAt
+  id         String                    @id @default(cuid())
+  clientId   String
+  client     Client                    @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  attachTo   CrmCustomFieldAttachToV2
+  appliesTo  CrmCustomFieldAttachToV2?
+  name       String
+  label      String
+  type       CrmCustomFieldTypeV2
+  options    Json?
+  isMasked   Boolean                   @default(false)
+  isRequired Boolean                   @default(false)
+  isActive   Boolean                   @default(true)
+  values     CrmCustomFieldValueV2[]
+  createdAt  DateTime                  @default(now())
+  updatedAt  DateTime                  @updatedAt
 
   @@unique([clientId, attachTo, name])
   @@index([clientId, attachTo, isActive])
 }
 
 model CrmCustomFieldValueV2 {
-  id           String         @id @default(cuid())
+  id           String           @id @default(cuid())
   clientId     String
-  client       Client         @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  client       Client           @relation(fields: [clientId], references: [id], onDelete: Cascade)
   fieldId      String
   field        CrmCustomFieldV2 @relation(fields: [fieldId], references: [id], onDelete: Cascade)
   entityId     String?
-  entity       CrmEntityV2?   @relation(fields: [entityId], references: [id], onDelete: Cascade)
+  entity       CrmEntityV2?     @relation(fields: [entityId], references: [id], onDelete: Cascade)
   contactId    String?
-  contact      CrmContactV2?  @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  contact      CrmContactV2?    @relation(fields: [contactId], references: [id], onDelete: Cascade)
   valueString  String?
   valueNumber  Float?
   valueBoolean Boolean?
   value        String?
   valueJson    Json?
-  createdAt    DateTime       @default(now())
-  updatedAt    DateTime       @updatedAt
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
 
   @@index([clientId, fieldId])
   @@index([clientId, entityId])
@@ -1228,47 +1247,47 @@ model CrmCustomFieldValueV2 {
 }
 
 model CrmSavedFilterV2 {
-  id         String                 @id @default(cuid())
+  id         String                   @id @default(cuid())
   clientId   String
-  client     Client                 @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  client     Client                   @relation(fields: [clientId], references: [id], onDelete: Cascade)
   name       String
   attachTo   CrmCustomFieldAttachToV2 @default(ENTITY)
   filterJson Json
-  isDefault  Boolean                @default(false)
-  createdAt  DateTime               @default(now())
-  updatedAt  DateTime               @updatedAt
+  isDefault  Boolean                  @default(false)
+  createdAt  DateTime                 @default(now())
+  updatedAt  DateTime                 @updatedAt
 
   @@unique([clientId, name, attachTo])
   @@index([clientId, attachTo])
 }
 
 model CrmFieldProtectionPolicyV2 {
-  id            String                 @id @default(cuid())
-  clientId      String
-  client        Client                 @relation(fields: [clientId], references: [id], onDelete: Cascade)
-  attachTo      CrmCustomFieldAttachToV2
-  fieldKey      String
-  isProtected   Boolean                @default(true)
-  requirePassword Boolean              @default(true)
-  createdAt     DateTime               @default(now())
-  updatedAt     DateTime               @updatedAt
+  id              String                   @id @default(cuid())
+  clientId        String
+  client          Client                   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  attachTo        CrmCustomFieldAttachToV2
+  fieldKey        String
+  isProtected     Boolean                  @default(true)
+  requirePassword Boolean                  @default(true)
+  createdAt       DateTime                 @default(now())
+  updatedAt       DateTime                 @updatedAt
 
   @@unique([clientId, attachTo, fieldKey])
   @@index([clientId, attachTo])
 }
 
 model CrmFieldRevealAuditV2 {
-  id          String                 @id @default(cuid())
-  clientId    String
-  client      Client                 @relation(fields: [clientId], references: [id], onDelete: Cascade)
-  userId      String
-  user        User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
-  attachTo    CrmCustomFieldAttachToV2
-  fieldKey    String
-  entityId    String?
-  contactId   String?
-  revealedAt  DateTime               @default(now())
-  reason      String?
+  id         String                   @id @default(cuid())
+  clientId   String
+  client     Client                   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  userId     String
+  user       User                     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  attachTo   CrmCustomFieldAttachToV2
+  fieldKey   String
+  entityId   String?
+  contactId  String?
+  revealedAt DateTime                 @default(now())
+  reason     String?
 
   @@index([clientId, userId, revealedAt])
   @@index([clientId, attachTo, fieldKey])
@@ -1293,22 +1312,22 @@ enum PortalCallOutcome {
 }
 
 model PortalCallLog {
-  id           String              @id @default(cuid())
-  clientId     String
-  client       Client              @relation(fields: [clientId], references: [id], onDelete: Cascade)
-  crmEntityId  String?
-  crmEntity    CrmEntityV2?        @relation(fields: [crmEntityId], references: [id], onDelete: SetNull)
-  userId       String
-  user         User                @relation(fields: [userId], references: [id], onDelete: Cascade)
-  peerUserId   String?
-  peerName     String
-  roomId       String
-  kind         PortalCallKind
-  direction    PortalCallDirection
-  outcome      PortalCallOutcome
-  startedAt    DateTime
-  endedAt      DateTime            @default(now())
-  durationSec  Int?
+  id          String              @id @default(cuid())
+  clientId    String
+  client      Client              @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  crmEntityId String?
+  crmEntity   CrmEntityV2?        @relation(fields: [crmEntityId], references: [id], onDelete: SetNull)
+  userId      String
+  user        User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  peerUserId  String?
+  peerName    String
+  roomId      String
+  kind        PortalCallKind
+  direction   PortalCallDirection
+  outcome     PortalCallOutcome
+  startedAt   DateTime
+  endedAt     DateTime            @default(now())
+  durationSec Int?
 
   @@index([clientId, userId, startedAt])
   @@index([clientId, crmEntityId, startedAt])
@@ -1321,17 +1340,17 @@ enum ReminderStatus {
 }
 
 model Reminder {
-  id                String            @id @default(cuid())
-  clientId          String
-  client            Client            @relation(fields: [clientId], references: [id], onDelete: Cascade)
-  userId            String
-  user              User              @relation(fields: [userId], references: [id], onDelete: Cascade)
-  messageId         String
-  message           TenantChatMessage @relation(fields: [messageId], references: [id], onDelete: Cascade)
-  reminderDatetime  DateTime
-  status            ReminderStatus    @default(pending)
-  createdAt         DateTime          @default(now())
-  updatedAt         DateTime          @updatedAt
+  id               String            @id @default(cuid())
+  clientId         String
+  client           Client            @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  userId           String
+  user             User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  messageId        String
+  message          TenantChatMessage @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  reminderDatetime DateTime
+  status           ReminderStatus    @default(pending)
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
 
   @@index([clientId])
   @@index([userId])
@@ -1340,37 +1359,37 @@ model Reminder {
 }
 
 model Meeting {
-  id              String   @id @default(cuid())
-  clientId        String
-  client          Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
-  meetingTitle    String
-  dateTime        DateTime
-  notes           String?
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
+  id           String   @id @default(cuid())
+  clientId     String
+  client       Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  meetingTitle String
+  dateTime     DateTime
+  notes        String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
 
   @@index([clientId])
   @@index([dateTime])
 }
 
 model WorkflowAutomation {
-  id           String                   @id @default(cuid())
-  clientId     String
-  client       Client                   @relation(fields: [clientId], references: [id], onDelete: Cascade)
-  createdById  String
-  createdBy    User                     @relation("WorkflowAutomationCreator", fields: [createdById], references: [id], onDelete: Cascade)
-  name         String
-  description  String?
-  status       WorkflowAutomationStatus @default(DRAFT)
-  triggerType  WorkflowTriggerType      @default(MANUAL)
+  id            String                   @id @default(cuid())
+  clientId      String
+  client        Client                   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  createdById   String
+  createdBy     User                     @relation("WorkflowAutomationCreator", fields: [createdById], references: [id], onDelete: Cascade)
+  name          String
+  description   String?
+  status        WorkflowAutomationStatus @default(DRAFT)
+  triggerType   WorkflowTriggerType      @default(MANUAL)
   triggerConfig Json?
-  sourcePrompt String?
-  nodes        Json
-  edges        Json?
-  lastRunAt    DateTime?
-  createdAt    DateTime                 @default(now())
-  updatedAt    DateTime                 @updatedAt
-  runs         WorkflowAutomationRun[]
+  sourcePrompt  String?
+  nodes         Json
+  edges         Json?
+  lastRunAt     DateTime?
+  createdAt     DateTime                 @default(now())
+  updatedAt     DateTime                 @updatedAt
+  runs          WorkflowAutomationRun[]
 
   @@index([clientId, status, triggerType, updatedAt])
   @@index([clientId, createdById, updatedAt])
@@ -1397,4 +1416,344 @@ model WorkflowAutomationRun {
   @@index([clientId, triggerType, startedAt])
   @@index([workflowId, startedAt])
   @@index([startedById, startedAt])
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// COMMUNICATION CENTER — Email Center
+// ─────────────────────────────────────────────────────────────────────────────
+
+enum EmailAccountProvider {
+  GMAIL
+  OUTLOOK
+  IMAP
+}
+
+enum EmailAccountStatus {
+  ACTIVE
+  ERROR
+  DISCONNECTED
+}
+
+enum EmailSyncTimeframe {
+  FULL
+  LAST_12_MONTHS
+  LAST_2_YEARS
+  LAST_3_YEARS
+  CUSTOM
+}
+
+enum EmailFolder {
+  INBOX
+  SENT
+  DRAFT
+  TRASH
+  SPAM
+  ARCHIVE
+}
+
+enum SharedMailboxRole {
+  OWNER
+  AGENT
+  VIEWER
+}
+
+enum SharedMailboxType {
+  INTERNAL
+  CLIENT
+}
+
+enum SharedMailboxTaskBillingType {
+  TIME_BASED
+  VALUE_BASED
+}
+
+enum EmailMessageStatus {
+  OPEN
+  IN_PROGRESS
+  CLOSED
+}
+
+/// Per-user email account (supports multi-account per user, multi-provider).
+/// Separate from org-level IntegrationConnection — each team member can connect their own.
+model EmailAccount {
+  id                     String               @id @default(cuid())
+  clientId               String
+  client                 Client               @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  userId                 String
+  user                   User                 @relation("EmailAccountOwner", fields: [userId], references: [id], onDelete: Cascade)
+  provider               EmailAccountProvider
+  emailAddress           String
+  displayName            String?
+  status                 EmailAccountStatus   @default(ACTIVE)
+  /// Encrypted access token
+  accessTokenEnc         String
+  /// Encrypted refresh token
+  refreshTokenEnc        String?
+  tokenExpiresAt         DateTime?
+  /// Provider-specific metadata (e.g. historyId for Gmail, subscriptionId for Outlook)
+  syncMetadata           Json?
+  lastSyncAt             DateTime?
+  lastSyncError          String?
+  isDefault              Boolean              @default(false)
+  isShared               Boolean              @default(false)
+  syncTimeframe          EmailSyncTimeframe   @default(LAST_12_MONTHS)
+  syncFromDate           DateTime?
+  saveAttachments        Boolean              @default(false)
+  orgVisible             Boolean              @default(false)
+  orgVisibleClientMapped Boolean              @default(false)
+  allowOrgSend           Boolean              @default(false)
+  /// Shared mailbox this account belongs to (null = personal)
+  sharedMailboxId        String?
+  sharedMailbox          SharedMailbox?       @relation(fields: [sharedMailboxId], references: [id], onDelete: SetNull)
+  createdAt              DateTime             @default(now())
+  updatedAt              DateTime             @updatedAt
+
+  messages   EmailMessage[]
+  drafts     EmailDraft[]
+  signatures EmailSignature[]
+
+  @@unique([clientId, userId, emailAddress])
+  @@index([clientId, userId, status])
+  @@index([clientId, sharedMailboxId])
+  @@index([provider, status])
+}
+
+/// Represents a single email message imported/synced from a provider.
+model EmailMessage {
+  id               String             @id @default(cuid())
+  clientId         String
+  client           Client             @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  accountId        String
+  account          EmailAccount       @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  threadId         String?
+  thread           EmailThread?       @relation(fields: [threadId], references: [id], onDelete: SetNull)
+  /// Provider's native message ID (Gmail messageId / Outlook messageId)
+  externalId       String
+  /// Provider's native thread/conversation ID
+  externalThreadId String?
+  subject          String
+  snippet          String?
+  fromName         String?
+  fromAddress      String
+  toAddresses      Json               @default("[]")
+  ccAddresses      Json               @default("[]")
+  bccAddresses     Json               @default("[]")
+  bodyHtml         String?
+  bodyText         String?
+  folder           EmailFolder        @default(INBOX)
+  isRead           Boolean            @default(false)
+  isStarred        Boolean            @default(false)
+  isPinned         Boolean            @default(false)
+  isFlagged        Boolean            @default(false)
+  isPrivate        Boolean            @default(false)
+  status           EmailMessageStatus @default(OPEN)
+  assignedToId     String?
+  assignedTo       User?              @relation("EmailAssignee", fields: [assignedToId], references: [id], onDelete: SetNull)
+  /// Internal note visible only to team (not client)
+  internalNote     String?
+  receivedAt       DateTime
+  sentAt           DateTime?
+  hasAttachments   Boolean            @default(false)
+  attachments      Json               @default("[]")
+  /// Labels/categories from provider (raw)
+  providerLabels   Json               @default("[]")
+  createdAt        DateTime           @default(now())
+  updatedAt        DateTime           @updatedAt
+
+  tags        EmailMessageTag[]
+  /// CRM lead created from this email
+  crmEntityId String?
+  crmEntity   CrmEntityV2?      @relation(fields: [crmEntityId], references: [id], onDelete: SetNull)
+
+  @@unique([accountId, externalId])
+  @@index([clientId, accountId, folder, receivedAt])
+  @@index([clientId, threadId])
+  @@index([clientId, isRead, folder])
+  @@index([clientId, fromAddress])
+  @@index([clientId, assignedToId])
+  @@index([externalId])
+  @@index([clientId, status])
+}
+
+/// Thread groups multiple EmailMessage rows under one conversation.
+model EmailThread {
+  id                   String      @id @default(cuid())
+  clientId             String
+  client               Client      @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  externalId           String?
+  subject              String
+  snippet              String?
+  participantAddresses Json        @default("[]")
+  messageCount         Int         @default(0)
+  lastMessageAt        DateTime
+  hasUnread            Boolean     @default(false)
+  isStarred            Boolean     @default(false)
+  folder               EmailFolder @default(INBOX)
+  createdAt            DateTime    @default(now())
+  updatedAt            DateTime    @updatedAt
+
+  messages EmailMessage[]
+
+  @@index([clientId, folder, lastMessageAt])
+  @@index([clientId, hasUnread])
+  @@index([externalId])
+}
+
+/// Color-coded custom tag for emails.
+model EmailTag {
+  id        String   @id @default(cuid())
+  clientId  String
+  client    Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  name      String
+  color     String   @default("#8b5cf6")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  messages EmailMessageTag[]
+
+  @@unique([clientId, name])
+  @@index([clientId])
+}
+
+/// Junction: EmailMessage ↔ EmailTag (many-to-many).
+model EmailMessageTag {
+  id        String       @id @default(cuid())
+  messageId String
+  message   EmailMessage @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  tagId     String
+  tag       EmailTag     @relation(fields: [tagId], references: [id], onDelete: Cascade)
+  createdAt DateTime     @default(now())
+
+  @@unique([messageId, tagId])
+  @@index([tagId])
+}
+
+/// Shared/team mailbox (e.g. support@company.com) with multiple agents.
+model SharedMailbox {
+  id                          String                       @id @default(cuid())
+  clientId                    String
+  client                      Client                       @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  name                        String
+  emailAddress                String
+  description                 String?
+  isActive                    Boolean                      @default(true)
+  mailboxType                 SharedMailboxType            @default(INTERNAL)
+  crmEntityId                 String?
+  crmEntity                   CrmEntityV2?                 @relation(fields: [crmEntityId], references: [id], onDelete: SetNull)
+  autoCreateTasks             Boolean                      @default(false)
+  defaultTaskAssigneeIds      Json                         @default("[]")
+  defaultTaskDueDays          Int?
+  defaultTaskBillingType      SharedMailboxTaskBillingType @default(TIME_BASED)
+  defaultTaskValue            Decimal?                     @db.Decimal(18, 2)
+  defaultTaskStatus           TaskStatus                   @default(TODO)
+  defaultTaskPriority         TaskPriority                 @default(MEDIUM)
+  saveAttachmentsToFileCenter Boolean                      @default(true)
+  fileCenterFolderId          String?
+  fileCenterFolderLocked      Boolean                      @default(true)
+  createdById                 String?
+  createdBy                   User?                        @relation("SharedMailboxCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt                   DateTime                     @default(now())
+  updatedAt                   DateTime                     @updatedAt
+
+  members  SharedMailboxMember[]
+  accounts EmailAccount[]
+
+  @@unique([clientId, emailAddress])
+  @@index([clientId, isActive])
+  @@index([clientId, mailboxType])
+  @@index([clientId, crmEntityId])
+}
+
+/// Member of a shared mailbox with a role.
+model SharedMailboxMember {
+  id        String            @id @default(cuid())
+  mailboxId String
+  mailbox   SharedMailbox     @relation(fields: [mailboxId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User              @relation("SharedMailboxMembership", fields: [userId], references: [id], onDelete: Cascade)
+  role      SharedMailboxRole @default(AGENT)
+  createdAt DateTime          @default(now())
+
+  @@unique([mailboxId, userId])
+  @@index([userId])
+}
+
+/// Saved email draft.
+model EmailDraft {
+  id           String       @id @default(cuid())
+  clientId     String
+  client       Client       @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  accountId    String
+  account      EmailAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  userId       String
+  user         User         @relation("EmailDraftAuthor", fields: [userId], references: [id], onDelete: Cascade)
+  subject      String?
+  toAddresses  Json         @default("[]")
+  ccAddresses  Json         @default("[]")
+  bccAddresses Json         @default("[]")
+  bodyHtml     String?
+  bodyText     String?
+  attachments  Json         @default("[]")
+  replyToId    String?
+  scheduledAt  DateTime?
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+
+  @@index([clientId, userId])
+  @@index([clientId, accountId])
+}
+
+/// Per-user email signature.
+model EmailSignature {
+  id        String       @id @default(cuid())
+  accountId String
+  account   EmailAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User         @relation("EmailSignatureOwner", fields: [userId], references: [id], onDelete: Cascade)
+  name      String
+  bodyHtml  String
+  isDefault Boolean      @default(false)
+  createdAt DateTime     @default(now())
+  updatedAt DateTime     @updatedAt
+
+  @@index([accountId])
+  @@index([userId])
+}
+
+/// Reusable email template.
+model EmailTemplate {
+  id          String   @id @default(cuid())
+  clientId    String
+  client      Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  createdById String
+  createdBy   User     @relation("EmailTemplateCreator", fields: [createdById], references: [id], onDelete: Cascade)
+  name        String
+  subject     String
+  bodyHtml    String
+  isShared    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([clientId, name])
+  @@index([clientId, isShared])
+}
+
+/// Auto-tagging / routing rule for incoming emails.
+model EmailRule {
+  id          String   @id @default(cuid())
+  clientId    String
+  client      Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  name        String
+  isActive    Boolean  @default(true)
+  /// Conditions: [{field: 'from'|'subject'|'body', op: 'contains'|'equals', value: '...'}]
+  conditions  Json
+  /// Actions: [{type: 'tag'|'assign'|'move'|'mark_read', value: '...'}]
+  actions     Json
+  priority    Int      @default(0)
+  createdById String
+  createdBy   User     @relation("EmailRuleCreator", fields: [createdById], references: [id], onDelete: Cascade)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([clientId, isActive, priority])
 }

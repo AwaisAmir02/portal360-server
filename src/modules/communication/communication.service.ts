@@ -315,7 +315,10 @@ export class CommunicationService {
   ) {
     this.requireUser(actor);
     const clientId = this.requireClient(actor);
-    await this.getFolderForClient(folderId, clientId);
+    const existing = await this.getFolderForClient(folderId, clientId);
+    if (existing.isSystemLocked && (dto.name !== undefined || dto.description !== undefined)) {
+      throw new BadRequestException('System mailbox folders cannot be renamed');
+    }
     const folder = await this.prisma.communicationFolder.update({
       where: { id: folderId },
       data: {
@@ -332,7 +335,10 @@ export class CommunicationService {
   async archiveFolder(actor: AuthenticatedUser, folderId: string) {
     this.requireUser(actor);
     const clientId = this.requireClient(actor);
-    await this.getFolderForClient(folderId, clientId);
+    const existing = await this.getFolderForClient(folderId, clientId);
+    if (existing.isSystemLocked) {
+      throw new BadRequestException('System mailbox folders cannot be deleted');
+    }
     const archived = await this.prisma.communicationFolder.update({
       where: { id: folderId },
       data: { isActive: false },

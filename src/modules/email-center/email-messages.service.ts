@@ -1,0 +1,411 @@
+import {
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import {
+  CrmActivityStatusV2,
+  EmailFolder,
+  EmailMessageStatus,
+  Prisma,
+  SharedMailboxType,
+  TaskStatus,
+} from '@prisma/client';
+import type { AuthenticatedUser } from '../../common/interfaces/authenticated-user.interface';
+import { PrismaService } from '../../prisma/prisma.service';
+import { ListEmailMessagesDto } from './dto/list-email-messages.dto';
+import { BulkUpdateMessagesDto, UpdateMessageDto } from './dto/update-message.dto';
+
+const MESSAGE_SELECT = {
+  id: true,
+  accountId: true,
+  threadId: true,
+  externalId: true,
+  externalThreadId: true,
+  subject: true,
+  snippet: true,
+  fromName: true,
+  fromAddress: true,
+  toAddresses: true,
+  ccAddresses: true,
+  folder: true,
+  isRead: true,
+  isStarred: true,
+  isPinned: true,
+  isFlagged: true,
+  isPrivate: true,
+  status: true,
+  hasAttachments: true,
+  receivedAt: true,
+  sentAt: true,
+  assignedToId: true,
+  crmEntityId: true,
+  createdAt: true,
+  tags: {
+    select: {
+      tag: { select: { id: true, name: true, color: true } },
+    },
+  },
+  account: {
+    select: { emailAddress: true, provider: true, displayName: true },
+  },
+  assignedTo: {
+    select: { id: true, firstName: true, lastName: true, email: true },
+  },
+} as const;
+
+@Injectable()
+export class EmailMessagesService {
+  constructor(private readonly prisma: PrismaService) {}
+
+  private requireClient(actor: AuthenticatedUser): string {
+    if (!actor.clientId) throw new ForbiddenException('Client context required');
+    return actor.clientId;
+  }
+
+  private visibleMessageScope(actor: AuthenticatedUser): Prisma.EmailMessageWhereInput {
+    return {
+      OR: [
+        { account: { userId: actor.userId } },
+        { account: { orgVisible: true } },
+        {
+          AND: [
+            { crmEntityId: { not: null } },
+            { isPrivate: false },
+            { account: { orgVisibleClientMapped: true } },
+          ],
+        },
+      ],
+    };
+  }
+
+  async list(actor: AuthenticatedUser, dto: ListEmailMessagesDto) {
+    const clientId = this.requireClient(actor);
+    const skip = ((dto.page ?? 1) - 1) * (dto.pageSize ?? 30);
+    const take = dto.pageSize ?? 30;
+    const and: Prisma.EmailMessageWhereInput[] = [
+      { clientId },
+      { folder: dto.folder ?? EmailFolder.INBOX },
+      this.visibleMessageScope(actor),
+    ];
+
+    const where: Prisma.EmailMessageWhereInput = {
+      AND: and,
+    };
+
+    if (dto.accountId) where.accountId = dto.accountId;
+    if (dto.unreadOnly) where.isRead = false;
+    if (dto.starredOnly) where.isStarred = true;
+    if (dto.from) {
+      where.fromAddress = { contains: dto.from, mode: 'insensitive' };
+    }
+    if (dto.tagId) {
+      where.tags = { some: { tagId: dto.tagId } };
+    }
+    if (dto.q) {
+      and.push({
+        OR: [
+          { subject: { contains: dto.q, mode: 'insensitive' } },
+          { snippet: { contains: dto.q, mode: 'insensitive' } },
+          { fromAddress: { contains: dto.q, mode: 'insensitive' } },
+          { fromName: { contains: dto.q, mode: 'insensitive' } },
+        ],
+      });
+    }
+    if (dto.sharedMailboxId) {
+      where.account = { sharedMailboxId: dto.sharedMailboxId };
+    }
+
+    const [messages, total, unreadCount] = await this.prisma.$transaction([
+      this.prisma.emailMessage.findMany({
+        where,
+        select: MESSAGE_SELECT,
+        orderBy: { receivedAt: 'desc' },
+        skip,
+        take,
+      }),
+      this.prisma.emailMessage.count({ where }),
+      this.prisma.emailMessage.count({
+        where: { ...where, isRead: false },
+      }),
+    ]);
+
+    return {
+      data: messages.map((m) => ({
+        ...m,
+        tags: m.tags.map((t) => t.tag),
+      })),
+      total,
+      unreadCount,
+      page: dto.page ?? 1,
+      pageSize: take,
+      totalPages: Math.ceil(total / take),
+    };
+  }
+
+  async getDetail(actor: AuthenticatedUser, messageId: string) {
+    const clientId = this.requireClient(actor);
+    const message = await this.prisma.emailMessage.findFirst({
+      where: {
+        AND: [
+          { id: messageId },
+          { clientId },
+          this.visibleMessageScope(actor),
+        ],
+      },
+      include: {
+        tags: { include: { tag: true } },
+        account: { select: { emailAddress: true, provider: true, displayName: true } },
+        assignedTo: { select: { id: true, firstName: true, lastName: true, email: true } },
+        thread: { select: { id: true, subject: true, messageCount: true } },
+      },
+    });
+    if (!message) throw new NotFoundException('Message not found');
+
+    if (!message.isRead) {
+      await this.prisma.emailMessage.update({
+        where: { id: messageId },
+        data: { isRead: true },
+      });
+    }
+
+    return { ...message, tags: message.tags.map((t) => t.tag) };
+  }
+
+  async update(actor: AuthenticatedUser, messageId: string, dto: UpdateMessageDto) {
+    const clientId = this.requireClient(actor);
+    const message = await this.prisma.emailMessage.findFirst({
+      where: { id: messageId, clientId, account: { userId: actor.userId } },
+    });
+    if (!message) throw new NotFoundException('Message not found');
+
+    const updated = await this.prisma.emailMessage.update({
+      where: { id: messageId },
+      data: {
+        ...(dto.isRead !== undefined && { isRead: dto.isRead }),
+        ...(dto.isStarred !== undefined && { isStarred: dto.isStarred }),
+        ...(dto.isPinned !== undefined && { isPinned: dto.isPinned }),
+        ...(dto.isFlagged !== undefined && { isFlagged: dto.isFlagged }),
+        ...(dto.isPrivate !== undefined && { isPrivate: dto.isPrivate }),
+        ...(dto.folder !== undefined && { folder: dto.folder }),
+        ...(dto.status !== undefined && { status: dto.status }),
+        ...(dto.assignedToId !== undefined && { assignedToId: dto.assignedToId }),
+        ...(dto.internalNote !== undefined && { internalNote: dto.internalNote }),
+        ...(dto.crmEntityId !== undefined && { crmEntityId: dto.crmEntityId }),
+      },
+      select: MESSAGE_SELECT,
+    });
+    return { ...updated, tags: updated.tags.map((t) => t.tag) };
+  }
+
+  async bulkUpdate(actor: AuthenticatedUser, dto: BulkUpdateMessagesDto) {
+    const clientId = this.requireClient(actor);
+    const data: Prisma.EmailMessageUpdateManyMutationInput = {};
+    if (dto.isRead !== undefined) data.isRead = dto.isRead;
+    if (dto.folder !== undefined) data.folder = dto.folder;
+
+    await this.prisma.emailMessage.updateMany({
+      where: {
+        clientId,
+        AND: [this.visibleMessageScope(actor)],
+        ...(dto.messageIds?.length ? { id: { in: dto.messageIds } } : {}),
+      },
+      data,
+    });
+    return { success: true };
+  }
+
+  async trash(actor: AuthenticatedUser, messageId: string) {
+    return this.update(actor, messageId, { folder: EmailFolder.TRASH });
+  }
+
+  async addTag(actor: AuthenticatedUser, messageId: string, tagId: string) {
+    const clientId = this.requireClient(actor);
+    const message = await this.prisma.emailMessage.findFirst({
+      where: { id: messageId, clientId, account: { userId: actor.userId } },
+    });
+    if (!message) throw new NotFoundException('Message not found');
+    const tag = await this.prisma.emailTag.findFirst({
+      where: { id: tagId, clientId },
+    });
+    if (!tag) throw new NotFoundException('Tag not found');
+
+    await this.prisma.emailMessageTag.upsert({
+      where: { messageId_tagId: { messageId, tagId } },
+      create: { messageId, tagId },
+      update: {},
+    });
+    return { success: true };
+  }
+
+  async removeTag(actor: AuthenticatedUser, messageId: string, tagId: string) {
+    const clientId = this.requireClient(actor);
+    const message = await this.prisma.emailMessage.findFirst({
+      where: { id: messageId, clientId, account: { userId: actor.userId } },
+    });
+    if (!message) throw new NotFoundException('Message not found');
+    await this.prisma.emailMessageTag.deleteMany({ where: { messageId, tagId } });
+    return { success: true };
+  }
+
+  async getUnreadCountByFolder(actor: AuthenticatedUser, accountId?: string) {
+    const clientId = this.requireClient(actor);
+    const where: Prisma.EmailMessageWhereInput = {
+      clientId,
+      AND: [this.visibleMessageScope(actor)],
+      isRead: false,
+      ...(accountId ? { accountId } : {}),
+    };
+    const rows = await this.prisma.emailMessage.groupBy({
+      by: ['folder'],
+      where,
+      _count: { id: true },
+    });
+    return Object.fromEntries(
+      rows.map((r) => [r.folder, r._count.id]),
+    );
+  }
+
+  async importMessage(data: {
+    clientId: string;
+    accountId: string;
+    externalId: string;
+    externalThreadId?: string;
+    subject: string;
+    snippet?: string;
+    fromName?: string;
+    fromAddress: string;
+    toAddresses: string[];
+    ccAddresses?: string[];
+    bodyHtml?: string;
+    bodyText?: string;
+    folder: EmailFolder;
+    isRead: boolean;
+    receivedAt: Date;
+    hasAttachments?: boolean;
+    attachments?: object[];
+    providerLabels?: string[];
+    threadId?: string;
+  }) {
+    const account = await this.prisma.emailAccount.findFirst({
+      where: { id: data.accountId, clientId: data.clientId },
+      select: {
+        userId: true,
+        sharedMailbox: {
+          select: {
+            mailboxType: true,
+            crmEntityId: true,
+            autoCreateTasks: true,
+            defaultTaskAssigneeIds: true,
+            defaultTaskDueDays: true,
+            defaultTaskBillingType: true,
+            defaultTaskValue: true,
+            defaultTaskStatus: true,
+            defaultTaskPriority: true,
+          },
+        },
+      },
+    });
+    const sharedMailbox = account?.sharedMailbox;
+    const mappedClientId =
+      sharedMailbox?.mailboxType === SharedMailboxType.CLIENT
+        ? sharedMailbox.crmEntityId
+        : null;
+
+    const message = await this.prisma.emailMessage.upsert({
+      where: {
+        accountId_externalId: {
+          accountId: data.accountId,
+          externalId: data.externalId,
+        },
+      },
+      create: {
+        clientId: data.clientId,
+        accountId: data.accountId,
+        externalId: data.externalId,
+        externalThreadId: data.externalThreadId,
+        subject: data.subject,
+        snippet: data.snippet,
+        fromName: data.fromName,
+        fromAddress: data.fromAddress,
+        toAddresses: data.toAddresses,
+        ccAddresses: data.ccAddresses ?? [],
+        bodyHtml: data.bodyHtml,
+        bodyText: data.bodyText,
+        folder: data.folder,
+        isRead: data.isRead,
+        receivedAt: data.receivedAt,
+        hasAttachments: data.hasAttachments ?? false,
+        attachments: (data.attachments ?? []) as Prisma.InputJsonValue,
+        providerLabels: (data.providerLabels ?? []) as Prisma.InputJsonValue,
+        threadId: data.threadId,
+        crmEntityId: mappedClientId,
+      },
+      update: {
+        isRead: data.isRead,
+        snippet: data.snippet,
+        folder: data.folder,
+        providerLabels: (data.providerLabels ?? []) as Prisma.InputJsonValue,
+        ...(mappedClientId ? { crmEntityId: mappedClientId } : {}),
+      },
+    });
+
+    if (
+      sharedMailbox?.mailboxType === SharedMailboxType.CLIENT &&
+      sharedMailbox.autoCreateTasks &&
+      mappedClientId &&
+      account?.userId
+    ) {
+      const existingTask = await this.prisma.crmActivityV2.findFirst({
+        where: {
+          clientId: data.clientId,
+          entityId: mappedClientId,
+          type: 'TASK',
+          metadata: {
+            path: ['sourceEmailMessageId'],
+            equals: message.id,
+          },
+        },
+        select: { id: true },
+      });
+
+      if (!existingTask) {
+        const dueDate =
+          typeof sharedMailbox.defaultTaskDueDays === 'number'
+            ? new Date(Date.now() + sharedMailbox.defaultTaskDueDays * 86_400_000)
+            : null;
+        const status =
+          sharedMailbox.defaultTaskStatus === TaskStatus.COMPLETED
+            ? CrmActivityStatusV2.COMPLETED
+            : CrmActivityStatusV2.OPEN;
+
+        await this.prisma.crmActivityV2.create({
+          data: {
+            clientId: data.clientId,
+            entityId: mappedClientId,
+            type: 'TASK',
+            title: data.subject || '(no subject)',
+            description: data.bodyText ?? data.snippet ?? data.bodyHtml ?? null,
+            body: data.bodyHtml ?? data.bodyText ?? data.snippet ?? null,
+            dueDate,
+            status,
+            happenedAt: new Date(),
+            createdById: account.userId,
+            metadata: {
+              source: 'client_shared_mailbox',
+              sourceEmailMessageId: message.id,
+              sourceMailboxAccountId: data.accountId,
+              defaultAssigneeIds: sharedMailbox.defaultTaskAssigneeIds,
+              taskBillingType: sharedMailbox.defaultTaskBillingType,
+              taskValue: sharedMailbox.defaultTaskValue?.toString() ?? null,
+              taskPriority: sharedMailbox.defaultTaskPriority,
+              taskStatus: sharedMailbox.defaultTaskStatus,
+            },
+          },
+        });
+      }
+    }
+
+    return message;
+  }
+}

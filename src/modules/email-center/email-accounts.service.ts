@@ -1,0 +1,259 @@
+import {
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import {
+  EmailAccountProvider,
+  EmailAccountStatus,
+  IntegrationProvider,
+} from '@prisma/client';
+import { encryptIntegrationSecret } from '../../common/crypto/integration-token.crypto';
+import type { Prisma } from '@prisma/client';
+import type { AuthenticatedUser } from '../../common/interfaces/authenticated-user.interface';
+import { PrismaService } from '../../prisma/prisma.service';
+import { CreateEmailAccountDto } from './dto/create-email-account.dto';
+import {
+  emailAccountSettingsCreateData,
+} from './email-account-settings';
+
+@Injectable()
+export class EmailAccountsService {
+  constructor(private readonly prisma: PrismaService) {}
+
+  private requireClient(actor: AuthenticatedUser): string {
+    if (!actor.clientId) throw new ForbiddenException('Client context required');
+    return actor.clientId;
+  }
+
+  private encryptToken(token: string): string {
+    return encryptIntegrationSecret(token, process.env.INTEGRATION_ENCRYPTION_KEY ?? '');
+  }
+
+  private async mirrorMarketplaceMailConnections(
+    clientId: string,
+    userId: string,
+  ) {
+    const connections = await this.prisma.integrationConnection.findMany({
+      where: {
+        clientId,
+        connectedByUserId: userId,
+        provider: { in: [IntegrationProvider.GMAIL, IntegrationProvider.OUTLOOK] },
+        status: 'connected',
+      },
+      select: {
+        provider: true,
+        connectedByUserId: true,
+        externalOrgId: true,
+        externalOrgName: true,
+        accessTokenEnc: true,
+        refreshTokenEnc: true,
+        tokenExpiresAt: true,
+      },
+    });
+
+    for (const connection of connections) {
+      const emailAddress =
+        connection.externalOrgId?.trim() ||
+        connection.externalOrgName?.trim();
+      if (!emailAddress || !connection.connectedByUserId) continue;
+
+      const provider =
+        connection.provider === IntegrationProvider.GMAIL
+          ? EmailAccountProvider.GMAIL
+          : EmailAccountProvider.OUTLOOK;
+      const isFirstAccount =
+        (await this.prisma.emailAccount.count({
+          where: { clientId, userId: connection.connectedByUserId },
+        })) === 0;
+
+      await this.prisma.emailAccount.upsert({
+        where: {
+          clientId_userId_emailAddress: {
+            clientId,
+            userId: connection.connectedByUserId,
+            emailAddress: emailAddress.toLowerCase(),
+          },
+        },
+        create: {
+          clientId,
+          userId: connection.connectedByUserId,
+          provider,
+          emailAddress: emailAddress.toLowerCase(),
+          displayName: connection.externalOrgName ?? emailAddress,
+          accessTokenEnc: connection.accessTokenEnc,
+          refreshTokenEnc: connection.refreshTokenEnc,
+          tokenExpiresAt: connection.tokenExpiresAt,
+          isDefault: isFirstAccount,
+          status: EmailAccountStatus.ACTIVE,
+        },
+        update: {
+          provider,
+          displayName: connection.externalOrgName ?? emailAddress,
+          accessTokenEnc: connection.accessTokenEnc,
+          refreshTokenEnc: connection.refreshTokenEnc,
+          tokenExpiresAt: connection.tokenExpiresAt,
+          status: EmailAccountStatus.ACTIVE,
+          lastSyncError: null,
+        },
+      });
+    }
+  }
+
+  async list(actor: AuthenticatedUser) {
+    const clientId = this.requireClient(actor);
+    await this.mirrorMarketplaceMailConnections(clientId, actor.userId);
+    const accounts = await this.prisma.emailAccount.findMany({
+      where: {
+        clientId,
+        status: { not: EmailAccountStatus.DISCONNECTED },
+        OR: [
+          { userId: actor.userId },
+          { orgVisible: true },
+          { allowOrgSend: true },
+        ],
+      },
+      select: {
+        id: true,
+        userId: true,
+        provider: true,
+        emailAddress: true,
+        displayName: true,
+        status: true,
+        isDefault: true,
+        isShared: true,
+        syncTimeframe: true,
+        syncFromDate: true,
+        saveAttachments: true,
+        orgVisible: true,
+        orgVisibleClientMapped: true,
+        allowOrgSend: true,
+        sharedMailboxId: true,
+        lastSyncAt: true,
+        lastSyncError: true,
+        createdAt: true,
+      },
+      orderBy: [{ orgVisible: 'desc' }, { isDefault: 'desc' }, { createdAt: 'asc' }],
+    });
+    return accounts.map((account) => ({
+      ...account,
+      isOwner: account.userId === actor.userId,
+      canViewAll: account.userId === actor.userId || account.orgVisible,
+      canSend: account.userId === actor.userId || account.allowOrgSend,
+    }));
+  }
+
+  async connect(actor: AuthenticatedUser, dto: CreateEmailAccountDto) {
+    const clientId = this.requireClient(actor);
+
+    const existing = await this.prisma.emailAccount.findFirst({
+      where: { clientId, userId: actor.userId, emailAddress: dto.emailAddress },
+    });
+    if (existing) {
+      throw new ConflictException('This email account is already connected');
+    }
+
+    const isFirstAccount = (await this.prisma.emailAccount.count({
+      where: { clientId, userId: actor.userId },
+    })) === 0;
+
+    const account = await this.prisma.emailAccount.create({
+      data: {
+        clientId,
+        userId: actor.userId,
+        provider: dto.provider,
+        emailAddress: dto.emailAddress.toLowerCase(),
+        displayName: dto.displayName ?? dto.emailAddress,
+        accessTokenEnc: this.encryptToken(dto.accessToken),
+        refreshTokenEnc: dto.refreshToken ? this.encryptToken(dto.refreshToken) : null,
+        isDefault: dto.isDefault ?? isFirstAccount,
+        ...emailAccountSettingsCreateData(dto),
+        sharedMailboxId: dto.sharedMailboxId ?? null,
+        isShared: !!dto.sharedMailboxId,
+        status: EmailAccountStatus.ACTIVE,
+      },
+      select: {
+        id: true,
+        provider: true,
+        emailAddress: true,
+        displayName: true,
+        status: true,
+        isDefault: true,
+        syncTimeframe: true,
+        syncFromDate: true,
+        saveAttachments: true,
+        orgVisible: true,
+        orgVisibleClientMapped: true,
+        allowOrgSend: true,
+        createdAt: true,
+      },
+    });
+
+    if (dto.isDefault) {
+      await this.prisma.emailAccount.updateMany({
+        where: { clientId, userId: actor.userId, id: { not: account.id } },
+        data: { isDefault: false },
+      });
+    }
+
+    return account;
+  }
+
+  async setDefault(actor: AuthenticatedUser, accountId: string) {
+    const clientId = this.requireClient(actor);
+    const account = await this.prisma.emailAccount.findFirst({
+      where: { id: accountId, clientId, userId: actor.userId },
+    });
+    if (!account) throw new NotFoundException('Email account not found');
+
+    await this.prisma.$transaction([
+      this.prisma.emailAccount.updateMany({
+        where: { clientId, userId: actor.userId },
+        data: { isDefault: false },
+      }),
+      this.prisma.emailAccount.update({
+        where: { id: accountId },
+        data: { isDefault: true },
+      }),
+    ]);
+    return { success: true };
+  }
+
+  async disconnect(actor: AuthenticatedUser, accountId: string) {
+    const clientId = this.requireClient(actor);
+    const account = await this.prisma.emailAccount.findFirst({
+      where: { id: accountId, clientId, userId: actor.userId },
+    });
+    if (!account) throw new NotFoundException('Email account not found');
+
+    await this.prisma.emailAccount.update({
+      where: { id: accountId },
+      data: { status: EmailAccountStatus.DISCONNECTED },
+    });
+    return { success: true };
+  }
+
+  async markError(accountId: string, errorMsg: string) {
+    await this.prisma.emailAccount.update({
+      where: { id: accountId },
+      data: { status: EmailAccountStatus.ERROR, lastSyncError: errorMsg },
+    });
+  }
+
+  async updateSyncMeta(
+    accountId: string,
+    meta: Prisma.InputJsonValue,
+  ) {
+    await this.prisma.emailAccount.update({
+      where: { id: accountId },
+      data: { syncMetadata: meta, lastSyncAt: new Date(), lastSyncError: null },
+    });
+  }
+
+  async getActiveAccounts(clientId: string) {
+    return this.prisma.emailAccount.findMany({
+      where: { clientId, status: EmailAccountStatus.ACTIVE },
+    });
+  }
+}

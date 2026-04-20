@@ -43,6 +43,14 @@ type ResolveUrlInput = {
   cloneExistingAsset?: boolean;
 };
 
+type ResolveLiveAssetUrlInput = {
+  fileUrl?: string | null;
+  resourceType: StoredAssetResourceType;
+  resourceId: string;
+  clientId?: string | null;
+  ownerUserId?: string | null;
+};
+
 type StoredUploadResult = {
   asset: StoredAsset;
   fileUrl: string;
@@ -431,6 +439,40 @@ export class StorageService {
       where: { id: assetId },
       data: { isActive: false },
     });
+  }
+
+  async resolveLiveAssetUrl(
+    input: ResolveLiveAssetUrlInput,
+  ): Promise<string | null> {
+    const raw = input.fileUrl?.trim();
+    if (!raw) return null;
+
+    const assetId = this.assetIdFromUrl(raw);
+    if (!assetId) return raw;
+
+    const current = await this.prisma.storedAsset.findUnique({
+      where: { id: assetId },
+      select: { id: true, downloadToken: true, isActive: true },
+    });
+    if (current?.isActive && raw.includes(`/${current.downloadToken}`)) {
+      return raw;
+    }
+
+    const latest = await this.prisma.storedAsset.findFirst({
+      where: {
+        resourceType: input.resourceType,
+        resourceId: input.resourceId,
+        isActive: true,
+        ...(input.clientId !== undefined ? { clientId: input.clientId } : {}),
+        ...(input.ownerUserId !== undefined
+          ? { ownerUserId: input.ownerUserId }
+          : {}),
+      },
+      orderBy: { createdAt: 'desc' },
+      select: { id: true, downloadToken: true },
+    });
+
+    return latest ? this.assetUrl(latest) : null;
   }
 
   async openAsset(

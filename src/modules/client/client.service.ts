@@ -48,6 +48,34 @@ export class ClientService {
     if (!client) {
       throw new NotFoundException('Client not found');
     }
+    const logo = await this.storage.resolveLiveAssetUrl({
+      fileUrl: client.logo,
+      resourceType: StoredAssetResourceType.CLIENT_LOGO,
+      resourceId: client.id,
+      clientId: client.id,
+    });
+    if (logo !== client.logo) {
+      await this.prisma.client.updateMany({
+        where: { id: client.id },
+        data: { logo },
+      });
+      return this.prisma.client.findUniqueOrThrow({
+        where: { id: client.id },
+        include: {
+          owner: {
+            select: {
+              id: true,
+              email: true,
+              firstName: true,
+              lastName: true,
+              fullName: true,
+              role: true,
+            },
+          },
+          subscription: { include: { plan: { include: { features: true } } } },
+        },
+      });
+    }
     return client;
   }
 
@@ -154,7 +182,6 @@ export class ClientService {
       const next = dto.logo.trim();
       if (!next) {
         data.logo = null;
-        await this.storage.deactivateAssetByUrl(existing.logo);
       } else {
         const resolved = await this.storage.resolveInputUrl({
           fileUrl: next,
@@ -167,14 +194,13 @@ export class ClientService {
           cloneExistingAsset: true,
         });
         data.logo = resolved.fileUrl;
-        await this.storage.deactivateAssetByUrl(existing.logo);
       }
     }
     if (dto.website !== undefined) {
       data.website = dto.website.trim() || null;
     }
 
-    return this.prisma.client.update({
+    const updated = await this.prisma.client.update({
       where: { id: existing.id },
       data,
       include: {
@@ -189,6 +215,14 @@ export class ClientService {
         subscription: { include: { plan: { include: { features: true } } } },
       },
     });
+    if (
+      dto.logo !== undefined &&
+      existing.logo &&
+      existing.logo !== updated.logo
+    ) {
+      await this.storage.deactivateAssetByUrl(existing.logo);
+    }
+    return updated;
   }
 
   async uploadLogo(actor: AuthenticatedUser, file: Express.Multer.File) {
@@ -196,6 +230,9 @@ export class ClientService {
       throw new ForbiddenException(
         'Only the tenant owner can update company details',
       );
+    }
+    if (!file?.buffer?.length) {
+      throw new BadRequestException('File is required');
     }
     const existing = await this.prisma.client.findFirst({
       where: { id: actor.clientId, ownerId: actor.userId },

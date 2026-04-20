@@ -37,6 +37,7 @@ import { AdminModule } from './modules/admin/admin.module';
 import { ChatModule } from './chat/chat.module';
 import { CallsModule } from './calls/calls.module';
 import { CommunicationModule } from './modules/communication/communication.module';
+import { EmailCenterModule } from './modules/email-center/email-center.module';
 import { DashboardModule } from './modules/dashboard/dashboard.module';
 import { FeedbackModule } from './modules/feedback/feedback.module';
 import { ExternalAccountModule } from './modules/external-account/external-account.module';
@@ -147,6 +148,7 @@ const queueSupportImports: (Type<unknown> | DynamicModule)[] = queuesDisabled
     IntegrationsModule,
     PiIntelligenceModule,
     CommunicationModule,
+    EmailCenterModule,
     DashboardModule,
     ReportsModule,
     FeedbackModule,
