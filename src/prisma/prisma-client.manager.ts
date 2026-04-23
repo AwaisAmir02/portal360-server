@@ -45,9 +45,12 @@ export class PrismaClientManager implements OnModuleInit, OnModuleDestroy {
       adapter: new PrismaPg({ connectionString }),
     });
     this.sharedScoped = this.sharedBase.$extends(
-      createSharedTenantScopeExtension({
-        getClientId: () => this.tenantCtx.getCurrentClientId(),
-      }),
+      createSharedTenantScopeExtension(
+        {
+          getClientId: () => this.tenantCtx.getCurrentClientId(),
+        },
+        this.sharedBase,
+      ),
     ) as unknown as PrismaClient;
   }
 
@@ -143,16 +146,20 @@ export class PrismaClientManager implements OnModuleInit, OnModuleDestroy {
       this.logger.log('Database: connect skipped (E2E_SKIP_DB=1)');
       return;
     }
-    setTimeout(() => {
-      void this.sharedBase
-        .$connect()
-        .then(() => this.logger.log('Prisma master database connected'))
-        .catch((e: unknown) =>
-          this.logger.error(
-            `Prisma master connect failed: ${e instanceof Error ? e.message : String(e)}`,
-          ),
-        );
-    }, 0);
+    /** Non-blocking: do not await — keeps Nest bootstrap fast; Azure can open the HTTP port first. */
+    const started = Date.now();
+    void this.sharedBase
+      .$connect()
+      .then(() =>
+        this.logger.log(
+          `Prisma master database connected (${Date.now() - started}ms)`,
+        ),
+      )
+      .catch((e: unknown) =>
+        this.logger.error(
+          `Prisma master connect failed (${Date.now() - started}ms): ${e instanceof Error ? e.message : String(e)}`,
+        ),
+      );
   }
 
   async onModuleDestroy(): Promise<void> {

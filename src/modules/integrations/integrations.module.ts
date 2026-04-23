@@ -87,6 +87,10 @@ import { XeroSyncService } from './xero/xero-sync.service';
     IntegrationSyncOrchestratorService,
     IntegrationTokenService,
     EmailSendService,
+    GmailOAuthService,
+    OutlookOAuthService,
+    GmailIntegrationService,
+    OutlookIntegrationService,
   ],
 })
 export class IntegrationsModule {}

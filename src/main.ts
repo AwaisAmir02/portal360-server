@@ -4,92 +4,49 @@ import { Logger, RequestMethod, ValidationPipe } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { NestFactory } from '@nestjs/core';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+import type { INestApplication } from '@nestjs/common';
 import { WINSTON_MODULE_NEST_PROVIDER } from 'nest-winston';
 import { AppModule } from './app.module';
 import { isRedisDisabled } from './config/runtime-flags';
 import { RedisIoAdapter } from './redis/redis-io.adapter';
 
-async function bootstrap() {
-  assertProductionEnvOrExit();
+/** Azure Log Stream / container logs — always stdout so probes and crashes are visible. */
+function logStartup(message: string, data?: Record<string, unknown>): void {
+  const payload =
+    data !== undefined
+      ? `[portal360-backend] ${message} ${JSON.stringify(data)}`
+      : `[portal360-backend] ${message}`;
+  console.log(payload);
+}
 
-  const boot = new Logger('Bootstrap');
-  boot.log(
-    `Starting NestJS (NODE_ENV=${process.env.NODE_ENV ?? 'undefined'}, PORT=${process.env.PORT ?? 'unset'})`,
+process.on('unhandledRejection', (reason: unknown) => {
+  console.error(
+    '[portal360-backend] unhandledRejection',
+    reason instanceof Error ? reason.stack ?? reason.message : reason,
   );
+});
+process.on('uncaughtException', (err: Error) => {
+  console.error('[portal360-backend] uncaughtException', err?.stack ?? err);
+});
 
-  const app = await NestFactory.create(AppModule, {
-    bufferLogs: true,
-    rawBody: true,
-  });
-  app.useLogger(app.get(WINSTON_MODULE_NEST_PROVIDER));
-  app.enableShutdownHooks();
+/**
+ * Swagger/OpenAPI is expensive (deep route scan). In production it is off by default so the HTTP
+ * server binds quickly — Azure App Service / containers often allow ~230s before the port must listen.
+ * Set ENABLE_SWAGGER_UI=true to enable in production.
+ */
+function shouldExposeSwaggerUi(): boolean {
+  const raw = process.env.ENABLE_SWAGGER_UI?.trim().toLowerCase();
+  if (raw === 'true' || raw === '1' || raw === 'yes') return true;
+  if (raw === 'false' || raw === '0' || raw === 'no') return false;
+  return process.env.NODE_ENV !== 'production';
+}
 
-  const config = app.get(ConfigService);
-  const redisDisabled = isRedisDisabled();
-  const redisConn = config.get<string | Record<string, unknown>>(
-    'redis.connection',
-  );
-  const redisUrl =
-    typeof redisConn === 'string' && redisConn.startsWith('redis')
-      ? redisConn
-      : undefined;
-  const wsAdapter = new RedisIoAdapter(app);
-  app.useWebSocketAdapter(wsAdapter);
-
- 
-  app.setGlobalPrefix('api', {
-    exclude: [
-      { path: 'health', method: RequestMethod.GET },
-      { path: 'livez', method: RequestMethod.GET },
-      { path: 'readyz', method: RequestMethod.GET },
-      { path: 'xero-callback', method: RequestMethod.GET },
-      { path: 'xero/login-callback', method: RequestMethod.GET },
-    ],
-  });
-  app.useGlobalPipes(
-    new ValidationPipe({
-      whitelist: true,
-      forbidNonWhitelisted: true,
-      transform: true,
-      transformOptions: { enableImplicitConversion: true },
-    }),
-  );
-
-  // Enable CORS for browser calls from the frontend dev server (e.g. :3000).
-  // Fixes: `No 'Access-Control-Allow-Origin' header ... blocked by CORS policy`.
-  const isProd = process.env.NODE_ENV === 'production';
-  const corsOriginEnv = process.env.CORS_ORIGIN?.trim();
-  const devOrigins = ['http://localhost:3000', 'http://127.0.0.1:3000'];
-  const corsLogger = new Logger('Bootstrap');
-  if (isProd && !corsOriginEnv) {
-    corsLogger.warn(
-      'CORS_ORIGIN is unset — browser cross-origin API calls may fail until you set it to your frontend URL(s).',
-    );
-  }
-  app.enableCors({
-    origin: corsOriginEnv
-      ? corsOriginEnv.split(',').map((s) => s.trim())
-      : isProd
-        ? false
-        : devOrigins,
-    credentials: true,
-    methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Authorization', 'Content-Type'],
-  });
-
-  /** Public base URL for OpenAPI “Servers” (Try it out). Override in Azure: API_PUBLIC_URL */
-  const apiPublicUrl =
-    process.env.API_PUBLIC_URL?.trim().replace(/\/$/, '') ||
-    'https://portal360v2backend.azurewebsites.net';
-
-  /** Azure sets `PORT` (e.g. 8080). Local dev may omit it — use config, or 8080 in production. */
-  const parsedPort = Number.parseInt(process.env.PORT ?? '', 10);
-  const port =
-    Number.isFinite(parsedPort) && parsedPort > 0
-      ? parsedPort
-      : process.env.NODE_ENV === 'production'
-        ? 8080
-        : (config.get<number>('port', { infer: true }) ?? 3000);
+async function mountSwaggerDocumentation(
+  app: INestApplication,
+  boot: Logger,
+  apiPublicUrl: string,
+  port: number,
+): Promise<void> {
   const localSwaggerPort =
     process.env.SWAGGER_LOCAL_PORT?.trim() || String(port);
 
@@ -160,17 +117,10 @@ async function bootstrap() {
     .build();
 
   const expressInstance = app.getHttpAdapter().getInstance();
-  expressInstance.get('/', (_req: unknown, res: any) => res.status(200).send('OK'));
-  expressInstance.get('/health', (_req: unknown, res: any) =>
-    res.status(200).json({ status: 'ok' }),
-  );
-
   const document = SwaggerModule.createDocument(app, swaggerConfig, {
     deepScanRoutes: true,
   });
 
-  // Also serve the OpenAPI JSON at stable URLs (useful for clients that
-  // expect `.../docs/swagger.json` rather than reading it only from Swagger UI).
   expressInstance.get('/api/swagger.json', (_req: unknown, res: any) =>
     res.json(document),
   );
@@ -188,10 +138,143 @@ async function bootstrap() {
     },
   });
 
-  await app.listen(port, '0.0.0.0');
+  boot.log(`OpenAPI docs available at /api/docs`);
+}
+
+function resolveListenPort(config: ConfigService): number {
+  const raw = process.env.PORT?.trim();
+  if (raw) {
+    const n = Number.parseInt(raw, 10);
+    if (Number.isFinite(n) && n > 0) {
+      return n;
+    }
+    logStartup('Invalid PORT env; using default', { PORT: raw });
+  }
+  /** Azure App Service injects PORT (often 8080). */
+  return process.env.NODE_ENV === 'production'
+    ? 8080
+    : (config.get<number>('port', { infer: true }) ?? 3000);
+}
+
+async function bootstrap() {
+  const bootStartedAt = Date.now();
+  logStartup('Process starting', {
+    node: process.version,
+    cwd: process.cwd(),
+    NODE_ENV: process.env.NODE_ENV ?? 'undefined',
+    PORT: process.env.PORT ?? 'unset',
+  });
+  assertProductionEnvOrExit();
+
+  const boot = new Logger('Bootstrap');
   boot.log(
-    `HTTP server listening on http://0.0.0.0:${port} (root: GET /, health: GET /health, livez: GET /livez, readyz: GET /readyz, API prefix: /api)`,
+    `Booting NestJS (NODE_ENV=${process.env.NODE_ENV ?? 'undefined'}, PORT=${process.env.PORT ?? 'unset'})`,
   );
+
+  const app = await NestFactory.create(AppModule, {
+    bufferLogs: true,
+    rawBody: true,
+  });
+  app.useLogger(app.get(WINSTON_MODULE_NEST_PROVIDER));
+  app.enableShutdownHooks();
+
+  const config = app.get(ConfigService);
+  const redisDisabled = isRedisDisabled();
+  const redisConn = config.get<string | Record<string, unknown>>(
+    'redis.connection',
+  );
+  const redisUrl =
+    typeof redisConn === 'string' && redisConn.startsWith('redis')
+      ? redisConn
+      : undefined;
+  const wsAdapter = new RedisIoAdapter(app);
+  app.useWebSocketAdapter(wsAdapter);
+
+  app.setGlobalPrefix('api', {
+    exclude: [
+      { path: 'health', method: RequestMethod.GET },
+      { path: 'livez', method: RequestMethod.GET },
+      { path: 'readyz', method: RequestMethod.GET },
+      { path: 'xero-callback', method: RequestMethod.GET },
+      { path: 'xero/login-callback', method: RequestMethod.GET },
+    ],
+  });
+  app.useGlobalPipes(
+    new ValidationPipe({
+      whitelist: true,
+      forbidNonWhitelisted: true,
+      transform: true,
+      transformOptions: { enableImplicitConversion: true },
+    }),
+  );
+
+  const isProd = process.env.NODE_ENV === 'production';
+  const corsOriginEnv = process.env.CORS_ORIGIN?.trim();
+  const devOrigins = ['http://localhost:3000', 'http://127.0.0.1:3000'];
+  const corsLogger = new Logger('Bootstrap');
+  if (isProd && !corsOriginEnv) {
+    corsLogger.warn(
+      'CORS_ORIGIN is unset — browser cross-origin API calls may fail until you set it to your frontend URL(s).',
+    );
+  }
+  app.enableCors({
+    origin: corsOriginEnv
+      ? corsOriginEnv.split(',').map((s) => s.trim())
+      : isProd
+        ? false
+        : devOrigins,
+    credentials: true,
+    methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Authorization', 'Content-Type'],
+  });
+
+  const apiPublicUrl =
+    process.env.API_PUBLIC_URL?.trim().replace(/\/$/, '') ||
+    'https://portal360v2backend-chhyc3dccdcug6d9.australiaeast-01.azurewebsites.net';
+
+  const PORT = resolveListenPort(config);
+  const HOST =
+    process.env.HOST?.trim() ||
+    (process.env.NODE_ENV === 'production' ? '0.0.0.0' : '127.0.0.1');
+
+  const expressInstance = app.getHttpAdapter().getInstance();
+  /** Warmup / root probe — must respond before heavy init completes elsewhere. */
+  expressInstance.get('/', (_req: unknown, res: any) => res.status(200).send('OK'));
+  expressInstance.get('/health', (_req: unknown, res: any) =>
+    res.status(200).json({ status: 'ok' }),
+  );
+
+  logStartup('Binding HTTP server', {
+    host: HOST,
+    resolvedPort: PORT,
+    processEnvPORT: process.env.PORT ?? 'unset',
+  });
+
+  /** Bind TCP locally in dev; production can override with HOST=0.0.0.0. */
+  await app.listen(PORT, HOST, () => {
+    console.log(`Server running on port ${PORT}`);
+  });
+  const listenMs = Date.now() - bootStartedAt;
+  boot.log(
+    `HTTP server listening on http://${HOST}:${PORT} (process.env.PORT=${process.env.PORT ?? 'unset'}, resolved=${PORT}, ${listenMs}ms since process start)`,
+  );
+  boot.log(
+    `Probes: GET / (OK), GET /health, GET /livez, GET /readyz (DB+Redis), API prefix: /api`,
+  );
+
+  if (shouldExposeSwaggerUi()) {
+    try {
+      await mountSwaggerDocumentation(app, boot, apiPublicUrl, PORT);
+    } catch (e: unknown) {
+      boot.warn(
+        `Swagger setup failed (${e instanceof Error ? e.message : String(e)}); API still running`,
+      );
+    }
+  } else {
+    boot.log(
+      'Swagger UI disabled (production default). Set ENABLE_SWAGGER_UI=true to enable.',
+    );
+  }
 
   if (redisUrl && !redisDisabled) {
     void wsAdapter.connectToRedis(redisUrl).catch((e: unknown) => {
@@ -214,8 +297,10 @@ bootstrap().catch((err: unknown) => {
   const logger = new Logger('Bootstrap');
   if (err instanceof Error) {
     logger.error(err.message, err.stack);
+    console.error('[portal360-backend] Bootstrap failed:', err.message, err.stack);
   } else {
     logger.error(String(err));
+    console.error('[portal360-backend] Bootstrap failed:', String(err));
   }
   process.exit(1);
 });

@@ -54,7 +54,7 @@ export class ESignService {
         ...payload,
         type: 'esign_signer',
       },
-      { expiresIn: '30d', secret: process.env.JWT_ACCESS_SECRET },
+      { expiresIn: '30d' },
     );
   }
 

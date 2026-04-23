@@ -2,14 +2,11 @@ import { BadRequestException } from '@nestjs/common';
 import type { Response } from 'express';
 import { ConfigService } from '@nestjs/config';
 
-/**
- * Browser redirect after Gmail / Outlook OAuth (same pattern as Xero).
- */
 export async function handleEmailOAuthBrowserCallback(
   res: Response,
   config: ConfigService,
   provider: 'GMAIL' | 'OUTLOOK',
-  complete: (code: string, state: string) => Promise<unknown>,
+  complete: (code: string, state: string) => Promise<{ redirectPath?: string } | unknown>,
   params: {
     code?: string;
     state?: string;
@@ -22,11 +19,12 @@ export async function handleEmailOAuthBrowserCallback(
     process.env.XERO_OAUTH_BROWSER_REDIRECT_BASE?.replace(/\/$/, '') ||
     '';
 
-  const redirectErr = (message: string) => {
+  const redirectErr = (message: string, redirectPath?: string) => {
     if (!browserBase) return;
+    const basePath = redirectPath ?? '/marketplace';
     res.redirect(
       302,
-      `${browserBase}/marketplace?connect_result=${provider}&result=error&error=${encodeURIComponent(message)}`,
+      `${browserBase}${basePath}?connect_result=${provider}&result=error&error=${encodeURIComponent(message)}`,
     );
   };
 
@@ -48,15 +46,22 @@ export async function handleEmailOAuthBrowserCallback(
   }
 
   try {
-    const data = await complete(params.code.trim(), params.state.trim());
+    const result = await complete(params.code.trim(), params.state.trim());
     if (browserBase) {
+      const redirectPath =
+        result != null &&
+        typeof result === 'object' &&
+        'redirectPath' in (result as object) &&
+        typeof (result as { redirectPath?: string }).redirectPath === 'string'
+          ? (result as { redirectPath: string }).redirectPath
+          : '/marketplace';
       res.redirect(
         302,
-        `${browserBase}/marketplace?connect_result=${provider}&result=success`,
+        `${browserBase}${redirectPath}?connect_result=${provider}&result=success`,
       );
       return;
     }
-    res.status(200).json(data);
+    res.status(200).json(result);
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
     if (browserBase) {

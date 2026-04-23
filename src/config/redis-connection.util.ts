@@ -1,13 +1,21 @@
 import type { RedisOptions } from 'ioredis';
+import { isRedisDisabled } from './runtime-flags';
 
 /**
  * Redis for Portal360 — prefer `REDIS_URL` (Azure `rediss://…:6380`, Upstash, etc.).
  * If unset, `REDIS_HOST` + `REDIS_PORT` (+ optional user/password) are supported for Redis Cloud / legacy setups.
  * Local dev fallback: `redis://127.0.0.1:6379` when nothing else is set.
+ *
+ * When Redis is disabled (`DISABLE_REDIS=1` / `ENABLE_REDIS=false`), returns a local placeholder URL so
+ * `ConfigModule` can load without throwing in production; `RedisService` and Bull do not connect.
  */
 export function resolveRedisConnection(
   env: NodeJS.ProcessEnv,
 ): string | RedisOptions {
+  if (isRedisDisabled(env)) {
+    return 'redis://127.0.0.1:6379';
+  }
+
   const url = env.REDIS_URL?.trim();
   if (url) {
     return url;

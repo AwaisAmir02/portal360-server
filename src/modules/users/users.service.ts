@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ForbiddenException,
   Injectable,
   NotFoundException,
@@ -46,6 +47,23 @@ export class UsersService {
     if (!user) {
       throw new NotFoundException('User not found');
     }
+    const profileImage = await this.storage.resolveLiveAssetUrl({
+      fileUrl: user.profileImage,
+      resourceType: StoredAssetResourceType.USER_PROFILE_IMAGE,
+      resourceId: userId,
+      clientId: user.clientId,
+      ownerUserId: userId,
+    });
+    if (profileImage !== user.profileImage) {
+      await this.prisma.user.updateMany({
+        where: { id: userId },
+        data: { profileImage },
+      });
+      return this.prisma.user.findUniqueOrThrow({
+        where: { id: userId },
+        select: userPublicSelect,
+      });
+    }
     return user;
   }
 
@@ -65,7 +83,6 @@ export class UsersService {
       const next = dto.profileImage.trim();
       if (!next) {
         data.profileImage = null;
-        await this.storage.deactivateAssetByUrl(current?.profileImage);
       } else {
         const resolved = await this.storage.resolveInputUrl({
           fileUrl: next,
@@ -78,7 +95,6 @@ export class UsersService {
           cloneExistingAsset: true,
         });
         data.profileImage = resolved.fileUrl;
-        await this.storage.deactivateAssetByUrl(current?.profileImage);
       }
     }
     if (dto.phone !== undefined) {
@@ -108,6 +124,13 @@ export class UsersService {
       where: { id: userId },
       data,
     });
+    if (
+      dto.profileImage !== undefined &&
+      current?.profileImage &&
+      current.profileImage !== data.profileImage
+    ) {
+      await this.storage.deactivateAssetByUrl(current.profileImage);
+    }
 
     const updated = await this.prisma.user.findUniqueOrThrow({
       where: { id: userId },
@@ -127,6 +150,9 @@ export class UsersService {
   }
 
   async uploadProfileImage(userId: string, file: Express.Multer.File) {
+    if (!file?.buffer?.length) {
+      throw new BadRequestException('File is required');
+    }
     const user = await this.prisma.user.findUniqueOrThrow({
       where: { id: userId },
       select: { clientId: true, profileImage: true },

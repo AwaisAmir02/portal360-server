@@ -22,9 +22,10 @@ export function assertProductionEnvOrExit(): void {
     logger.log('Environment validation passed');
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
-    logger.error(
-      `Missing or invalid environment variables — fix Azure App Settings / Key Vault: ${msg}`,
-    );
+    const detail = `Missing or invalid environment variables — fix Azure App Settings / Key Vault: ${msg}`;
+    logger.error(detail);
+    // Duplicate to stdout — Winston may not flush before process.exit(1) in containers.
+    console.error('[portal360-backend] Env validation failed:', detail);
     process.exit(1);
   }
 }

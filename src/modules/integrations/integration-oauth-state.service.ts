@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { IntegrationProvider } from '@prisma/client';
+import { EmailSyncTimeframe, IntegrationProvider } from '@prisma/client';
 import { randomUUID } from 'crypto';
 import { RedisService } from '../../redis/redis.service';
 
@@ -10,6 +10,16 @@ export type OAuthStatePayload = {
   clientId: string;
   userId: string;
   provider: IntegrationProvider;
+  source?: string;
+  redirectPath?: string;
+  emailAccountSettings?: {
+    syncTimeframe?: EmailSyncTimeframe;
+    syncFromDate?: string | null;
+    saveAttachments?: boolean;
+    orgVisible?: boolean;
+    orgVisibleClientMapped?: boolean;
+    allowOrgSend?: boolean;
+  };
 };
 
 @Injectable()

@@ -5,9 +5,11 @@ import {
   Logger,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { IntegrationProvider } from '@prisma/client';
+import { EmailAccountProvider, EmailAccountStatus, IntegrationProvider } from '@prisma/client';
 import { encryptIntegrationSecret } from '../../../common/crypto/integration-token.crypto';
 import type { AuthenticatedUser } from '../../../common/interfaces/authenticated-user.interface';
+import { PrismaService } from '../../../prisma/prisma.service';
+import { emailAccountSettingsCreateData } from '../../email-center/email-account-settings';
 import { IntegrationOAuthStateService } from '../integration-oauth-state.service';
 import { IntegrationsRepository } from '../integrations.repository';
 import { OutlookOAuthService } from './outlook-oauth.service';
@@ -21,6 +23,7 @@ export class OutlookIntegrationService {
     private readonly config: ConfigService,
     private readonly outlookOAuth: OutlookOAuthService,
     private readonly oauthState: IntegrationOAuthStateService,
+    private readonly prisma: PrismaService,
   ) {}
 
   private requireOwner(actor: AuthenticatedUser): string {
@@ -97,6 +100,39 @@ export class OutlookIntegrationService {
       clientId: payload.clientId,
       mailbox: emailAddr,
     });
+
+    if (payload.source === 'email_center') {
+      const isFirst = (await this.prisma.emailAccount.count({
+        where: { clientId: payload.clientId, userId: payload.userId },
+      })) === 0;
+      await this.prisma.emailAccount.upsert({
+        where: { clientId_userId_emailAddress: { clientId: payload.clientId, userId: payload.userId, emailAddress: emailAddr.toLowerCase() } },
+        create: {
+          clientId: payload.clientId,
+          userId: payload.userId,
+          provider: EmailAccountProvider.OUTLOOK,
+          emailAddress: emailAddr.toLowerCase(),
+          displayName: emailAddr,
+          accessTokenEnc: accessEnc,
+          refreshTokenEnc: refreshEnc,
+          ...emailAccountSettingsCreateData(payload.emailAccountSettings ?? {}),
+          isDefault: isFirst,
+          status: EmailAccountStatus.ACTIVE,
+        },
+        update: {
+          accessTokenEnc: accessEnc,
+          refreshTokenEnc: refreshEnc ?? undefined,
+          ...emailAccountSettingsCreateData(payload.emailAccountSettings ?? {}),
+          status: EmailAccountStatus.ACTIVE,
+          lastSyncError: null,
+        },
+      });
+      return {
+        provider: 'OUTLOOK' as const,
+        mailbox: emailAddr,
+        redirectPath: payload.redirectPath ?? '/communicationcenter',
+      };
+    }
 
     return { provider: 'OUTLOOK' as const, mailbox: emailAddr };
   }
