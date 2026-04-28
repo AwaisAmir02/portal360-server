@@ -48,6 +48,24 @@ import { SendOtpDto } from './dto/send-otp.dto';
 import { VerifyOtpDto } from './dto/verify-otp.dto';
 import { GoogleLoginDto } from './dto/google-login.dto';
 import { TwoFactorCodeDto } from './dto/two-factor-code.dto';
+import { MfaSendSmsDto } from './dto/mfa-send-sms.dto';
+import { MfaVerifySmsDto } from './dto/mfa-verify-sms.dto';
+import { MfaVerifyEmailDto } from './dto/mfa-verify-email.dto';
+import { MfaChallengeSendDto } from './dto/mfa-challenge-send.dto';
+import { MfaChallengeVerifyDto } from './dto/mfa-challenge-verify.dto';
+import { PasskeyRegisterVerifyDto, PasskeyAuthVerifyDto } from './dto/passkey-register.dto';
+import { SmsService } from '../../common/services/sms.service';
+import { EmailService } from '../../email/email.service';
+import {
+  generateRegistrationOptions,
+  verifyRegistrationResponse,
+  generateAuthenticationOptions,
+  verifyAuthenticationResponse,
+} from '@simplewebauthn/server';
+import type {
+  AuthenticatorTransportFuture,
+  CredentialDeviceType,
+} from '@simplewebauthn/server';
 
 const REDIS_KEY_PW_RESET = 'auth:pw-reset';
 const REDIS_KEY_OTP = 'auth:otp';
@@ -55,6 +73,12 @@ const REDIS_KEY_OTP_ATTEMPTS = 'auth:otp-attempts';
 const REDIS_SIGNUP_OTP = 'auth:signup-otp';
 const REDIS_SIGNUP_OTP_ATTEMPTS = 'auth:signup-otp-attempts';
 const REDIS_SIGNUP_VERIFIED = 'auth:signup-verified';
+const REDIS_KEY_MFA_OTP = 'auth:mfa-otp';
+const REDIS_KEY_MFA_OTP_ATTEMPTS = 'auth:mfa-otp-attempts';
+const REDIS_KEY_MFA_CHALLENGE = 'auth:mfa-challenge';
+const REDIS_KEY_PASSKEY_REG = 'auth:passkey-reg';
+const REDIS_KEY_PASSKEY_AUTH = 'auth:passkey-auth';
+const PASSKEY_CHALLENGE_TTL = 5 * 60; // 5 min
 const OTP_TTL_SECONDS = 10 * 60;
 const OTP_MAX_ATTEMPTS = 5;
 const RESET_TTL_SECONDS = 20 * 60;
@@ -69,6 +93,8 @@ export class AuthService {
     private readonly jwt: JwtService,
     private readonly config: ConfigService,
     private readonly redis: RedisService,
+    private readonly sms: SmsService,
+    private readonly emailService: EmailService,
     @Optional()
     @InjectQueue(QUEUE_EMAIL)
     private readonly emailQueue?: Queue<EmailJobData>,
@@ -471,9 +497,7 @@ export class AuthService {
 
   async login(dto: LoginDto) {
     const email = dto.email.trim().toLowerCase();
-    const user = await this.prisma.user.findUnique({
-      where: { email },
-    });
+    const user = await this.prisma.user.findUnique({ where: { email } });
     if (!user?.isActive) {
       throw new UnauthorizedException('Invalid email or password');
     }
@@ -481,25 +505,40 @@ export class AuthService {
     if (!valid) {
       throw new UnauthorizedException('Invalid email or password');
     }
-    const tf = await this.prisma.twoFactorSecret.findUnique({
-      where: { userId: user.id },
-    });
-    if (tf?.isEnabled) {
-      if (dto.totpCode) {
-        await this.assertTwoFactor(user.id, dto.totpCode);
-      } else {
-        const accessSecret = this.config.getOrThrow<string>('jwt.accessSecret');
-        const twoFactorToken = await this.jwt.signAsync(
-          { sub: user.id, purpose: '2fa_pending' },
-          { secret: accessSecret, expiresIn: '5m' },
-        );
-        return {
-          requiresTwoFactor: true as const,
-          twoFactorToken,
-          expiresInSec: 300,
-        };
-      }
+
+    // ── Unified MFA check — all methods go through mfaRequired flow ─────────
+    // Sync mfaTotpEnabled from TwoFactorSecret for backwards compat
+    const tf = await this.prisma.twoFactorSecret.findUnique({ where: { userId: user.id } });
+    if (tf?.isEnabled && !user.mfaTotpEnabled) {
+      // Auto-sync: TOTP was enabled via old flow, mark new flag
+      await this.prisma.user.update({ where: { id: user.id }, data: { mfaTotpEnabled: true, mfaEnabled: true } });
+      user.mfaTotpEnabled = true;
+      user.mfaEnabled = true;
     }
+
+    const hasMfa = user.mfaEmailEnabled || user.mfaSmsEnabled || user.mfaTotpEnabled;
+    const passkeyCount = await this.prisma.passkey.count({ where: { userId: user.id } });
+    if (hasMfa || passkeyCount > 0) {
+      const availableMethods: string[] = [];
+      if (user.mfaEmailEnabled) availableMethods.push('email');
+      if (user.mfaSmsEnabled) availableMethods.push('sms');
+      if (user.mfaTotpEnabled) availableMethods.push('totp');
+      if (passkeyCount > 0) availableMethods.push('passkey');
+
+      const accessSecret = this.config.getOrThrow<string>('jwt.accessSecret');
+      const mfaToken = await this.jwt.signAsync(
+        { sub: user.id, purpose: 'mfa_challenge' },
+        { secret: accessSecret, expiresIn: '10m' },
+      );
+      await this.redis.setex(`${REDIS_KEY_MFA_CHALLENGE}:${mfaToken}`, 600, user.id);
+      return {
+        mfaRequired: true as const,
+        mfaToken,
+        availableMethods,
+        expiresInSec: 600,
+      };
+    }
+
     const tokens = await this.issueTokens(user);
     return {
       user: this.toPublicUser(user),
@@ -653,6 +692,464 @@ export class AuthService {
       data: { isEnabled: false },
     });
     return { enabled: false };
+  }
+
+  // ─── MFA: Email ────────────────────────────────────────────────────────────
+
+  async mfaSendEmailCode(userId: string) {
+    const user = await this.prisma.user.findUnique({ where: { id: userId } });
+    if (!user) throw new UnauthorizedException('User not found');
+
+    const code = `${randomInt(100000, 1000000)}`;
+    const codeHash = this.hashToken(code);
+    await this.redis.setex(`${REDIS_KEY_MFA_OTP}:email:${userId}`, OTP_TTL_SECONDS, codeHash);
+    await this.redis.setex(`${REDIS_KEY_MFA_OTP_ATTEMPTS}:email:${userId}`, OTP_TTL_SECONDS, '0');
+    await this.emailService.sendOTPEmail(user.email, code);
+    return { sent: true, email: user.email };
+  }
+
+  async mfaVerifyEmailCode(userId: string, dto: MfaVerifyEmailDto) {
+    const otpKey = `${REDIS_KEY_MFA_OTP}:email:${userId}`;
+    const attemptsKey = `${REDIS_KEY_MFA_OTP_ATTEMPTS}:email:${userId}`;
+
+    const storedHash = await this.redis.get(otpKey);
+    if (!storedHash) throw new BadRequestException('Code expired or not sent — request a new code');
+
+    const attempts = Number((await this.redis.get(attemptsKey)) ?? '0');
+    if (attempts >= OTP_MAX_ATTEMPTS) throw new ForbiddenException('Too many attempts — request a new code');
+
+    if (storedHash !== this.hashToken(dto.code)) {
+      await this.redis.setex(attemptsKey, OTP_TTL_SECONDS, String(attempts + 1));
+      throw new BadRequestException('Invalid code');
+    }
+
+    await this.redis.del(otpKey, attemptsKey);
+    await this.prisma.user.update({
+      where: { id: userId },
+      data: { mfaEmailEnabled: true, mfaEnabled: true },
+    });
+    return { enabled: true, method: 'email' };
+  }
+
+  async mfaDisableEmail(userId: string) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { mfaSmsEnabled: true },
+    });
+    if (!user) throw new UnauthorizedException('User not found');
+    await this.prisma.user.update({
+      where: { id: userId },
+      data: { mfaEmailEnabled: false, mfaEnabled: user.mfaSmsEnabled },
+    });
+    return { enabled: false, method: 'email' };
+  }
+
+  // ─── MFA: SMS (Twilio) ──────────────────────────────────────────────────────
+
+  async mfaSendSmsCode(userId: string, dto: MfaSendSmsDto) {
+    const phone = dto.phone.trim();
+
+    // Restrict to Australian numbers only (+61)
+    if (!phone.startsWith('+61')) {
+      throw new BadRequestException(
+        'Only Australian mobile numbers (+61) are supported for SMS authentication.',
+      );
+    }
+
+    const code = `${randomInt(100000, 1000000)}`;
+    const codeHash = this.hashToken(code);
+    await this.redis.setex(`${REDIS_KEY_MFA_OTP}:sms:${userId}`, OTP_TTL_SECONDS, codeHash);
+    await this.redis.setex(`${REDIS_KEY_MFA_OTP_ATTEMPTS}:sms:${userId}`, OTP_TTL_SECONDS, '0');
+    await this.redis.setex(`${REDIS_KEY_MFA_OTP}:sms-phone:${userId}`, OTP_TTL_SECONDS, phone);
+    await this.sms.sendSms(phone, `Your Portal360 verification code: ${code}. Expires in ${OTP_TTL_SECONDS / 60} minutes.`);
+    return { sent: true };
+  }
+
+  async mfaVerifySmsCode(userId: string, dto: MfaVerifySmsDto) {
+    const phone = dto.phone.trim();
+    const otpKey = `${REDIS_KEY_MFA_OTP}:sms:${userId}`;
+    const attemptsKey = `${REDIS_KEY_MFA_OTP_ATTEMPTS}:sms:${userId}`;
+    const phoneKey = `${REDIS_KEY_MFA_OTP}:sms-phone:${userId}`;
+
+    const storedHash = await this.redis.get(otpKey);
+    if (!storedHash) throw new BadRequestException('Code expired or not sent — request a new code');
+
+    const storedPhone = await this.redis.get(phoneKey);
+    if (!storedPhone || storedPhone !== phone) throw new BadRequestException('Phone number does not match');
+
+    const attempts = Number((await this.redis.get(attemptsKey)) ?? '0');
+    if (attempts >= OTP_MAX_ATTEMPTS) throw new ForbiddenException('Too many attempts — request a new code');
+
+    if (storedHash !== this.hashToken(dto.code)) {
+      await this.redis.setex(attemptsKey, OTP_TTL_SECONDS, String(attempts + 1));
+      throw new BadRequestException('Invalid code');
+    }
+
+    await this.redis.del(otpKey, attemptsKey, phoneKey);
+    await this.prisma.user.update({
+      where: { id: userId },
+      data: { mfaSmsEnabled: true, mfaEnabled: true, mfaPhone: phone },
+    });
+    return { enabled: true, method: 'sms', phone };
+  }
+
+  async mfaDisableSms(userId: string) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { mfaEmailEnabled: true },
+    });
+    if (!user) throw new UnauthorizedException('User not found');
+    await this.prisma.user.update({
+      where: { id: userId },
+      data: { mfaSmsEnabled: false, mfaPhone: null, mfaEnabled: user.mfaEmailEnabled },
+    });
+    return { enabled: false, method: 'sms' };
+  }
+
+  // ─── MFA: Disable all ──────────────────────────────────────────────────────
+
+  async mfaDisable(userId: string) {
+    await this.prisma.user.update({
+      where: { id: userId },
+      data: { mfaEnabled: false, mfaMethod: null, mfaPhone: null, mfaEmailEnabled: false, mfaSmsEnabled: false, mfaTotpEnabled: false },
+    });
+    await this.prisma.twoFactorSecret.updateMany({ where: { userId }, data: { isEnabled: false } });
+    return { enabled: false };
+  }
+
+  // ─── MFA: Status ───────────────────────────────────────────────────────────
+
+  async mfaStatus(userId: string) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { mfaEmailEnabled: true, mfaSmsEnabled: true, mfaTotpEnabled: true, mfaPhone: true },
+    });
+    if (!user) throw new UnauthorizedException('User not found');
+
+    // Sync mfaTotpEnabled from TwoFactorSecret for backwards compat
+    let totpEnabled = user.mfaTotpEnabled;
+    if (!totpEnabled) {
+      const tf = await this.prisma.twoFactorSecret.findUnique({ where: { userId }, select: { isEnabled: true } });
+      if (tf?.isEnabled) {
+        totpEnabled = true;
+        await this.prisma.user.update({ where: { id: userId }, data: { mfaTotpEnabled: true, mfaEnabled: true } });
+      }
+    }
+
+    const passkeyCount = await this.prisma.passkey.count({ where: { userId } });
+    return {
+      emailEnabled: user.mfaEmailEnabled,
+      smsEnabled: user.mfaSmsEnabled,
+      totpEnabled,
+      passkeysEnabled: passkeyCount > 0,
+      passkeyCount,
+      phone: user.mfaPhone ? `***${user.mfaPhone.slice(-4)}` : null,
+    };
+  }
+
+  // ─── MFA Login Challenge ───────────────────────────────────────────────────
+
+  async mfaChallengeSend(dto: MfaChallengeSendDto) {
+    const userId = await this.resolveMfaChallengeToken(dto.mfaToken);
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { email: true, mfaEmailEnabled: true, mfaSmsEnabled: true, mfaPhone: true },
+    });
+    if (!user) throw new UnauthorizedException('User not found');
+
+    if (dto.method === 'email') {
+      if (!user.mfaEmailEnabled) throw new BadRequestException('Email MFA is not enabled for this account');
+      const code = `${randomInt(100000, 1000000)}`;
+      await this.redis.setex(`${REDIS_KEY_MFA_OTP}:login-email:${userId}`, OTP_TTL_SECONDS, this.hashToken(code));
+      await this.redis.setex(`${REDIS_KEY_MFA_OTP_ATTEMPTS}:login-email:${userId}`, OTP_TTL_SECONDS, '0');
+      await this.emailService.sendOTPEmail(user.email, code);
+      return { sent: true, method: 'email', hint: user.email.replace(/(.{2}).+(@.+)/, '$1***$2') };
+    }
+
+    if (dto.method === 'sms') {
+      if (!user.mfaSmsEnabled || !user.mfaPhone) throw new BadRequestException('SMS MFA is not enabled for this account');
+      const code = `${randomInt(100000, 1000000)}`;
+      await this.redis.setex(`${REDIS_KEY_MFA_OTP}:login-sms:${userId}`, OTP_TTL_SECONDS, this.hashToken(code));
+      await this.redis.setex(`${REDIS_KEY_MFA_OTP_ATTEMPTS}:login-sms:${userId}`, OTP_TTL_SECONDS, '0');
+      await this.sms.sendSms(user.mfaPhone, `Your Portal360 login code: ${code}. Expires in ${OTP_TTL_SECONDS / 60} minutes.`);
+      return { sent: true, method: 'sms', hint: `***${user.mfaPhone.slice(-4)}` };
+    }
+
+    throw new BadRequestException('Invalid method');
+  }
+
+  async mfaChallengeVerify(dto: MfaChallengeVerifyDto) {
+    const userId = await this.resolveMfaChallengeToken(dto.mfaToken);
+
+    // ── TOTP verify (no OTP stored in Redis — uses speakeasy live check) ──────
+    if (dto.method === 'totp') {
+      const tf = await this.prisma.twoFactorSecret.findUnique({ where: { userId } });
+      if (!tf?.isEnabled) throw new BadRequestException('TOTP MFA is not enabled for this account');
+      const ok = speakeasy.totp.verify({ token: dto.code, secret: tf.secret, encoding: 'base32', window: 1 });
+      if (!ok) throw new BadRequestException('Invalid authenticator code');
+      await this.redis.del(`${REDIS_KEY_MFA_CHALLENGE}:${dto.mfaToken}`);
+      const user = await this.prisma.user.findUnique({ where: { id: userId } });
+      if (!user?.isActive) throw new UnauthorizedException('User not found');
+      const tokens = await this.issueTokens(user);
+      return { user: this.toPublicUser(user), accessToken: tokens.accessToken, refreshToken: tokens.refreshToken };
+    }
+
+    const redisKey = dto.method === 'email'
+      ? `${REDIS_KEY_MFA_OTP}:login-email:${userId}`
+      : `${REDIS_KEY_MFA_OTP}:login-sms:${userId}`;
+    const attemptsKey = dto.method === 'email'
+      ? `${REDIS_KEY_MFA_OTP_ATTEMPTS}:login-email:${userId}`
+      : `${REDIS_KEY_MFA_OTP_ATTEMPTS}:login-sms:${userId}`;
+
+    const storedHash = await this.redis.get(redisKey);
+    if (!storedHash) throw new BadRequestException('Code expired or not sent — request a new code');
+
+    const attempts = Number((await this.redis.get(attemptsKey)) ?? '0');
+    if (attempts >= OTP_MAX_ATTEMPTS) throw new ForbiddenException('Too many attempts — request a new code');
+
+    if (storedHash !== this.hashToken(dto.code)) {
+      await this.redis.setex(attemptsKey, OTP_TTL_SECONDS, String(attempts + 1));
+      throw new BadRequestException('Invalid code');
+    }
+
+    await this.redis.del(redisKey, attemptsKey, `${REDIS_KEY_MFA_CHALLENGE}:${dto.mfaToken}`);
+    const user = await this.prisma.user.findUnique({ where: { id: userId } });
+    if (!user?.isActive) throw new UnauthorizedException('User not found');
+    const tokens = await this.issueTokens(user);
+    return { user: this.toPublicUser(user), accessToken: tokens.accessToken, refreshToken: tokens.refreshToken };
+  }
+
+  // ─── MFA: TOTP (Google Authenticator) ─────────────────────────────────────
+  // Note: enableTwoFactor / verifyTwoFactor / disableTwoFactor already exist above
+  // These just sync the mfaTotpEnabled flag on User
+
+  async mfaEnableTotp(userId: string, dto: TwoFactorCodeDto) {
+    const tf = await this.prisma.twoFactorSecret.findUnique({ where: { userId } });
+    if (!tf) throw new BadRequestException('TOTP is not initialized — call POST /auth/2fa/enable first');
+    const ok = speakeasy.totp.verify({ token: dto.code, secret: tf.secret, encoding: 'base32' });
+    if (!ok) throw new BadRequestException('Invalid authenticator code');
+    await this.prisma.twoFactorSecret.update({ where: { userId }, data: { isEnabled: true, verifiedAt: new Date() } });
+    const user = await this.prisma.user.findUnique({ where: { id: userId }, select: { mfaSmsEnabled: true, mfaEmailEnabled: true } });
+    await this.prisma.user.update({
+      where: { id: userId },
+      data: { mfaTotpEnabled: true, mfaEnabled: true },
+    });
+    return { enabled: true, method: 'totp' };
+  }
+
+  async mfaDisableTotp(userId: string) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { mfaEmailEnabled: true, mfaSmsEnabled: true },
+    });
+    if (!user) throw new UnauthorizedException('User not found');
+    await this.prisma.twoFactorSecret.updateMany({ where: { userId }, data: { isEnabled: false } });
+    await this.prisma.user.update({
+      where: { id: userId },
+      data: {
+        mfaTotpEnabled: false,
+        mfaEnabled: user.mfaEmailEnabled || user.mfaSmsEnabled,
+      },
+    });
+    return { enabled: false, method: 'totp' };
+  }
+
+  // ─── Passkeys (WebAuthn) ───────────────────────────────────────────────────
+
+  private get rpId(): string {
+    const origin = this.config.get<string>('auth.appPublicUrl') ?? 'http://localhost:3000';
+    try {
+      const hostname = new URL(origin).hostname;
+      return hostname;
+    } catch {
+      return 'localhost';
+    }
+  }
+
+  private get rpOrigin(): string {
+    return (this.config.get<string>('auth.appPublicUrl') ?? 'http://localhost:3000').replace(/\/$/, '');
+  }
+
+  private get rpOrigins(): string[] {
+    const primary = this.rpOrigin;
+    const origins = new Set([primary]);
+    if (primary.includes('localhost')) {
+      origins.add(primary.replace('localhost', '127.0.0.1'));
+    } else if (primary.includes('127.0.0.1')) {
+      origins.add(primary.replace('127.0.0.1', 'localhost'));
+    }
+    return [...origins];
+  }
+
+  async passkeyRegisterOptions(userId: string) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      include: { passkeys: { select: { credentialId: true, transports: true } } },
+    });
+    if (!user) throw new UnauthorizedException('User not found');
+
+    const options = await generateRegistrationOptions({
+      rpName: 'Portal360',
+      rpID: this.rpId,
+      userID: Buffer.from(userId),
+      userName: user.email,
+      userDisplayName: user.fullName ?? user.email,
+      attestationType: 'none',
+      excludeCredentials: user.passkeys.map((pk) => ({
+        id: pk.credentialId,
+        transports: (pk.transports as AuthenticatorTransportFuture[] | null) ?? undefined,
+      })),
+      authenticatorSelection: { residentKey: 'preferred', userVerification: 'discouraged' },
+    });
+
+    await this.redis.setex(`${REDIS_KEY_PASSKEY_REG}:${userId}`, PASSKEY_CHALLENGE_TTL, options.challenge);
+    return options;
+  }
+
+  async passkeyRegisterVerify(userId: string, dto: PasskeyRegisterVerifyDto) {
+    const expectedChallenge = await this.redis.get(`${REDIS_KEY_PASSKEY_REG}:${userId}`);
+    if (!expectedChallenge) throw new BadRequestException('Registration challenge expired — start again');
+
+    let verification: Awaited<ReturnType<typeof verifyRegistrationResponse>>;
+    try {
+      verification = await verifyRegistrationResponse({
+        response: dto.credential as unknown as Parameters<typeof verifyRegistrationResponse>[0]['response'],
+        expectedChallenge,
+        expectedOrigin: this.rpOrigins,
+        expectedRPID: this.rpId,
+        requireUserVerification: false,
+      });
+    } catch (e) {
+      throw new BadRequestException(`Passkey registration failed: ${(e as Error).message}`);
+    }
+
+    if (!verification.verified || !verification.registrationInfo) {
+      throw new BadRequestException('Passkey registration could not be verified');
+    }
+
+    const { credential, credentialDeviceType } = verification.registrationInfo;
+    await this.redis.del(`${REDIS_KEY_PASSKEY_REG}:${userId}`);
+
+    await this.prisma.passkey.create({
+      data: {
+        userId,
+        credentialId: credential.id,
+        publicKey: Buffer.from(credential.publicKey).toString('base64url'),
+        counter: BigInt(credential.counter),
+        name: dto.name ?? 'My Passkey',
+        transports: (credential.transports ?? []) as unknown as string[],
+      },
+    });
+
+    // Mark passkeys as an available MFA method
+    await this.prisma.user.update({ where: { id: userId }, data: { mfaEnabled: true } });
+    return { registered: true, deviceType: credentialDeviceType };
+  }
+
+  async passkeyAuthOptions(mfaToken: string) {
+    const userId = await this.resolveMfaChallengeToken(mfaToken);
+    const passkeys = await this.prisma.passkey.findMany({
+      where: { userId },
+      select: { credentialId: true, transports: true },
+    });
+    if (!passkeys.length) throw new BadRequestException('No passkeys registered for this account');
+
+    const options = await generateAuthenticationOptions({
+      rpID: this.rpId,
+      userVerification: 'discouraged',
+      allowCredentials: passkeys.map((pk) => ({
+        id: pk.credentialId,
+        transports: (pk.transports as AuthenticatorTransportFuture[] | null) ?? undefined,
+      })),
+    });
+
+    await this.redis.setex(`${REDIS_KEY_PASSKEY_AUTH}:${userId}`, PASSKEY_CHALLENGE_TTL, options.challenge);
+    return options;
+  }
+
+  async passkeyAuthVerify(dto: PasskeyAuthVerifyDto) {
+    const userId = await this.resolveMfaChallengeToken(dto.mfaToken);
+    const expectedChallenge = await this.redis.get(`${REDIS_KEY_PASSKEY_AUTH}:${userId}`);
+    if (!expectedChallenge) throw new BadRequestException('Authentication challenge expired — start again');
+
+    const credId = (dto.credential as { id?: string }).id;
+    if (!credId) throw new BadRequestException('Missing credential id');
+
+    const passkey = await this.prisma.passkey.findUnique({ where: { credentialId: credId } });
+    if (!passkey || passkey.userId !== userId) throw new UnauthorizedException('Passkey not found');
+
+    let verification: Awaited<ReturnType<typeof verifyAuthenticationResponse>>;
+    try {
+      verification = await verifyAuthenticationResponse({
+        response: dto.credential as unknown as Parameters<typeof verifyAuthenticationResponse>[0]['response'],
+        expectedChallenge,
+        expectedOrigin: this.rpOrigins,
+        expectedRPID: this.rpId,
+        requireUserVerification: false,
+        credential: {
+          id: passkey.credentialId,
+          publicKey: Buffer.from(passkey.publicKey, 'base64url'),
+          counter: Number(passkey.counter),
+          transports: (passkey.transports as AuthenticatorTransportFuture[] | null) ?? undefined,
+        },
+      });
+    } catch (e) {
+      throw new BadRequestException(`Passkey authentication failed: ${(e as Error).message}`);
+    }
+
+    if (!verification.verified) throw new UnauthorizedException('Passkey verification failed');
+
+    await this.redis.del(`${REDIS_KEY_PASSKEY_AUTH}:${userId}`, `${REDIS_KEY_MFA_CHALLENGE}:${dto.mfaToken}`);
+    await this.prisma.passkey.update({
+      where: { credentialId: credId },
+      data: { counter: BigInt(verification.authenticationInfo.newCounter), lastUsedAt: new Date() },
+    });
+
+    const user = await this.prisma.user.findUnique({ where: { id: userId } });
+    if (!user?.isActive) throw new UnauthorizedException('User not found');
+    const tokens = await this.issueTokens(user);
+    return { user: this.toPublicUser(user), accessToken: tokens.accessToken, refreshToken: tokens.refreshToken };
+  }
+
+  async passkeyList(userId: string) {
+    const passkeys = await this.prisma.passkey.findMany({
+      where: { userId },
+      select: { id: true, name: true, createdAt: true, lastUsedAt: true },
+      orderBy: { createdAt: 'desc' },
+    });
+    return { passkeys };
+  }
+
+  async passkeyDelete(userId: string, passkeyId: string) {
+    const pk = await this.prisma.passkey.findUnique({ where: { id: passkeyId } });
+    if (!pk || pk.userId !== userId) throw new BadRequestException('Passkey not found');
+    await this.prisma.passkey.delete({ where: { id: passkeyId } });
+    // If no passkeys left, clear mfaEnabled if no other methods active
+    const remaining = await this.prisma.passkey.count({ where: { userId } });
+    if (remaining === 0) {
+      const user = await this.prisma.user.findUnique({
+        where: { id: userId },
+        select: { mfaEmailEnabled: true, mfaSmsEnabled: true, mfaTotpEnabled: true },
+      });
+      if (user && !user.mfaEmailEnabled && !user.mfaSmsEnabled && !user.mfaTotpEnabled) {
+        await this.prisma.user.update({ where: { id: userId }, data: { mfaEnabled: false } });
+      }
+    }
+    return { deleted: true };
+  }
+
+  private async resolveMfaChallengeToken(mfaToken: string): Promise<string> {
+    const accessSecret = this.config.getOrThrow<string>('jwt.accessSecret');
+    let payload: { sub: string; purpose?: string };
+    try {
+      payload = await this.jwt.verifyAsync<{ sub: string; purpose?: string }>(mfaToken, { secret: accessSecret });
+    } catch {
+      throw new UnauthorizedException('Invalid or expired MFA token — please sign in again');
+    }
+    if (payload.purpose !== 'mfa_challenge') throw new UnauthorizedException('Invalid MFA token');
+    const stored = await this.redis.get(`${REDIS_KEY_MFA_CHALLENGE}:${mfaToken}`);
+    if (!stored || stored !== payload.sub) throw new UnauthorizedException('MFA session expired — please sign in again');
+    return payload.sub;
   }
 
   async refresh(dto: RefreshTokenDto) {

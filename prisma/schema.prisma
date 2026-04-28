@@ -322,6 +322,21 @@ model User {
   emailDrafts                EmailDraft[]                @relation("EmailDraftAuthor")
   emailSignatures            EmailSignature[]            @relation("EmailSignatureOwner")
   emailTemplatesCreated      EmailTemplate[]             @relation("EmailTemplateCreator")
+
+  /// MFA settings
+  mfaEnabled                 Boolean                     @default(false)
+  /// "email" | "sms" | null
+  mfaMethod                  String?
+  /// Phone number used for SMS MFA
+  mfaPhone                   String?
+  /// Independent email MFA flag
+  mfaEmailEnabled            Boolean                     @default(false)
+  /// Independent SMS MFA flag
+  mfaSmsEnabled              Boolean                     @default(false)
+  /// Independent TOTP (Google Authenticator) MFA flag
+  mfaTotpEnabled             Boolean                     @default(false)
+  /// Passkeys registered by this user
+  passkeys                   Passkey[]
   emailRulesCreated          EmailRule[]                 @relation("EmailRuleCreator")
   sharedMailboxesCreated     SharedMailbox[]             @relation("SharedMailboxCreator")
   sharedMailboxMemberships   SharedMailboxMember[]       @relation("SharedMailboxMembership")
@@ -775,6 +790,27 @@ model TwoFactorSecret {
   verifiedAt  DateTime?
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
+}
+
+/// WebAuthn / Passkey credential stored per user
+model Passkey {
+  id                   String   @id @default(cuid())
+  userId               String
+  user                 User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// Base64URL-encoded credential ID from WebAuthn
+  credentialId         String   @unique
+  /// CBOR-encoded public key (base64url)
+  publicKey            String
+  /// Signature counter — incremented on each use
+  counter              BigInt   @default(0)
+  /// Friendly name set by user
+  name                 String   @default("My Passkey")
+  /// Authenticator transports (json array: ["internal","hybrid",…])
+  transports           Json?
+  createdAt            DateTime @default(now())
+  lastUsedAt           DateTime?
+
+  @@index([userId])
 }
 
 model CmsContent {

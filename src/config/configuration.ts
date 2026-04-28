@@ -121,6 +121,11 @@ export default () => {
         process.env.INTEGRATION_ENCRYPTION_KEY?.trim() ||
         '',
     },
+    twilio: {
+      accountSid: process.env.TWILIO_ACCOUNT_SID ?? '',
+      authToken: process.env.TWILIO_AUTH_TOKEN ?? '',
+      fromNumber: process.env.TWILIO_FROM_NUMBER ?? '',
+    },
     ai: {
       azureOpenAi: {
         endpoint: process.env.AZURE_OPENAI_ENDPOINT?.trim() ?? '',
