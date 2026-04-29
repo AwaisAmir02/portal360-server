@@ -233,9 +233,13 @@ async function bootstrap() {
     'https://portal360v2backend-chhyc3dccdcug6d9.australiaeast-01.azurewebsites.net';
 
   const PORT = resolveListenPort(config);
+  // WEBSITE_HOSTNAME is injected automatically by Azure App Service.
+  // Bind to 0.0.0.0 when running on Azure even if NODE_ENV is misconfigured.
   const HOST =
     process.env.HOST?.trim() ||
-    (process.env.NODE_ENV === 'production' ? '0.0.0.0' : '127.0.0.1');
+    (process.env.NODE_ENV === 'production' || process.env.WEBSITE_HOSTNAME
+      ? '0.0.0.0'
+      : '127.0.0.1');
 
   const expressInstance = app.getHttpAdapter().getInstance();
   /** Warmup / root probe — must respond before heavy init completes elsewhere. */
