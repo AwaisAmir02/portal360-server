@@ -864,6 +864,22 @@ export class TasksService {
       throw error;
     }
 
+    if (
+      dto.status !== undefined &&
+      dto.status !== task.status
+    ) {
+      void this.workflowAutomation.handleTaskStatusChanged(actor, {
+        id: updated.id,
+        title: updated.title,
+        status: updated.status,
+        previousStatus: task.status,
+        priority: updated.priority,
+        worksheetId: updated.worksheetId,
+        worksheetName: task.worksheet?.name ?? '',
+        assigneeIds: this.assigneeUserIdsFromTask(updated),
+      });
+    }
+
     this.statsPulse(task.clientId);
     return updated;
   }

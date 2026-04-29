@@ -1,3 +1,9 @@
+/**
+ * Redis / queues toggles — **default: Redis OFF** when `ENABLE_REDIS` is unset
+ * (`isRedisDisabled` returns true). Same behaviour in local and production unless
+ * you set `ENABLE_REDIS=1` (and usually `ENABLE_QUEUES=1`). Workflow automation
+ * (tasks, CRM, chat, send_email actions) does not require Redis.
+ */
 type EnvMap = NodeJS.ProcessEnv | Record<string, string | undefined>;
 
 function isTruthyFlag(value?: string): boolean {

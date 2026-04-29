@@ -1,13 +1,57 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsArray, IsOptional, IsString, MaxLength } from 'class-validator';
+import { Type } from 'class-transformer';
+import {
+  IsArray,
+  IsOptional,
+  IsString,
+  MaxLength,
+  ValidateNested,
+} from 'class-validator';
+
+export class AiAssistantContextDto {
+  @ApiPropertyOptional({
+    example: '/tasks',
+    description: 'Current page path (alias for pathname)',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  page?: string;
+
+  @ApiPropertyOptional({ example: 'cm_entity_123' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  entityId?: string;
+}
 
 export class AiAssistantChatDto {
-  @ApiProperty({
-    example: 'What is pending on this page and what should I do next?',
+  @ApiPropertyOptional({
+    description: 'Primary question text (preferred). Falls back to `question`.',
+    example: 'How many tasks are pending?',
   })
+  @IsOptional()
   @IsString()
   @MaxLength(4000)
-  question!: string;
+  message?: string;
+
+  @ApiPropertyOptional({
+    example: 'How many tasks are pending?',
+    description: 'Legacy alias for `message`',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(4000)
+  question?: string;
+
+  @ApiPropertyOptional({
+    type: AiAssistantContextDto,
+    description: 'Structured context (page path, focused entity)',
+  })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => AiAssistantContextDto)
+  context?: AiAssistantContextDto;
 
   @ApiPropertyOptional({ example: 'tasks' })
   @IsOptional()
@@ -61,4 +105,12 @@ export class AiAssistantChatDto {
   @IsArray()
   @IsString({ each: true })
   recentContext?: string[];
+}
+
+export class AiAssistantConfirmActionDto {
+  @ApiProperty({
+    description: 'Signed token from a prior assistant response (pending action)',
+  })
+  @IsString()
+  token!: string;
 }

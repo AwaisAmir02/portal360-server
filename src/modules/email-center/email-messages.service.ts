@@ -13,6 +13,7 @@ import {
 } from '@prisma/client';
 import type { AuthenticatedUser } from '../../common/interfaces/authenticated-user.interface';
 import { PrismaService } from '../../prisma/prisma.service';
+import { WorkflowAutomationService } from '../workflow-automation/workflow-automation.service';
 import { ListEmailMessagesDto } from './dto/list-email-messages.dto';
 import { BulkUpdateMessagesDto, UpdateMessageDto } from './dto/update-message.dto';
 
@@ -56,7 +57,10 @@ const MESSAGE_SELECT = {
 
 @Injectable()
 export class EmailMessagesService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly workflowAutomation: WorkflowAutomationService,
+  ) {}
 
   private requireClient(actor: AuthenticatedUser): string {
     if (!actor.clientId) throw new ForbiddenException('Client context required');
@@ -312,6 +316,16 @@ export class EmailMessagesService {
         ? sharedMailbox.crmEntityId
         : null;
 
+    const existedBefore = await this.prisma.emailMessage.findUnique({
+      where: {
+        accountId_externalId: {
+          accountId: data.accountId,
+          externalId: data.externalId,
+        },
+      },
+      select: { id: true },
+    });
+
     const message = await this.prisma.emailMessage.upsert({
       where: {
         accountId_externalId: {
@@ -404,6 +418,26 @@ export class EmailMessagesService {
           },
         });
       }
+    }
+
+    const isNewInbox =
+      !existedBefore &&
+      data.folder === EmailFolder.INBOX &&
+      account?.userId;
+    if (isNewInbox) {
+      void this.workflowAutomation.handleEmailReceived(
+        data.clientId,
+        account.userId,
+        {
+          messageId: message.id,
+          subject: data.subject,
+          snippet: data.snippet ?? null,
+          bodyText: data.bodyText ?? null,
+          fromAddress: data.fromAddress,
+          folder: data.folder,
+          crmEntityId: message.crmEntityId ?? mappedClientId,
+        },
+      );
     }
 
     return message;

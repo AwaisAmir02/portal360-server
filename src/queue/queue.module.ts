@@ -7,9 +7,16 @@ import { IntegrationSyncProcessor } from './processors/integration-sync.processo
 import { NotificationProcessor } from './processors/notification.processor';
 import { RemindersProcessor } from './processors/reminders.processor';
 import { ChatModule } from '../chat/chat.module';
+import { WorkflowAutomationModule } from '../modules/workflow-automation/workflow-automation.module';
 
 @Module({
-  imports: [QueueRegistrationModule, EmailModule, IntegrationsModule, ChatModule],
+  imports: [
+    QueueRegistrationModule,
+    EmailModule,
+    IntegrationsModule,
+    ChatModule,
+    WorkflowAutomationModule,
+  ],
   providers: [EmailProcessor, NotificationProcessor, IntegrationSyncProcessor, RemindersProcessor],
 })
 export class QueueModule {}

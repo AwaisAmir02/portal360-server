@@ -6,12 +6,16 @@ import {
 import { CrmActivityTypeV2, Prisma } from '@prisma/client';
 import type { AuthenticatedUser } from '../../common/interfaces/authenticated-user.interface';
 import { PrismaService } from '../../prisma/prisma.service';
+import { WorkflowAutomationService } from '../workflow-automation/workflow-automation.service';
 import { CreateActivityDto } from './dto/create-activity.dto';
 import { UpdateActivityDto } from './dto/update-activity.dto';
 
 @Injectable()
 export class CrmActivitiesV2Service {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly workflowAutomation: WorkflowAutomationService,
+  ) {}
 
   private requireClient(actor: AuthenticatedUser): string {
     if (!actor.clientId) throw new ForbiddenException('Client tenant required');
@@ -29,7 +33,7 @@ export class CrmActivitiesV2Service {
           : dto.type === CrmActivityTypeV2.MEETING
             ? 'Meeting'
             : 'Task');
-    return this.prisma.crmActivityV2.create({
+    const row = await this.prisma.crmActivityV2.create({
       data: {
         clientId,
         entityId: dto.entityId,
@@ -52,6 +56,14 @@ export class CrmActivitiesV2Service {
         createdById: actor.userId,
       },
     });
+    void this.workflowAutomation.handleCrmActivityCreated(actor, {
+      id: row.id,
+      type: row.type,
+      title: row.title,
+      entityId: row.entityId,
+      description: row.description,
+    });
+    return row;
   }
 
   async update(actor: AuthenticatedUser, id: string, dto: UpdateActivityDto) {

@@ -16,5 +16,6 @@ import { TasksService } from './tasks.service';
     LodgementReminderJob,
     SoftDeletePurgeJob,
   ],
+  exports: [TasksService],
 })
 export class TasksModule {}
