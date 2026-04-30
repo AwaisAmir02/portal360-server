@@ -146,11 +146,23 @@ enum WorkflowAutomationStatus {
   ACTIVE
   PAUSED
   ARCHIVED
+  FAILED
 }
 
 enum WorkflowTriggerType {
   MANUAL
   TASK_CREATED
+  TASK_OVERDUE
+  TASK_STATUS_CHANGED
+  CLIENT_ADDED
+  CLIENT_STATUS_CHANGED
+  EMAIL_RECEIVED
+  NOTE_ADDED
+  CRM_ACTIVITY
+  SCHEDULED
+  MESSAGE_RECEIVED
+  FOLLOWUP_CREATED
+  REMINDER_TRIGGERED
 }
 
 enum WorkflowRunStatus {
@@ -261,6 +273,7 @@ model Client {
   storedAssets              StoredAsset[]
   workflowAutomations       WorkflowAutomation[]
   workflowAutomationRuns    WorkflowAutomationRun[]
+  aiConnectionLogs          AiConnectionLog[]
   tenantDeployment          TenantDeployment?
   emailAccounts             EmailAccount[]
   emailMessages             EmailMessage[]
@@ -348,6 +361,7 @@ model User {
   storedAssets               StoredAsset[]               @relation("StoredAssetOwner")
   createdWorkflowAutomations WorkflowAutomation[]        @relation("WorkflowAutomationCreator")
   workflowAutomationRuns     WorkflowAutomationRun[]     @relation("WorkflowAutomationRunStarter")
+  aiConnectionLogs           AiConnectionLog[]           @relation("AiConnectionLogTester")
   emailAccounts              EmailAccount[]              @relation("EmailAccountOwner")
   emailAssignments           EmailMessage[]              @relation("EmailAssignee")
   emailDrafts                EmailDraft[]                @relation("EmailDraftAuthor")
@@ -1588,6 +1602,22 @@ model WorkflowAutomationRun {
   @@index([clientId, triggerType, startedAt])
   @@index([workflowId, startedAt])
   @@index([startedById, startedAt])
+}
+
+model AiConnectionLog {
+  id           String   @id @default(cuid())
+  clientId     String
+  client       Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  testedById   String
+  testedBy     User     @relation("AiConnectionLogTester", fields: [testedById], references: [id], onDelete: Cascade)
+  success      Boolean
+  deployment   String?
+  apiVersion   String?
+  errorMessage String?
+  latencyMs    Int?
+  testedAt     DateTime @default(now())
+
+  @@index([clientId, testedAt])
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

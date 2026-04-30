@@ -29,9 +29,9 @@ describe('AppController', () => {
     appController = app.get<AppController>(AppController);
   });
 
-  describe('health', () => {
-    it('should return ok payload', async () => {
-      const res = await appController.health();
+  describe('livez', () => {
+    it('should return ok payload', () => {
+      const res = appController.livez();
       expect(res.status).toBe('ok');
       expect(res.service).toBe('portal360-backend');
       expect(res.timestamp).toBeDefined();

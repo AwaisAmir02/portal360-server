@@ -6,8 +6,8 @@ import { isRedisDisabled } from './runtime-flags';
  * If unset, `REDIS_HOST` + `REDIS_PORT` (+ optional user/password) are supported for Redis Cloud / legacy setups.
  * Local dev fallback: `redis://127.0.0.1:6379` when nothing else is set.
  *
- * When Redis is disabled (`DISABLE_REDIS=1` / `ENABLE_REDIS=false`), returns a local placeholder URL so
- * `ConfigModule` can load without throwing in production; `RedisService` and Bull do not connect.
+ * When Redis is disabled (currently **always** in `runtime-flags.ts`), returns a local placeholder
+ * URL so `ConfigModule` can load without throwing; `RedisService` and Bull do not connect.
  */
 export function resolveRedisConnection(
   env: NodeJS.ProcessEnv,

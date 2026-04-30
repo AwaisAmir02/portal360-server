@@ -4,6 +4,7 @@ import { MeetingsService } from './meetings.service';
 
 @Module({
   controllers: [MeetingsController],
-  providers: [MeetingsService]
+  providers: [MeetingsService],
+  exports: [MeetingsService],
 })
 export class MeetingsModule {}

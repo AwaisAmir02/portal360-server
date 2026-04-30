@@ -78,8 +78,15 @@ export class ChatGateway
           if (!event?.startsWith('chat:') || !clientId) {
             return;
           }
-          /** `chat:message` is emitted in-process from {@link ChatService}; Redis only for typing etc. */
+          /** Fan-out from {@link ChatService.broadcastMessage} via Redis — works across Nest instances. */
           if (event === 'chat:message') {
+            try {
+              this.server.to(`client:${clientId}`).emit('chat:message', payload);
+            } catch (e) {
+              this.logger.warn(
+                `redis chat:message emit failed: ${e instanceof Error ? e.message : String(e)}`,
+              );
+            }
             return;
           }
           this.server.to(`client:${clientId}`).emit(event, payload);
@@ -136,27 +143,6 @@ export class ChatGateway
   handleDisconnect(client: Socket): void {
     this.presence.unregisterSocket(client.id);
     this.logger.log({ msg: 'chat_ws_disconnected', id: client.id });
-  }
-
-  emitChatMessage(
-    clientId: string,
-    payload: {
-      id: string;
-      userId: string;
-      text: string;
-      roomKey: string;
-      sentAt: string;
-      user: { id: string; email: string; fullName: string | null };
-    },
-  ): void {
-    try {
-      if (!this.server) return;
-      this.server.to(`client:${clientId}`).emit('chat:message', payload);
-    } catch (e) {
-      this.logger.warn(
-        `emitChatMessage failed: ${e instanceof Error ? e.message : String(e)}`,
-      );
-    }
   }
 
   @SubscribeMessage('chat:send')

@@ -4,6 +4,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { QUEUE_REMINDERS } from '../queue.constants';
 import { PrismaService } from '../../prisma/prisma.service';
 import { RedisService } from '../../redis/redis.service';
+import { WorkflowAutomationService } from '../../modules/workflow-automation/workflow-automation.service';
 
 export interface ReminderJobPayload {
   type: 'message_reminder' | 'meeting_alert';
@@ -19,6 +20,7 @@ export class RemindersProcessor extends WorkerHost {
   constructor(
     private readonly prisma: PrismaService,
     private readonly redis: RedisService,
+    private readonly workflowAutomation: WorkflowAutomationService,
   ) {
     super();
   }
@@ -53,6 +55,15 @@ export class RemindersProcessor extends WorkerHost {
         where: { id: reminder.id },
         data: { status: 'triggered' }
       });
+
+      void this.workflowAutomation.handleReminderTriggered(
+        reminder.clientId,
+        reminder.userId,
+        {
+          reminderId: reminder.id,
+          messageId: reminder.messageId,
+        },
+      );
 
       // Emit specific user notification natively via Redis wrapper.
       await this.redis.publishWs({

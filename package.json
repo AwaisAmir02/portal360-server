@@ -30,7 +30,8 @@
     "db:import:neon-to-azure": "bash scripts/import-neon-to-azure.sh",
     "prisma:studio": "node ./node_modules/prisma/build/index.js studio --config ./prisma.config.ts",
     "prisma:seed": "prisma db seed",
-    "env:rotate-jwt": "node scripts/rotate-jwt-secrets.cjs"
+    "env:rotate-jwt": "node scripts/rotate-jwt-secrets.cjs",
+    "azure:env-to-json": "node scripts/generate-azure-app-settings-from-env.cjs"
   },
   "prisma": {
     "seed": "npx ts-node --compiler-options {\"module\":\"CommonJS\"} prisma/seed.ts"
@@ -64,6 +65,7 @@
     "jsonwebtoken": "^9.0.3",
     "multer": "^2.1.1",
     "nest-winston": "^1.10.2",
+    "openai": "^6.34.0",
     "otplib": "^13.4.0",
     "passport": "^0.7.0",
     "passport-jwt": "^4.0.1",

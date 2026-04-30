@@ -13,6 +13,7 @@ import {
   resolveTenantMemberKind,
 } from '../../common/utils/tenant-member-policy.util';
 import { PrismaService } from '../../prisma/prisma.service';
+import { WorkflowAutomationService } from '../workflow-automation/workflow-automation.service';
 import { mapJsonToXeroContactMapped } from '../integrations/mapping/xero/xero-contact.mapper';
 import type { XeroContactMapped } from '../integrations/mapping/xero/xero-contact.mapper';
 import {
@@ -29,7 +30,10 @@ import { UpdateCrmV2EntityDto } from './dto/update-crm-v2-entity.dto';
 
 @Injectable()
 export class CrmV2Service {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly workflowAutomation: WorkflowAutomationService,
+  ) {}
 
   private requireClient(actor: AuthenticatedUser): string {
     if (!actor.clientId) throw new ForbiddenException('Client tenant required');
@@ -322,7 +326,7 @@ export class CrmV2Service {
       [BasFrequencyInput.Yearly]: 'ANNUALLY',
     };
 
-    return this.prisma.$transaction(async (tx) => {
+    const result = await this.prisma.$transaction(async (tx) => {
       const entity = await tx.crmEntityV2.create({
         data: {
           clientId,
@@ -482,6 +486,15 @@ export class CrmV2Service {
 
       return { entity, contactsCount: contacts.length, ownershipCount: dto.ownerships.length };
     });
+
+    void this.workflowAutomation.handleClientAdded(actor, {
+      entityId: result.entity.id,
+      entityName: result.entity.entityName,
+      entityType: result.entity.entityType,
+      status: result.entity.status,
+    });
+
+    return result;
   }
 
   async listEntities(actor: AuthenticatedUser, query: ListCrmV2EntitiesDto) {
@@ -930,10 +943,21 @@ export class CrmV2Service {
       }
     }
 
-    return this.prisma.crmEntityV2.update({
+    const prevStatus = existing.status;
+    const updated = await this.prisma.crmEntityV2.update({
       where: { id: entityId },
       data,
     });
+    if (dto.status !== undefined && updated.status !== prevStatus) {
+      void this.workflowAutomation.handleClientStatusChanged(actor, {
+        entityId: updated.id,
+        entityName: updated.entityName,
+        entityType: updated.entityType,
+        previousStatus: prevStatus,
+        status: updated.status,
+      });
+    }
+    return updated;
   }
 
   async removeEntity(actor: AuthenticatedUser, entityId: string) {

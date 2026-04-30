@@ -6,8 +6,9 @@ import {
   Param,
   Patch,
   Post,
+  Query,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
 import { UserRole } from '@prisma/client';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
@@ -26,6 +27,13 @@ export class WorkflowAutomationController {
   constructor(private readonly automation: WorkflowAutomationService) {}
 
   @Roles(UserRole.USER, UserRole.CLIENT)
+  @Get('stats')
+  @ApiOperation({ summary: 'Get automation statistics for this workspace' })
+  stats(@CurrentUser() actor: AuthenticatedUser) {
+    return this.automation.getStats(actor);
+  }
+
+  @Roles(UserRole.USER, UserRole.CLIENT)
   @Get()
   @ApiOperation({
     summary: 'List saved automation workflows for this workspace',
@@ -42,6 +50,38 @@ export class WorkflowAutomationController {
     @Body() dto: CreateWorkflowDto,
   ) {
     return this.automation.create(actor, dto);
+  }
+
+  @Roles(UserRole.USER, UserRole.CLIENT)
+  @Get(':workflowId')
+  @ApiOperation({ summary: 'Get a single workflow with its run history' })
+  findOne(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('workflowId') workflowId: string,
+  ) {
+    return this.automation.findOne(actor, workflowId);
+  }
+
+  @Roles(UserRole.USER, UserRole.CLIENT)
+  @Get(':workflowId/runs')
+  @ApiOperation({ summary: 'Get execution run history for a workflow' })
+  @ApiQuery({ name: 'limit', required: false, type: Number })
+  getRuns(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('workflowId') workflowId: string,
+    @Query('limit') limit?: string,
+  ) {
+    return this.automation.getRuns(actor, workflowId, limit ? Number(limit) : 50);
+  }
+
+  @Roles(UserRole.USER, UserRole.CLIENT)
+  @Patch(':workflowId/toggle')
+  @ApiOperation({ summary: 'Toggle workflow active/paused status' })
+  toggle(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('workflowId') workflowId: string,
+  ) {
+    return this.automation.toggleStatus(actor, workflowId);
   }
 
   @Roles(UserRole.USER, UserRole.CLIENT)

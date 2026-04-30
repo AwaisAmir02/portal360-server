@@ -4,7 +4,10 @@ import { UserRole } from '@prisma/client';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
 import type { AuthenticatedUser } from '../../common/interfaces/authenticated-user.interface';
-import { AiAssistantChatDto } from './dto/ai-assistant-chat.dto';
+import {
+  AiAssistantChatDto,
+  AiAssistantConfirmActionDto,
+} from './dto/ai-assistant-chat.dto';
 import { AiAssistantService } from './ai-assistant.service';
 
 @ApiTags('AI Assistant')
@@ -21,6 +24,15 @@ export class AiAssistantController {
   }
 
   @Roles(UserRole.USER, UserRole.CLIENT)
+  @Post('test-connection')
+  @ApiOperation({
+    summary: 'Test Azure OpenAI connection with live API call',
+  })
+  testConnection(@CurrentUser() actor: AuthenticatedUser) {
+    return this.assistant.testConnection(actor);
+  }
+
+  @Roles(UserRole.USER, UserRole.CLIENT)
   @Post('chat')
   @ApiOperation({
     summary: 'Ask the global workspace assistant about the current page',
@@ -30,5 +42,17 @@ export class AiAssistantController {
     @Body() dto: AiAssistantChatDto,
   ) {
     return this.assistant.chat(actor, dto);
+  }
+
+  @Roles(UserRole.USER)
+  @Post('confirm-task')
+  @ApiOperation({
+    summary: 'Confirm a pending create-task action from the assistant',
+  })
+  confirmTask(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Body() dto: AiAssistantConfirmActionDto,
+  ) {
+    return this.assistant.confirmCreateTask(actor, dto.token);
   }
 }

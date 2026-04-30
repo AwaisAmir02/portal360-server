@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { IntegrationsModule } from '../integrations/integrations.module';
+import { WorkflowAutomationModule } from '../workflow-automation/workflow-automation.module';
 import { EmailCenterController } from './email-center.controller';
 import { EmailAccountsService } from './email-accounts.service';
 import { EmailMessagesService } from './email-messages.service';
@@ -10,7 +11,7 @@ import { EmailSyncService } from './email-sync.service';
 import { EmailRulesService } from './email-rules.service';
 
 @Module({
-  imports: [IntegrationsModule],
+  imports: [IntegrationsModule, WorkflowAutomationModule],
   controllers: [EmailCenterController],
   providers: [
     EmailAccountsService,

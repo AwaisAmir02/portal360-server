@@ -12,6 +12,8 @@ concurrency:
   group: portal360-backend-production
   cancel-in-progress: true
 
+# Azure Linux Node: default Oryx packs node_modules → node_modules.tar.gz; startup extract can exceed
+# the ~230s site warmup. App Setting BUILD_FLAGS=Off (see azure-app-service-env.production.json) keeps flat node_modules.
 env:
   NODE_VERSION: '24'
   AZURE_WEBAPP_NAME: Portal360V2Backend

@@ -5,11 +5,11 @@ import {
   Injectable,
   forwardRef,
 } from '@nestjs/common';
+import { WorkflowAutomationService } from '../modules/workflow-automation/workflow-automation.service';
 import { UserRole } from '@prisma/client';
 import type { AuthenticatedUser } from '../common/interfaces/authenticated-user.interface';
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
-import { ChatGateway } from './chat.gateway';
 import type { ListChatQueryDto } from './dto/list-chat-query.dto';
 import type { PostChatMessageDto } from './dto/post-chat-message.dto';
 
@@ -23,8 +23,8 @@ export class ChatService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly redis: RedisService,
-    @Inject(forwardRef(() => ChatGateway))
-    private readonly chatGateway: ChatGateway,
+    @Inject(forwardRef(() => WorkflowAutomationService))
+    private readonly workflowAutomation: WorkflowAutomationService,
   ) {}
 
   private requireClient(actor: AuthenticatedUser): string {
@@ -76,6 +76,11 @@ export class ChatService {
     });
 
     await this.broadcastMessage(clientId, row);
+    void this.workflowAutomation.dispatchChatMessageAutomation(
+      clientId,
+      actor.userId,
+      { id: row.id, roomKey, body: row.body },
+    );
     return row;
   }
 
@@ -118,6 +123,11 @@ export class ChatService {
       include: { user: userMini },
     });
     await this.broadcastMessage(clientId, row);
+    void this.workflowAutomation.dispatchChatMessageAutomation(clientId, userId, {
+      id: row.id,
+      roomKey: row.roomKey,
+      body: row.body,
+    });
     return row;
   }
 
@@ -140,8 +150,12 @@ export class ChatService {
       sentAt: row.createdAt.toISOString(),
       user: row.user,
     };
-    /** Direct Socket.IO emit (reliable on single node; Redis pub/sub can lag or miss in dev). */
-    this.chatGateway.emitChatMessage(clientId, chatPayload);
+    /** Socket.IO: publish so every API instance emits `chat:message` (Redis or in-process fallback). */
+    await this.redis.publishWs({
+      event: 'chat:message',
+      clientId,
+      payload: chatPayload as unknown as Record<string, unknown>,
+    });
     const preview =
       row.body.length > 160 ? `${row.body.slice(0, 157)}…` : row.body;
     const fromName =

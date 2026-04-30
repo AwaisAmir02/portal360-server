@@ -1,5 +1,7 @@
 import { BadGatewayException, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import OpenAI from 'openai';
+import type { ChatCompletionCreateParamsNonStreaming } from 'openai/resources/chat/completions';
 
 type AzureOpenAiConfig = {
   endpoint: string;
@@ -14,21 +16,30 @@ type AzureChatMessage = {
   content: string;
 };
 
-type AzureChatCompletionResponse = {
-  choices?: Array<{
-    message?: {
-      content?:
-        | string
-        | Array<{
-            type?: string;
-            text?: string;
-          }>;
-    };
-  }>;
-  error?: {
-    message?: string;
-  };
-};
+/** Accepts Azure host root or …/openai/v1[/chat/completions] — yields OpenAI-compat base `{scheme}://{host}/openai/v1`. */
+export function normalizeAzureOpenAiBaseUrl(raw: string): string {
+  const input = raw.trim().replace(/\s+/g, '');
+  if (!input) return '';
+
+  let s = /^https?:\/\//i.test(input) ? input : `https://${input}`;
+  s = s.replace(/\/+$/, '');
+  if (/\/chat\/completions$/i.test(s)) {
+    s = s.replace(/\/chat\/completions$/i, '');
+  }
+
+  try {
+    const u = new URL(s.endsWith('/') ? s.slice(0, -1) : s);
+    const pathLc = u.pathname.replace(/\/+$/, '').toLowerCase();
+    if (!/\/openai\/v\d+$/.test(pathLc)) {
+      u.pathname = '/openai/v1';
+    }
+    return u.toString().replace(/\/+$/, '');
+  } catch {
+    const hostMatch = /^https?:\/\/([^/\s]+)/i.exec(s);
+    const host = hostMatch?.[1] ?? '';
+    return host ? `https://${host}/openai/v1` : '';
+  }
+}
 
 @Injectable()
 export class AzureOpenAiService {
@@ -36,8 +47,9 @@ export class AzureOpenAiService {
 
   getRuntimeConfig(): AzureOpenAiConfig {
     return {
-      endpoint:
+      endpoint: normalizeAzureOpenAiBaseUrl(
         this.config.get<string>('ai.azureOpenAi.endpoint')?.trim() ?? '',
+      ),
       apiKey: this.config.get<string>('ai.azureOpenAi.apiKey')?.trim() ?? '',
       deployment:
         this.config.get<string>('ai.azureOpenAi.deployment')?.trim() ?? '',
@@ -54,48 +66,7 @@ export class AzureOpenAiService {
   }
 
   private resolveModel(cfg: AzureOpenAiConfig): string {
-    return cfg.deployment || cfg.model;
-  }
-
-  private shouldTryLegacyFallback(
-    status: number,
-    errorMessage: string | undefined,
-  ): boolean {
-    if (status === 404) return true;
-    const msg = (errorMessage ?? '').toLowerCase();
-    return (
-      msg.includes('api-version') ||
-      msg.includes('deployment') ||
-      msg.includes('resource not found') ||
-      msg.includes('not found')
-    );
-  }
-
-  private extractContent(
-    payload: AzureChatCompletionResponse | null,
-  ): string | null {
-    const content = payload?.choices?.[0]?.message?.content;
-    if (typeof content === 'string' && content.trim()) {
-      return content.trim();
-    }
-    if (Array.isArray(content)) {
-      const merged = content
-        .map((part) => (typeof part?.text === 'string' ? part.text : ''))
-        .join('\n')
-        .trim();
-      if (merged) return merged;
-    }
-    return null;
-  }
-
-  private formatError(
-    response: Response,
-    payload: AzureChatCompletionResponse | null,
-  ): string {
-    return (
-      payload?.error?.message ||
-      `Portal AI request failed (${response.status})`
-    );
+    return (cfg.deployment || cfg.model || '').trim();
   }
 
   async chat(params: {
@@ -104,64 +75,84 @@ export class AzureOpenAiService {
     maxTokens?: number;
   }): Promise<string> {
     const cfg = this.getRuntimeConfig();
-    const model = this.resolveModel(cfg);
-    if (!cfg.endpoint || !cfg.apiKey || !model) {
+    const deployment = this.resolveModel(cfg);
+    if (!cfg.endpoint || !cfg.apiKey || !deployment) {
       throw new BadGatewayException(
-        'Portal AI is not configured. An administrator must set AZURE_OPENAI_ENDPOINT, AZURE_OPENAI_API_KEY, and AZURE_OPENAI_DEPLOYMENT (or AZURE_OPENAI_MODEL) in the backend environment.',
+        'Portal AI is not configured yet. Ask your workspace admin to add the AI configuration to the backend environment.',
       );
     }
 
-    const endpoint = cfg.endpoint.replace(/\/+$/, '');
-    const requestBody = {
-      messages: params.messages,
-      temperature: params.temperature ?? 0.2,
-      max_tokens: params.maxTokens ?? 900,
-    };
-
-    const v1Url = `${endpoint}/openai/v1/chat/completions`;
-    let response = await fetch(v1Url, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'api-key': cfg.apiKey,
-      },
-      body: JSON.stringify({
-        model,
-        ...requestBody,
-      }),
+    const client = new OpenAI({
+      apiKey: cfg.apiKey,
+      baseURL: cfg.endpoint,
     });
 
-    let payload = (await response
-      .json()
-      .catch(() => null)) as AzureChatCompletionResponse | null;
+    const messages = [...params.messages] as ChatCompletionCreateParamsNonStreaming['messages'];
 
-    if (
-      !response.ok &&
-      this.shouldTryLegacyFallback(response.status, payload?.error?.message)
-    ) {
-      const legacyUrl =
-        `${endpoint}/openai/deployments/${encodeURIComponent(model)}` +
-        `/chat/completions?api-version=${encodeURIComponent(cfg.apiVersion)}`;
-      response = await fetch(legacyUrl, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'api-key': cfg.apiKey,
-        },
-        body: JSON.stringify(requestBody),
-      });
-      payload = (await response
-        .json()
-        .catch(() => null)) as AzureChatCompletionResponse | null;
+    const max = params.maxTokens ?? 900;
+    const temp = params.temperature ?? 0.2;
+    /** Newer Azure deployments (e.g. gpt-5.x) often expect `max_completion_tokens` instead of `max_tokens`. */
+    const preferCompletionTokens = /^gpt-5|^o\d|^o1/i.test(deployment);
+
+    let text = '';
+
+    const extractText = (completion: {
+      choices: Array<{ message?: { content?: string | null } }>;
+    }): string =>
+      typeof completion.choices[0]?.message?.content === 'string'
+        ? completion.choices[0]!.message!.content!.trim()
+        : '';
+
+    try {
+      if (preferCompletionTokens) {
+        const completion = await client.chat.completions.create({
+          model: deployment,
+          messages,
+          max_completion_tokens: max,
+          ...(temp > 0 ? { temperature: temp } : {}),
+        } as ChatCompletionCreateParamsNonStreaming);
+        text = extractText(completion);
+      } else {
+        const completion = await client.chat.completions.create({
+          model: deployment,
+          messages,
+          temperature: temp,
+          max_tokens: max,
+        });
+        text = extractText(completion);
+      }
+    } catch (firstErr) {
+      try {
+        const completion = await client.chat.completions.create({
+          model: deployment,
+          messages,
+          temperature: temp,
+          max_completion_tokens: max,
+        } as ChatCompletionCreateParamsNonStreaming);
+        text = extractText(completion);
+      } catch {
+        throw firstErr;
+      }
     }
 
-    if (!response.ok) {
-      throw new BadGatewayException(this.formatError(response, payload));
+    if (!text) {
+      try {
+        const completion = await client.chat.completions.create({
+          model: deployment,
+          messages,
+          temperature: temp,
+          max_tokens: max,
+        });
+        text = extractText(completion);
+      } catch {
+        // fall through
+      }
     }
 
-    const content = this.extractContent(payload);
-    if (content) return content;
+    if (!text?.length) {
+      throw new BadGatewayException('Portal AI returned an empty response');
+    }
 
-    throw new BadGatewayException('Portal AI returned an empty response');
+    return text;
   }
 }
