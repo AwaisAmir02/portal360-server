@@ -15,7 +15,7 @@ import {
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { memoryStorage } from 'multer';
-import { Request, Response } from 'express';
+import type { Request, Response } from 'express';
 import {
   ApiTags,
   ApiBearerAuth,
@@ -35,9 +35,10 @@ import {
   ListDocumentsQueryDto,
 } from './dto/esign.dto';
 
-import { AuthenticatedUser } from 'src/common/interfaces/authenticated-user.interface';
+import type { AuthenticatedUser } from 'src/common/interfaces/authenticated-user.interface';
 import { CurrentUser } from 'src/common/decorators/current-user.decorator';
 import { Roles } from 'src/common/decorators/roles.decorator';
+import { Public } from 'src/common/decorators/public.decorator';
 import { UserRole } from '@prisma/client';
 
 @ApiTags('eSign')
@@ -47,6 +48,7 @@ export class ESignController {
   constructor(private readonly esignService: ESignService) {}
 
   @Get('sign/:token')
+  @Public()
   @ApiOperation({ summary: 'Get public signing info by token (no auth)' })
   @ApiParam({ name: 'token', description: 'JWT signer token from email link' })
   async getPublicSigningInfo(@Param('token') token: string, @Req() req: Request) {
@@ -55,6 +57,7 @@ export class ESignController {
   }
 
   @Post(':token/sign')
+  @Public()
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Submit signature for a document (no auth)' })
   async submitSignature(
@@ -68,6 +71,7 @@ export class ESignController {
   }
 
   @Post(':token/decline')
+  @Public()
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Decline to sign a document (no auth)' })
   async declineDocument(
@@ -122,7 +126,7 @@ export class ESignController {
   @UseGuards(JwtAuthGuard)
   @Roles(UserRole.USER, UserRole.CLIENT)
   async getDocument(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser) {
-    return this.esignService.getDocument(id);
+    return this.esignService.getDocument(id, user.userId);
   }
 
   @Post(':id/send')
@@ -148,8 +152,8 @@ export class ESignController {
       id,
       user.userId,
       user.email,
-      (user as any).firstName ?? '',
-      (user as any).lastName ?? '',
+      user.firstName ?? '',
+      user.lastName ?? '',
       dto.reason,
     );
   }
@@ -158,15 +162,15 @@ export class ESignController {
   @UseGuards(JwtAuthGuard)
   @Roles(UserRole.USER, UserRole.CLIENT)
   async sendReminder(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser) {
-    const senderName = `${(user as any).firstName ?? ''} ${(user as any).lastName ?? ''}`.trim();
+    const senderName = `${user.firstName ?? ''} ${user.lastName ?? ''}`.trim();
     return this.esignService.sendReminder(id, user.userId, senderName);
   }
 
   @Get(':id/download')
   @UseGuards(JwtAuthGuard)
   @Roles(UserRole.USER, UserRole.CLIENT)
-  async downloadSignedPdf(@Param('id') id: string, @Res() res: Response) {
-    const { buffer, documentId } = await this.esignService.downloadSignedPdf(id);
+  async downloadSignedPdf(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser, @Res() res: Response) {
+    const { buffer, documentId } = await this.esignService.downloadSignedPdf(id, user.userId);
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `attachment; filename="${documentId}_signed.pdf"`);
     res.send(buffer);

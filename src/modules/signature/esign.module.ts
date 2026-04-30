@@ -13,13 +13,13 @@ import { ESignPdfService } from './esign-pdf.service';
 @Module({
   imports: [
     PrismaModule,
-    ConfigModule,                    // ← Yeh line zaroori hai
+    ConfigModule,
     JwtModule.registerAsync({
       imports: [ConfigModule],
       inject: [ConfigService],
       useFactory: (config: ConfigService) => ({
         secret: config.getOrThrow<string>('jwt.accessSecret'),
-        signOptions: { expiresIn: '30d' },   // best practice
+        signOptions: { expiresIn: '30d' },
       }),
     }),
   ],

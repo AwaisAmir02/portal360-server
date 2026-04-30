@@ -6,12 +6,13 @@ import {
   GoneException,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
-import { v4 as uuidv4 } from 'uuid';
+import { randomUUID } from 'crypto';
 
 import { PrismaService } from '../../prisma/prisma.service';
 import { ESignStorageService, CONTAINER_ORIGINAL, CONTAINER_SIGNED } from './esign-storage.service';
 import { ESignEmailService } from './esign-email.service';
 import { ESignPdfService } from './esign-pdf.service';
+import { ESignAuditAction } from '@prisma/client';
 import {
   CreateDocumentDto,
   ListDocumentsQueryDto,
@@ -21,7 +22,7 @@ import {
 
 function makeDocumentId(): string {
   const year = new Date().getFullYear();
-  const rand = Math.random().toString(36).substr(2, 6).toUpperCase();
+  const rand = Math.random().toString(36).substring(2, 8).toUpperCase();
   return `DOC-${year}-${rand}`;
 }
 
@@ -50,7 +51,7 @@ export class ESignService {
   }): string {
     return this.jwtService.sign(
       {
-        signerTokenId: uuidv4(),
+        signerTokenId: randomUUID(),
         ...payload,
         type: 'esign_signer',
       },
@@ -60,20 +61,13 @@ export class ESignService {
 
   private async addAudit(
     documentId: string,
-    action: string,
+    action: ESignAuditAction,
     actor: string,
     details = '',
     actorIp = '',
   ) {
     await this.prisma.eSignAuditEvent.create({
-      data: {
-        documentId,
-        action: action as any,
-        actor,
-        actorIp,
-        details,
-        timestamp: new Date(),
-      },
+      data: { documentId, action, actor, actorIp, details, timestamp: new Date() },
     });
   }
 
@@ -112,7 +106,7 @@ export class ESignService {
         expiresAt,
         fields: {
           create: (dto.fields ?? []).map((f) => ({
-            fieldId: f.fieldId ?? uuidv4(),
+            fieldId: f.fieldId ?? randomUUID(),
             label: f.label,
             type: (f.type?.toUpperCase() ?? 'SIGNATURE') as any,
             required: f.required ?? true,
@@ -269,6 +263,18 @@ export class ESignService {
     if (signer.status === 'SIGNED') throw new BadRequestException('Already signed');
     if (signer.tokenExpiry && signer.tokenExpiry < new Date()) throw new GoneException('Link expired');
     if (doc.status === 'VOIDED') throw new GoneException('Document voided');
+    if (doc.status === 'DECLINED') throw new GoneException('Document was declined');
+    if (doc.status === 'COMPLETED') throw new GoneException('Document is already completed');
+
+    if (doc.signingOrder) {
+      const myOrder = signer.order;
+      const blockedByPrior = doc.signers.some(
+        (s) => s.order < myOrder && s.status !== 'SIGNED',
+      );
+      if (blockedByPrior) {
+        throw new BadRequestException('It is not yet your turn to sign — waiting for prior signers');
+      }
+    }
 
     const requiredFieldIds = doc.fields
       .filter((f) => f.required && (!f.assignedTo || f.assignedTo === signer.email))
@@ -279,48 +285,70 @@ export class ESignService {
       throw new BadRequestException(`Missing required fields: ${missing.join(', ')}`);
     }
 
-    await this.prisma.eSignSigner.update({
-      where: { id: signer.id },
-      data: {
-        status: 'SIGNED',
-        signedAt: new Date(),
-        ipAddress: ip,
-        userAgent,
-        completedFields: {
-          create: dto.fields.map((f) => ({
-            fieldId: f.fieldId,
-            type: f.type.toUpperCase(),
-            value: f.value ?? '',
-            signatureDataUrl: f.signatureDataUrl ?? '',
-            page: f.page ?? null,
-            x: f.x ?? null,
-            y: f.y ?? null,
-            width: f.width ?? null,
-            height: f.height ?? null,
-            appliedAt: new Date(),
-          })),
+    const signedAt = new Date();
+
+    // Atomic: mark signer as SIGNED and update document status in a single transaction.
+    const [, updatedSigners] = await this.prisma.$transaction(async (tx) => {
+      await tx.eSignSigner.update({
+        where: { id: signer.id },
+        data: {
+          status: 'SIGNED',
+          signedAt,
+          ipAddress: ip,
+          userAgent,
+          completedFields: {
+            create: dto.fields.map((f) => ({
+              fieldId: f.fieldId,
+              type: f.type.toUpperCase(),
+              value: f.value ?? '',
+              signatureDataUrl: f.signatureDataUrl ?? '',
+              page: f.page ?? null,
+              x: f.x ?? null,
+              y: f.y ?? null,
+              width: f.width ?? null,
+              height: f.height ?? null,
+              appliedAt: signedAt,
+            })),
+          },
         },
-      },
+      });
+
+      const signers = await tx.eSignSigner.findMany({
+        where: { documentId: doc.id },
+        include: { completedFields: true },
+      });
+
+      const allSigned = signers.every((s) => s.status === 'SIGNED');
+      await tx.eSignDocument.update({
+        where: { id: doc.id },
+        data: allSigned
+          ? { status: 'COMPLETED', completedAt: signedAt }
+          : { status: 'IN_PROGRESS' },
+      });
+
+      return [allSigned, signers] as const;
     });
+
+    const allSigned = updatedSigners.every((s) => s.status === 'SIGNED');
 
     await this.addAudit(doc.id, 'DOCUMENT_SIGNED', signer.email, `Fields: ${dto.fields.length}`, ip);
 
-    const updatedSigners = await this.prisma.eSignSigner.findMany({
-      where: { documentId: doc.id },
-      include: { completedFields: true },
-    });
-    const allSigned = updatedSigners.every((s) => s.status === 'SIGNED');
+    // Immediate per-signer confirmation regardless of overall completion status.
+    this.email.sendSigningConfirmation({
+      to: signer.email,
+      signerName: signer.name,
+      documentTitle: doc.title,
+      documentId: doc.documentId,
+      signedAt,
+    }).catch((err) => this.logger.error(`Signing confirmation email failed: ${err.message}`));
 
     if (allSigned) {
-      await this.prisma.eSignDocument.update({ where: { id: doc.id }, data: { status: 'COMPLETED', completedAt: new Date() } });
       await this.addAudit(doc.id, 'DOCUMENT_COMPLETED', signer.email, 'All signers completed', ip);
       await this._generateSignedPdf(doc, updatedSigners);
     } else {
-      await this.prisma.eSignDocument.update({ where: { id: doc.id }, data: { status: 'IN_PROGRESS' } });
-
       if (doc.signingOrder) {
         const nextSigner = updatedSigners
-          .filter((s) => s.status === 'PENDING')
+          .filter((s) => s.status === 'PENDING' || s.status === 'VIEWED')
           .sort((a, b) => a.order - b.order)[0];
 
         if (nextSigner) {
@@ -398,16 +426,6 @@ export class ESignService {
           completedAt: new Date(),
           downloadUrl,
         }).catch((err) => this.logger.error(`Completion email failed: ${err.message}`));
-
-        for (const s of signers) {
-          this.email.sendSigningConfirmation({
-            to: s.email,
-            signerName: s.name,
-            documentTitle: doc.title,
-            documentId: doc.documentId,
-            signedAt: s.signedAt,
-          }).catch((err) => this.logger.error(`Confirmation email failed for ${s.email}: ${err.message}`));
-        }
       }
     } catch (err: any) {
       this.logger.error(`Signed PDF generation failed: ${err.message}`);
@@ -453,7 +471,7 @@ export class ESignService {
     const skip = (page - 1) * limit;
 
     const where: any = { createdById: userId, isDeleted: false };
-    if (status) where.status = status.toUpperCase();
+    if (status) where.status = status;
     if (search) {
       where.OR = [
         { title: { contains: search, mode: 'insensitive' } },
@@ -489,12 +507,13 @@ export class ESignService {
     return { documents: enriched, total, page, totalPages: Math.ceil(total / limit) };
   }
 
-  async getDocument(id: string) {
+  async getDocument(id: string, userId: string) {
     const doc = await this.prisma.eSignDocument.findUnique({
       where: { id },
       include: { fields: true, signers: { include: { completedFields: true } }, auditTrail: true },
     });
-    if (!doc) throw new NotFoundException('Document not found');
+    if (!doc || doc.isDeleted) throw new NotFoundException('Document not found');
+    if (doc.createdById !== userId) throw new NotFoundException('Document not found');
 
     let pdfUrl: string | null = null;
     if (doc.originalPdfBlobName) {
@@ -514,7 +533,8 @@ export class ESignService {
       where: { id },
       include: { signers: true },
     });
-    if (!doc) throw new NotFoundException('Document not found');
+    if (!doc || doc.isDeleted) throw new NotFoundException('Document not found');
+    if (doc.createdById !== userId) throw new NotFoundException('Document not found');
     if (['COMPLETED', 'VOIDED'].includes(doc.status)) {
       throw new BadRequestException(`Cannot void a ${doc.status.toLowerCase()} document`);
     }
@@ -546,9 +566,15 @@ export class ESignService {
       where: { id },
       include: { signers: true },
     });
-    if (!doc) throw new NotFoundException('Document not found');
+    if (!doc || doc.isDeleted) throw new NotFoundException('Document not found');
+    if (doc.createdById !== userId) throw new NotFoundException('Document not found');
+    if (['COMPLETED', 'VOIDED', 'DECLINED'].includes(doc.status)) {
+      throw new BadRequestException(`Cannot send reminders for a ${doc.status.toLowerCase()} document`);
+    }
 
-    const pendingSigners = doc.signers.filter((s) => s.status !== 'SIGNED' && s.status !== 'DECLINED');
+    const pendingSigners = doc.signers.filter(
+      (s) => s.status !== 'SIGNED' && s.status !== 'DECLINED' && s.status !== 'EXPIRED',
+    );
     let sent = 0;
 
     for (const signer of pendingSigners) {
@@ -570,9 +596,10 @@ export class ESignService {
     return { message: `Reminder sent to ${sent} signer(s)` };
   }
 
-  async downloadSignedPdf(id: string): Promise<{ buffer: Buffer; documentId: string }> {
+  async downloadSignedPdf(id: string, userId: string): Promise<{ buffer: Buffer; documentId: string }> {
     const doc = await this.prisma.eSignDocument.findUnique({ where: { id } });
-    if (!doc) throw new NotFoundException('Document not found');
+    if (!doc || doc.isDeleted) throw new NotFoundException('Document not found');
+    if (doc.createdById !== userId) throw new NotFoundException('Document not found');
     if (!doc.signedPdfBlobName) throw new NotFoundException('Signed PDF not yet available');
 
     const buffer = await this.storage.downloadBlob(CONTAINER_SIGNED, doc.signedPdfBlobName);

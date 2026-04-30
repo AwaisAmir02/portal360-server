@@ -1,11 +1,11 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import {
   BlobServiceClient,
   BlobSASPermissions,
   StorageSharedKeyCredential,
   generateBlobSASQueryParameters,
 } from '@azure/storage-blob';
-import { v4 as uuidv4 } from 'uuid';
+import { randomUUID } from 'crypto';
 import * as path from 'path';
 
 export const CONTAINER_ORIGINAL = process.env.AZURE_ESIGN_CONTAINER_ORIGINAL || 'esign-originals';
@@ -13,28 +13,27 @@ export const CONTAINER_SIGNED   = process.env.AZURE_ESIGN_CONTAINER_SIGNED   || 
 
 @Injectable()
 export class ESignStorageService {
-  private readonly logger = new Logger(ESignStorageService.name);
+  private readonly blobClient: BlobServiceClient;
+  private readonly accountName: string;
+  private readonly accountKey: string;
 
-
-  private getBlobServiceClient(): BlobServiceClient {
+  constructor() {
     const connStr = process.env.AZURE_STORAGE_CONNECTION_STRING;
     if (!connStr) throw new Error('AZURE_STORAGE_CONNECTION_STRING not set');
-    return BlobServiceClient.fromConnectionString(connStr);
-  }
 
-  private getCredentials(): { accountName: string; accountKey: string } {
-    const connStr = process.env.AZURE_STORAGE_CONNECTION_STRING;
-    if (!connStr) throw new Error('AZURE_STORAGE_CONNECTION_STRING not set');
     const accountName = connStr.match(/AccountName=([^;]+)/)?.[1];
     const accountKey  = connStr.match(/AccountKey=([^;]+)/)?.[1];
-    if (!accountName || !accountKey)
+    if (!accountName || !accountKey) {
       throw new Error('Cannot extract credentials from AZURE_STORAGE_CONNECTION_STRING');
-    return { accountName, accountKey };
+    }
+
+    this.blobClient  = BlobServiceClient.fromConnectionString(connStr);
+    this.accountName = accountName;
+    this.accountKey  = accountKey;
   }
 
   private async ensureContainer(containerName: string, isPublic = false) {
-    const client    = this.getBlobServiceClient();
-    const container = client.getContainerClient(containerName);
+    const container = this.blobClient.getContainerClient(containerName);
     if (isPublic) {
       await container.createIfNotExists({ access: 'blob' });
     } else {
@@ -49,16 +48,15 @@ export class ESignStorageService {
     containerName: string,
     isPublic = false,
   ): Promise<{ blobName: string; url: string }> {
-    const ext          = path.extname(originalName) || '.pdf';
-    const blobName     = `${uuidv4()}${ext}`;
-    const container    = await this.ensureContainer(containerName, isPublic);
-    const blockBlob    = container.getBlockBlobClient(blobName);
+    const ext       = path.extname(originalName) || '.pdf';
+    const blobName  = `${randomUUID()}${ext}`;
+    const container = await this.ensureContainer(containerName, isPublic);
+    const blockBlob = container.getBlockBlobClient(blobName);
     await blockBlob.upload(buffer, buffer.length, {
       blobHTTPHeaders: { blobContentType: 'application/pdf' },
     });
     return { blobName, url: blockBlob.url };
   }
-
 
   async uploadOriginalPdf(buffer: Buffer, fileName: string) {
     return this.uploadPdfBuffer(buffer, fileName, CONTAINER_ORIGINAL, false);
@@ -69,13 +67,14 @@ export class ESignStorageService {
   }
 
   async downloadBlob(containerName: string, blobName: string): Promise<Buffer> {
-    const client    = this.getBlobServiceClient();
-    const container = client.getContainerClient(containerName);
-    const blob      = container.getBlockBlobClient(blobName);
-    const download  = await blob.download(0);
+    const container = this.blobClient.getContainerClient(containerName);
+    const download  = await container.getBlockBlobClient(blobName).download(0);
+    if (!download.readableStreamBody) {
+      throw new Error(`Blob not readable: ${containerName}/${blobName}`);
+    }
     const chunks: Buffer[] = [];
-    for await (const chunk of download.readableStreamBody as any) {
-      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    for await (const chunk of download.readableStreamBody) {
+      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array));
     }
     return Buffer.concat(chunks);
   }
@@ -85,8 +84,7 @@ export class ESignStorageService {
     blobName: string,
     expiryMinutes = 60,
   ): Promise<string> {
-    const { accountName, accountKey } = this.getCredentials();
-    const sharedKeyCredential = new StorageSharedKeyCredential(accountName, accountKey);
+    const sharedKeyCredential = new StorageSharedKeyCredential(this.accountName, this.accountKey);
     const expiresOn = new Date(Date.now() + expiryMinutes * 60 * 1000);
     const sasToken  = generateBlobSASQueryParameters(
       {
@@ -97,12 +95,11 @@ export class ESignStorageService {
       },
       sharedKeyCredential,
     ).toString();
-    return `https://${accountName}.blob.core.windows.net/${containerName}/${blobName}?${sasToken}`;
+    return `https://${this.accountName}.blob.core.windows.net/${containerName}/${blobName}?${sasToken}`;
   }
 
   async deleteBlob(containerName: string, blobName: string): Promise<void> {
-    const client    = this.getBlobServiceClient();
-    const container = client.getContainerClient(containerName);
+    const container = this.blobClient.getContainerClient(containerName);
     await container.getBlockBlobClient(blobName).deleteIfExists();
   }
 }

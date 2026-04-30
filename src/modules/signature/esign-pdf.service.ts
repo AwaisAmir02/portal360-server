@@ -38,8 +38,9 @@ export class ESignPdfService {
       height?: number | null;
     }>,
   ): Promise<Buffer> {
-    const pdfDoc = await PDFDocument.load(pdfBuffer);
-    const pages  = pdfDoc.getPages();
+    const pdfDoc   = await PDFDocument.load(pdfBuffer);
+    const pages    = pdfDoc.getPages();
+    const font     = await pdfDoc.embedFont(StandardFonts.Helvetica);
 
     const fieldDefMap = new Map(fieldDefs.map((fd) => [fd.fieldId, fd]));
 
@@ -73,10 +74,7 @@ export class ESignPdfService {
         } catch (err: any) {
           this.logger.error(`Signature embed failed for ${completedField.fieldId}: ${err.message}`);
         }
-      }
-
-      else if (completedField.type === 'TEXT' || completedField.type === 'DATE') {
-        const font     = await pdfDoc.embedFont(StandardFonts.Helvetica);
+      } else if (completedField.type === 'TEXT' || completedField.type === 'DATE') {
         const fontSize = Math.max(8, Math.min(14, h * 0.6));
         page.drawText(completedField.value ?? '', {
           x: x + 2,
@@ -85,10 +83,7 @@ export class ESignPdfService {
           font,
           color: rgb(0.05, 0.1, 0.5),
         });
-      }
-
-      else if (completedField.type === 'CHECKBOX' && completedField.value === 'true') {
-        const font    = await pdfDoc.embedFont(StandardFonts.Helvetica);
+      } else if (completedField.type === 'CHECKBOX' && completedField.value === 'true') {
         const boxSize = Math.min(w, h);
         page.drawRectangle({
           x, y: y - boxSize, width: boxSize, height: boxSize,
@@ -105,12 +100,12 @@ export class ESignPdfService {
       }
     }
 
-    const font      = await pdfDoc.embedFont(StandardFonts.HelveticaOblique);
-    const firstPage = pages[0];
+    const fontOblique = await pdfDoc.embedFont(StandardFonts.HelveticaOblique);
+    const firstPage   = pages[0];
     const { width: pw } = firstPage.getSize();
     firstPage.drawText(
       `Signed by: ${signer.name} (${signer.email})  |  ${new Date(signer.signedAt ?? Date.now()).toUTCString()}`,
-      { x: 40, y: 24, size: 7, font, color: rgb(0.5, 0.5, 0.5), maxWidth: pw - 80 },
+      { x: 40, y: 24, size: 7, font: fontOblique, color: rgb(0.5, 0.5, 0.5), maxWidth: pw - 80 },
     );
 
     return Buffer.from(await pdfDoc.save());

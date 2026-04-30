@@ -270,6 +270,9 @@ model Client {
   emailDrafts               EmailDraft[]
   emailTemplates            EmailTemplate[]
   emailRules                EmailRule[]
+  verifimeConnection        VerifimeConnection?
+  verifimeOrders            VerifimeOrder[]
+  verifimeSuggestions       VerifimeSuggestion[]
   createdAt                 DateTime                     @default(now())
   updatedAt                 DateTime                     @updatedAt
 }
@@ -352,9 +355,12 @@ model User {
   emailTemplatesCreated      EmailTemplate[]             @relation("EmailTemplateCreator")
   emailRulesCreated          EmailRule[]                 @relation("EmailRuleCreator")
   sharedMailboxesCreated     SharedMailbox[]             @relation("SharedMailboxCreator")
-  sharedMailboxMemberships   SharedMailboxMember[]       @relation("SharedMailboxMembership")
-  createdAt                  DateTime                    @default(now())
-  updatedAt                  DateTime                    @updatedAt
+  sharedMailboxMemberships        SharedMailboxMember[]       @relation("SharedMailboxMembership")
+  verifimeConnectionsCreated      VerifimeConnection[]        @relation("VerifimeConnectionCreator")
+  verifimeOrdersCreated           VerifimeOrder[]             @relation("VerifimeOrderCreator")
+  verifimeSuggestionsCreated      VerifimeSuggestion[]        @relation("VerifimeSuggestionCreator")
+  createdAt                       DateTime                    @default(now())
+  updatedAt                       DateTime                    @updatedAt
 
   @@index([clientId])
   @@index([email])
@@ -1922,4 +1928,138 @@ model EmailRule {
   updatedAt   DateTime @updatedAt
 
   @@index([clientId, isActive, priority])
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// VERIFIME — KYC / AML verification module
+// ─────────────────────────────────────────────────────────────────────────────
+
+enum VerifimeStripePaymentStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
+}
+
+enum VerifimeOrderStatus {
+  PENDING_INVITE
+  INVITE_SENT
+  PROCESSING
+  COMPLETED
+  FAILED
+  EXPIRED
+}
+
+enum VerifimeWebhookStatus {
+  PENDING
+  PROCESSED
+  FAILED
+}
+
+enum VerifimePricingCategory {
+  INDIVIDUAL
+  ORGANISATION
+  ADDITIONAL
+}
+
+/// One VerifiMe connection per client (accounting firm). Stores org code + webhook secret.
+model VerifimeConnection {
+  id                    String   @id @default(cuid())
+  clientId              String   @unique
+  client                Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  connectedByUserId     String
+  connectedBy           User     @relation("VerifimeConnectionCreator", fields: [connectedByUserId], references: [id], onDelete: Restrict)
+  verifimeOrgCode       String?
+  verifimeWebhookSecret String?
+  isActive              Boolean  @default(true)
+  connectedAt           DateTime @default(now())
+  totalOrders           Int      @default(0)
+  totalSpent            Float    @default(0)
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  @@index([connectedByUserId])
+}
+
+/// Global verification pricing catalogue — seeded once on first request.
+model VerifimePricing {
+  id          String                  @id @default(cuid())
+  type        String                  @unique
+  label       String
+  description String?
+  price       Float?
+  isPOA       Boolean                 @default(false)
+  category    VerifimePricingCategory
+  createdAt   DateTime                @default(now())
+  updatedAt   DateTime                @updatedAt
+}
+
+/// A single KYC/AML order placed by an accounting firm on behalf of their CRM entity.
+model VerifimeOrder {
+  id                    String                      @id @default(cuid())
+  clientId              String
+  client                Client                      @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  /// CrmEntityV2 id being verified (stored as plain string — no hard FK for flexibility)
+  crmEntityId           String
+  createdByUserId       String
+  createdBy             User                        @relation("VerifimeOrderCreator", fields: [createdByUserId], references: [id], onDelete: Restrict)
+  endClientEmail        String
+  endClientName         String?
+  endClientPhone        String?
+  /// JSON array of { type, label, price, quantity }
+  verificationItems     Json                        @default("[]")
+  totalAmount           Float
+  stripePaymentIntentId String?
+  stripePaymentStatus   VerifimeStripePaymentStatus @default(PENDING)
+  verifimeReferenceId   String?                     @unique
+  verifimeInviteId      String?
+  verifimeStatus        VerifimeOrderStatus         @default(PENDING_INVITE)
+  assessmentStatus      String?
+  verifimeResultData    Json?
+  verificationReportUrl String?
+  retryCount            Int                         @default(0)
+  lastRetryAt           DateTime?
+  inviteSentAt          DateTime?
+  completedAt           DateTime?
+  expiredAt             DateTime?
+  createdAt             DateTime                    @default(now())
+  updatedAt             DateTime                    @updatedAt
+
+  @@index([clientId, verifimeStatus])
+  @@index([clientId, crmEntityId])
+  @@index([verifimeReferenceId])
+  @@index([createdByUserId])
+}
+
+/// AI-suggested verification selections saved before placing an order.
+model VerifimeSuggestion {
+  id                     String   @id @default(cuid())
+  clientId               String
+  client                 Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  crmEntityId            String
+  createdByUserId        String?
+  createdBy              User?    @relation("VerifimeSuggestionCreator", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  documentName           String?
+  suggestedVerifications String[] @default([])
+  selectedVerifications  String[] @default([])
+  totalAmount            Float    @default(0)
+  aiSummary              String?
+  createdAt              DateTime @default(now())
+  updatedAt              DateTime @updatedAt
+
+  @@index([clientId, crmEntityId])
+  @@index([createdByUserId])
+}
+
+/// Idempotency log for incoming VerifiMe webhook events.
+model VerifimeWebhookEvent {
+  id            String                @id @default(cuid())
+  eventId       String                @unique
+  referenceData String
+  status        VerifimeWebhookStatus @default(PENDING)
+  payload       Json?
+  error         String?
+  createdAt     DateTime              @default(now())
+  updatedAt     DateTime              @updatedAt
+
+  @@index([referenceData])
 }

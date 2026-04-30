@@ -7,4 +7,6 @@ export interface AuthenticatedUser {
   clientId: string | null;
   role: UserRole;
   memberKind?: TenantMemberKind | null;
+  firstName?: string | null;
+  lastName?: string | null;
 }

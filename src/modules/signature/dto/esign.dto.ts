@@ -7,7 +7,10 @@ import {
   IsEmail,
   ValidateNested,
   IsEnum,
+  Min,
+  Max,
 } from 'class-validator';
+import { ESignDocumentStatus } from '@prisma/client';
 import { Type, Transform } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
@@ -25,7 +28,7 @@ export class SignatureFieldDto {
   @ApiProperty() @IsString() label: string;
   @ApiPropertyOptional() @IsOptional() @IsString() type?: string;
   @ApiPropertyOptional() @IsOptional() @IsBoolean() required?: boolean;
-  @ApiPropertyOptional() @IsOptional() @IsString() assignedTo?: string;
+  @ApiPropertyOptional() @IsOptional() @IsEmail() assignedTo?: string;
   @ApiPropertyOptional() @IsOptional() @ValidateNested() @Type(() => FieldPositionDto) position?: FieldPositionDto;
 }
 
@@ -64,8 +67,9 @@ export class CreateDocumentDto {
 
   @ApiPropertyOptional()
   @IsOptional()
-  @Transform(({ value }) => (value ? parseInt(value) : undefined))
+  @Transform(({ value }) => (value ? parseInt(value, 10) : undefined))
   @IsNumber()
+  @Min(1)
   expiryDays?: number;
 
   @ApiPropertyOptional() @IsOptional() @IsString() message?: string;
@@ -110,8 +114,8 @@ export class VoidDocumentDto {
 
 
 export class ListDocumentsQueryDto {
-  @ApiPropertyOptional() @IsOptional() @Transform(({ value }) => parseInt(value)) @IsNumber() page?: number = 1;
-  @ApiPropertyOptional() @IsOptional() @Transform(({ value }) => parseInt(value)) @IsNumber() limit?: number = 20;
-  @ApiPropertyOptional() @IsOptional() @IsString() status?: string;
+  @ApiPropertyOptional() @IsOptional() @Transform(({ value }) => parseInt(value, 10)) @IsNumber() @Min(1) page?: number = 1;
+  @ApiPropertyOptional() @IsOptional() @Transform(({ value }) => parseInt(value, 10)) @IsNumber() @Min(1) @Max(100) limit?: number = 20;
+  @ApiPropertyOptional({ enum: ESignDocumentStatus }) @IsOptional() @IsEnum(ESignDocumentStatus) status?: ESignDocumentStatus;
   @ApiPropertyOptional() @IsOptional() @IsString() search?: string;
 }

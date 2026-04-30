@@ -1,6 +1,15 @@
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import * as sgMail from '@sendgrid/mail';
 
+function esc(value: string | undefined | null): string {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 @Injectable()
 export class ESignEmailService implements OnModuleInit {
   private readonly logger = new Logger(ESignEmailService.name);
@@ -80,8 +89,9 @@ export class ESignEmailService implements OnModuleInit {
       ? `<p>⏳ This link expires on <strong>${new Date(opts.expiresAt).toLocaleDateString('en-AU', { day: 'numeric', month: 'long', year: 'numeric' })}</strong>.</p>`
       : '';
     const personalMsg = opts.message
-      ? `<div class="info-box"><p><em>"${opts.message}"</em></p><p>— ${opts.senderName}</p></div>`
+      ? `<div class="info-box"><p><em>"${esc(opts.message)}"</em></p><p>— ${esc(opts.senderName)}</p></div>`
       : '';
+    const url = esc(opts.signingUrl);
 
     await this.sendMail({
       to: opts.to,
@@ -89,17 +99,17 @@ export class ESignEmailService implements OnModuleInit {
       html: this.wrap(`
         <div class="header"><h1>Signature Requested</h1><p>You have a document waiting for your signature</p></div>
         <div class="body">
-          <p>Hi ${opts.signerName},</p>
-          <p><strong>${opts.senderName}</strong> has sent you a document to review and sign.</p>
+          <p>Hi ${esc(opts.signerName)},</p>
+          <p><strong>${esc(opts.senderName)}</strong> has sent you a document to review and sign.</p>
           ${personalMsg}
           <div class="info-box">
-            <p><strong>Document:</strong> ${opts.documentTitle}</p>
-            <p><strong>Document ID:</strong> ${opts.documentId}</p>
-            <p><strong>Sent by:</strong> ${opts.senderName}</p>
+            <p><strong>Document:</strong> ${esc(opts.documentTitle)}</p>
+            <p><strong>Document ID:</strong> ${esc(opts.documentId)}</p>
+            <p><strong>Sent by:</strong> ${esc(opts.senderName)}</p>
           </div>
           ${expiry}
-          <p style="text-align:center;margin:24px 0"><a class="btn" href="${opts.signingUrl}">Review &amp; Sign Document</a></p>
-          <p style="font-size:12px;color:#94a3b8;text-align:center">Or copy: <a href="${opts.signingUrl}" style="color:#2563eb;word-break:break-all">${opts.signingUrl}</a></p>
+          <p style="text-align:center;margin:24px 0"><a class="btn" href="${url}">Review &amp; Sign Document</a></p>
+          <p style="font-size:12px;color:#94a3b8;text-align:center">Or copy: <a href="${url}" style="color:#2563eb;word-break:break-all">${url}</a></p>
         </div>`),
     });
   }
@@ -111,6 +121,7 @@ export class ESignEmailService implements OnModuleInit {
   }) {
     const expiry = opts.expiresAt
       ? `Expires: <strong>${new Date(opts.expiresAt).toLocaleDateString('en-AU')}</strong>` : '';
+    const url = esc(opts.signingUrl);
 
     await this.sendMail({
       to: opts.to,
@@ -118,13 +129,13 @@ export class ESignEmailService implements OnModuleInit {
       html: this.wrap(`
         <div class="header"><h1>Friendly Reminder</h1><p>A document is still awaiting your signature</p></div>
         <div class="body">
-          <p>Hi ${opts.signerName},</p>
-          <p>This is a reminder that <strong>${opts.senderName}</strong> is waiting for your signature on:</p>
+          <p>Hi ${esc(opts.signerName)},</p>
+          <p>This is a reminder that <strong>${esc(opts.senderName)}</strong> is waiting for your signature on:</p>
           <div class="info-box">
-            <p><strong>${opts.documentTitle}</strong></p>
-            <p>ID: ${opts.documentId} &nbsp;·&nbsp; ${expiry}</p>
+            <p><strong>${esc(opts.documentTitle)}</strong></p>
+            <p>ID: ${esc(opts.documentId)} &nbsp;·&nbsp; ${expiry}</p>
           </div>
-          <p style="text-align:center;margin:24px 0"><a class="btn" href="${opts.signingUrl}">Sign Now</a></p>
+          <p style="text-align:center;margin:24px 0"><a class="btn" href="${url}">Sign Now</a></p>
         </div>`),
     });
   }
@@ -139,10 +150,10 @@ export class ESignEmailService implements OnModuleInit {
       html: this.wrap(`
         <div class="header" style="background:#16a34a"><h1>Document Signed ✓</h1><p>Your signature has been recorded</p></div>
         <div class="body">
-          <p>Hi ${opts.signerName},</p>
-          <p>Thank you for signing <strong>${opts.documentTitle}</strong>.</p>
+          <p>Hi ${esc(opts.signerName)},</p>
+          <p>Thank you for signing <strong>${esc(opts.documentTitle)}</strong>.</p>
           <div class="info-box">
-            <p><strong>Document ID:</strong> ${opts.documentId}</p>
+            <p><strong>Document ID:</strong> ${esc(opts.documentId)}</p>
             <p><strong>Signed at:</strong> ${new Date(opts.signedAt).toLocaleString('en-AU', { timeZoneName: 'short' })}</p>
             <p><span class="badge badge-green">SIGNED</span></p>
           </div>
@@ -155,20 +166,23 @@ export class ESignEmailService implements OnModuleInit {
     to: string; recipientName: string; documentTitle: string;
     documentId: string; completedAt: Date; downloadUrl?: string;
   }) {
+    const dlBtn = opts.downloadUrl
+      ? `<p style="text-align:center;margin:24px 0"><a class="btn" href="${esc(opts.downloadUrl)}">Download Signed PDF</a></p>`
+      : '';
     await this.sendMail({
       to: opts.to,
       subject: `All parties have signed "${opts.documentTitle}"`,
       html: this.wrap(`
         <div class="header" style="background:#16a34a"><h1>Document Completed ✓</h1><p>All required parties have signed</p></div>
         <div class="body">
-          <p>Hi ${opts.recipientName},</p>
-          <p>All parties have signed <strong>${opts.documentTitle}</strong>. The document is now complete.</p>
+          <p>Hi ${esc(opts.recipientName)},</p>
+          <p>All parties have signed <strong>${esc(opts.documentTitle)}</strong>. The document is now complete.</p>
           <div class="info-box">
-            <p><strong>Document ID:</strong> ${opts.documentId}</p>
+            <p><strong>Document ID:</strong> ${esc(opts.documentId)}</p>
             <p><strong>Completed at:</strong> ${new Date(opts.completedAt).toLocaleString('en-AU', { timeZoneName: 'short' })}</p>
             <p><span class="badge badge-green">COMPLETED</span></p>
           </div>
-          ${opts.downloadUrl ? `<p style="text-align:center;margin:24px 0"><a class="btn" href="${opts.downloadUrl}">Download Signed PDF</a></p>` : ''}
+          ${dlBtn}
         </div>`),
     });
   }
@@ -177,17 +191,19 @@ export class ESignEmailService implements OnModuleInit {
     to: string; recipientName: string; signerName: string;
     documentTitle: string; documentId: string; declineReason?: string;
   }) {
+    const reason = opts.declineReason
+      ? `<p><strong>Reason:</strong> ${esc(opts.declineReason)}</p>` : '';
     await this.sendMail({
       to: opts.to,
       subject: `"${opts.documentTitle}" was declined by ${opts.signerName}`,
       html: this.wrap(`
         <div class="header" style="background:#dc2626"><h1>Document Declined</h1><p>A signer has declined to sign</p></div>
         <div class="body">
-          <p>Hi ${opts.recipientName},</p>
-          <p><strong>${opts.signerName}</strong> has declined to sign <strong>${opts.documentTitle}</strong>.</p>
+          <p>Hi ${esc(opts.recipientName)},</p>
+          <p><strong>${esc(opts.signerName)}</strong> has declined to sign <strong>${esc(opts.documentTitle)}</strong>.</p>
           <div class="info-box">
-            <p><strong>Document ID:</strong> ${opts.documentId}</p>
-            ${opts.declineReason ? `<p><strong>Reason:</strong> ${opts.declineReason}</p>` : ''}
+            <p><strong>Document ID:</strong> ${esc(opts.documentId)}</p>
+            ${reason}
             <p><span class="badge badge-red">DECLINED</span></p>
           </div>
         </div>`),
@@ -198,17 +214,19 @@ export class ESignEmailService implements OnModuleInit {
     to: string; recipientName: string; documentTitle: string;
     documentId: string; voidedByName: string; voidReason?: string;
   }) {
+    const reason = opts.voidReason
+      ? `<p><strong>Reason:</strong> ${esc(opts.voidReason)}</p>` : '';
     await this.sendMail({
       to: opts.to,
       subject: `"${opts.documentTitle}" has been voided`,
       html: this.wrap(`
         <div class="header" style="background:#78716c"><h1>Document Voided</h1><p>This document has been cancelled</p></div>
         <div class="body">
-          <p>Hi ${opts.recipientName},</p>
-          <p><strong>${opts.documentTitle}</strong> has been voided by <strong>${opts.voidedByName}</strong>.</p>
+          <p>Hi ${esc(opts.recipientName)},</p>
+          <p><strong>${esc(opts.documentTitle)}</strong> has been voided by <strong>${esc(opts.voidedByName)}</strong>.</p>
           <div class="info-box">
-            <p><strong>Document ID:</strong> ${opts.documentId}</p>
-            ${opts.voidReason ? `<p><strong>Reason:</strong> ${opts.voidReason}</p>` : ''}
+            <p><strong>Document ID:</strong> ${esc(opts.documentId)}</p>
+            ${reason}
           </div>
           <p>No further action is required. Contact the sender if you have questions.</p>
         </div>`),
