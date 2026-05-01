@@ -13,7 +13,7 @@ export class EmailSyncService {
     private readonly prisma: PrismaService,
     private readonly accounts: EmailAccountsService,
     private readonly messages: EmailMessagesService,
-  ) {}
+  ) { }
 
   private decryptToken(enc: string): string {
     return decryptIntegrationSecret(enc, process.env.INTEGRATION_ENCRYPTION_KEY ?? '');
@@ -74,6 +74,7 @@ export class EmailSyncService {
       return { inserted: 0, updated: 0 };
     }
   }
+
 
   private async syncGmail(
     account: {
@@ -148,7 +149,8 @@ export class EmailSyncService {
         select: { id: true },
       });
 
-      await this.messages.importMessage({
+      // Import the message and capture the result
+      const importedMsg = await this.messages.importMessage({
         clientId: account.clientId,
         accountId: account.id,
         externalId: id,
@@ -168,6 +170,14 @@ export class EmailSyncService {
         providerLabels: labelIds,
       });
 
+      // --- AUTOMATION START ---
+      if (!existing && folder === EmailFolder.INBOX) {
+        this.runAutomationRules(importedMsg, account).catch(err =>
+          this.logger.error(`Rule execution failed: ${err.message}`)
+        );
+      }
+      // --- AUTOMATION END ---
+
       if (existing) updated++;
       else inserted++;
     }
@@ -178,6 +188,7 @@ export class EmailSyncService {
 
     return { inserted, updated };
   }
+
 
   private async syncOutlook(
     account: {
@@ -195,12 +206,12 @@ export class EmailSyncService {
       folder: EmailFolder;
       dateField: 'receivedDateTime' | 'sentDateTime';
     }> = [
-      { id: 'inbox', folder: EmailFolder.INBOX, dateField: 'receivedDateTime' },
-      { id: 'sentitems', folder: EmailFolder.SENT, dateField: 'sentDateTime' },
-      { id: 'archive', folder: EmailFolder.ARCHIVE, dateField: 'receivedDateTime' },
-      { id: 'junkemail', folder: EmailFolder.SPAM, dateField: 'receivedDateTime' },
-      { id: 'deleteditems', folder: EmailFolder.TRASH, dateField: 'receivedDateTime' },
-    ];
+        { id: 'inbox', folder: EmailFolder.INBOX, dateField: 'receivedDateTime' },
+        { id: 'sentitems', folder: EmailFolder.SENT, dateField: 'sentDateTime' },
+        { id: 'archive', folder: EmailFolder.ARCHIVE, dateField: 'receivedDateTime' },
+        { id: 'junkemail', folder: EmailFolder.SPAM, dateField: 'receivedDateTime' },
+        { id: 'deleteditems', folder: EmailFolder.TRASH, dateField: 'receivedDateTime' },
+      ];
 
     let inserted = 0;
     let updated = 0;
@@ -248,7 +259,8 @@ export class EmailSyncService {
               ? (msg.sentDateTime as string | undefined)
               : (msg.receivedDateTime as string | undefined);
 
-          await this.messages.importMessage({
+          // Import message and store result for automation
+          const importedMsg = await this.messages.importMessage({
             clientId: account.clientId,
             accountId: account.id,
             externalId,
@@ -271,6 +283,14 @@ export class EmailSyncService {
               : false,
             attachments: [],
           });
+
+          // --- AUTOMATION START ---
+          if (!existing && folderConfig.folder === EmailFolder.INBOX) {
+            this.runAutomationRules(importedMsg, account).catch(err =>
+              this.logger.error(`Outlook Rule execution failed: ${err.message}`)
+            );
+          }
+          // --- AUTOMATION END ---
 
           if (existing) updated++;
           else inserted++;
@@ -340,11 +360,11 @@ export class EmailSyncService {
       files.length > 0
         ? this.buildGmailMultipartMessage(headers, body, files)
         : [
-            ...headers,
-            'Content-Type: text/html; charset=UTF-8',
-            '',
-            body,
-          ].join('\r\n');
+          ...headers,
+          'Content-Type: text/html; charset=UTF-8',
+          '',
+          body,
+        ].join('\r\n');
 
     const encoded = Buffer.from(raw).toString('base64url');
     const res = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', {
@@ -432,4 +452,286 @@ export class EmailSyncService {
     // Trigger a background sync for affected accounts
     return { received: true };
   }
+
+  private async runAutomationRules(message: any, account: any) {
+    try {
+      // 1. Fetch Rules (JSON structures handles directly)
+      const rules = await this.prisma.emailRule.findMany({
+        where: {
+          clientId: account.clientId,
+          isActive: true
+        },
+        orderBy: { priority: 'asc' },
+      });
+
+      if (!rules.length) return;
+
+      for (const rule of rules) {
+        let isMatch = false;
+        const conditions = rule.conditions as any[];
+
+        // 2. Condition Check Logic
+        for (const cond of conditions) {
+          const emailValue = (message[cond.field.toLowerCase()] || '').toString().toLowerCase();
+          const targetValue = cond.value.toLowerCase();
+
+          if (cond.operator === 'STARTS_WITH') {
+            isMatch = emailValue.startsWith(targetValue);
+          } else if (cond.operator === 'CONTAINS') {
+            isMatch = emailValue.includes(targetValue);
+          } else if (cond.operator === 'EQUALS') {
+            isMatch = emailValue === targetValue;
+          }
+
+          if (isMatch) break;
+        }
+
+        // 3. Action Execution
+        if (isMatch) {
+          const actions = rule.actions as any[];
+          for (const action of actions) {
+            if (action.type === 'FORWARD_TO') {
+              this.logger.log(`[Automation] Rule "${rule.name}" matched. Forwarding to ${action.value}`);
+
+              // System-level dummy actor for sending
+              const systemActor: any = {
+                clientId: account.clientId,
+                userId: 'SYSTEM_AUTOMATION'
+              };
+
+              await this.sendEmail(systemActor, {
+                accountId: account.id,
+                to: [action.value],
+                subject: `[Auto-Forward]: ${message.subject}`,
+                bodyHtml: `
+                <div style="font-family: sans-serif; border-left: 4px solid #4F46E5; padding-left: 15px;">
+                  <p style="color: #64748b; font-size: 12px;">This email was automatically forwarded by your CRM Rules Engine.</p>
+                  <hr />
+                  ${message.snippet || 'No content preview available.'}
+                </div>
+              `,
+              });
+            }
+          }
+          // Agar "Stop Processing" on hai to aglay rules skip karein
+          if (rule.stopIfMatch) break;
+        }
+      }
+    } catch (error: any) {
+      this.logger.error(`Automation failed for message ${message.id}: ${error.message}`);
+    }
+  }
 }
+
+
+// private async syncOutlook(
+//   account: {
+//     id: string;
+//     clientId: string;
+//     emailAddress: string;
+//     syncMetadata: unknown;
+//     syncFromDate: Date | null;
+//     saveAttachments: boolean;
+//   },
+//   accessToken: string,
+// ): Promise<{ inserted: number; updated: number }> {
+//   const folders: Array<{
+//     id: string;
+//     folder: EmailFolder;
+//     dateField: 'receivedDateTime' | 'sentDateTime';
+//   }> = [
+//       { id: 'inbox', folder: EmailFolder.INBOX, dateField: 'receivedDateTime' },
+//       { id: 'sentitems', folder: EmailFolder.SENT, dateField: 'sentDateTime' },
+//       { id: 'archive', folder: EmailFolder.ARCHIVE, dateField: 'receivedDateTime' },
+//       { id: 'junkemail', folder: EmailFolder.SPAM, dateField: 'receivedDateTime' },
+//       { id: 'deleteditems', folder: EmailFolder.TRASH, dateField: 'receivedDateTime' },
+//     ];
+
+//   let inserted = 0;
+//   let updated = 0;
+
+//   for (const folderConfig of folders) {
+//     let url: string | undefined = this.outlookMessagesUrl(
+//       folderConfig.id,
+//       account.syncFromDate,
+//       folderConfig.dateField,
+//     );
+//     let pageCount = 0;
+
+//     while (url && pageCount < 5) {
+//       pageCount++;
+//       const res = await fetch(url, {
+//         headers: { Authorization: `Bearer ${accessToken}` },
+//       });
+//       if (!res.ok) {
+//         this.logger.warn({
+//           msg: 'outlook_folder_sync_failed',
+//           folder: folderConfig.id,
+//           status: res.status,
+//         });
+//         break;
+//       }
+//       const data = (await res.json()) as {
+//         value?: Record<string, unknown>[];
+//         '@odata.nextLink'?: string;
+//       };
+
+//       for (const msg of data.value ?? []) {
+//         const externalId = msg.id as string | undefined;
+//         if (!externalId) continue;
+
+//         const existing = await this.prisma.emailMessage.findFirst({
+//           where: { accountId: account.id, externalId },
+//           select: { id: true },
+//         });
+
+//         const from = msg.from as
+//           | { emailAddress?: { address?: string; name?: string } }
+//           | undefined;
+//         const receivedAtRaw =
+//           folderConfig.folder === EmailFolder.SENT
+//             ? (msg.sentDateTime as string | undefined)
+//             : (msg.receivedDateTime as string | undefined);
+
+//         await this.messages.importMessage({
+//           clientId: account.clientId,
+//           accountId: account.id,
+//           externalId,
+//           externalThreadId: msg.conversationId as string | undefined,
+//           subject: (msg.subject as string) || '(no subject)',
+//           snippet: msg.bodyPreview as string | undefined,
+//           fromName: from?.emailAddress?.name,
+//           fromAddress: from?.emailAddress?.address ?? account.emailAddress,
+//           toAddresses: (
+//             (msg.toRecipients as Array<{ emailAddress?: { address?: string } }>) ??
+//             []
+//           )
+//             .map((r) => r.emailAddress?.address ?? '')
+//             .filter(Boolean),
+//           folder: folderConfig.folder,
+//           isRead: (msg.isRead as boolean) ?? false,
+//           receivedAt: receivedAtRaw ? new Date(receivedAtRaw) : new Date(),
+//           hasAttachments: account.saveAttachments
+//             ? ((msg.hasAttachments as boolean) ?? false)
+//             : false,
+//           attachments: [],
+//         });
+
+//         if (existing) updated++;
+//         else inserted++;
+//       }
+
+//       url = data['@odata.nextLink'];
+//     }
+//   }
+
+//   await this.accounts.updateSyncMeta(account.id, {
+//     outlookLastSyncAt: new Date().toISOString(),
+//   });
+
+//   return { inserted, updated };
+// }
+
+// private async syncGmail(
+//   account: {
+//     id: string;
+//     clientId: string;
+//     emailAddress: string;
+//     syncMetadata: unknown;
+//     syncFromDate: Date | null;
+//     saveAttachments: boolean;
+//   },
+//   accessToken: string,
+// ): Promise<{ inserted: number; updated: number }> {
+//   const meta = (account.syncMetadata as Record<string, string> | null) ?? {};
+//   const pageToken: string | undefined = meta.nextPageToken;
+
+//   const params = new URLSearchParams({
+//     maxResults: '100',
+//     q: `(in:inbox OR in:sent)${this.gmailAfterQuery(account.syncFromDate)}`,
+//   });
+//   if (pageToken) params.set('pageToken', pageToken);
+
+//   const listRes = await fetch(
+//     `https://gmail.googleapis.com/gmail/v1/users/me/messages?${params}`,
+//     { headers: { Authorization: `Bearer ${accessToken}` } },
+//   );
+//   if (!listRes.ok) throw new Error(`Gmail list failed: ${listRes.status}`);
+//   const listData = (await listRes.json()) as {
+//     messages?: { id: string }[];
+//     nextPageToken?: string;
+//   };
+
+//   let inserted = 0;
+//   let updated = 0;
+
+//   for (const { id } of listData.messages ?? []) {
+//     const msgRes = await fetch(
+//       `https://gmail.googleapis.com/gmail/v1/users/me/messages/${id}?format=full`,
+//       { headers: { Authorization: `Bearer ${accessToken}` } },
+//     );
+//     if (!msgRes.ok) continue;
+//     const msg = (await msgRes.json()) as Record<string, unknown>;
+
+//     const headers = (msg.payload as Record<string, unknown>)?.headers as Array<{
+//       name: string;
+//       value: string;
+//     }> | undefined;
+//     const getHeader = (name: string) =>
+//       headers?.find((h) => h.name.toLowerCase() === name.toLowerCase())?.value ?? '';
+
+//     const subject = getHeader('Subject') || '(no subject)';
+//     const from = getHeader('From');
+//     const to = getHeader('To');
+//     const date = getHeader('Date');
+//     const labelIds = (msg.labelIds as string[]) ?? [];
+
+//     const fromMatch = from.match(/^(?:"?(.+?)"?\s)?<?([^>]+)>?$/);
+//     const fromName = fromMatch?.[1];
+//     const fromAddress = fromMatch?.[2] ?? from;
+
+//     const folder = labelIds.includes('SENT')
+//       ? EmailFolder.SENT
+//       : labelIds.includes('TRASH')
+//         ? EmailFolder.TRASH
+//         : labelIds.includes('SPAM')
+//           ? EmailFolder.SPAM
+//           : EmailFolder.INBOX;
+
+//     const isRead = !labelIds.includes('UNREAD');
+
+//     const existing = await this.prisma.emailMessage.findFirst({
+//       where: { accountId: account.id, externalId: id },
+//       select: { id: true },
+//     });
+
+//     await this.messages.importMessage({
+//       clientId: account.clientId,
+//       accountId: account.id,
+//       externalId: id,
+//       externalThreadId: msg.threadId as string | undefined,
+//       subject,
+//       snippet: msg.snippet as string | undefined,
+//       fromName,
+//       fromAddress,
+//       toAddresses: to ? [to] : [],
+//       folder,
+//       isRead,
+//       receivedAt: date ? new Date(date) : new Date(),
+//       hasAttachments: account.saveAttachments
+//         ? JSON.stringify(msg.payload ?? {}).includes('"attachmentId"')
+//         : false,
+//       attachments: [],
+//       providerLabels: labelIds,
+//     });
+
+//     if (existing) updated++;
+//     else inserted++;
+//   }
+
+//   await this.accounts.updateSyncMeta(account.id, {
+//     nextPageToken: listData.nextPageToken ?? null,
+//   });
+
+//   return { inserted, updated };
+// }
