@@ -61,6 +61,7 @@
     "dotenv": "^17.3.1",
     "fast-xml-parser": "^4.5.6",
     "google-auth-library": "^10.6.2",
+    "intuit-oauth": "^4.2.3",
     "ioredis": "^5.10.1",
     "jsonwebtoken": "^9.0.3",
     "multer": "^2.1.1",

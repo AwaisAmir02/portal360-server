@@ -5,17 +5,85 @@ import { IntegrationTokenService } from '../integration-token.service';
 import { decryptIntegrationSecret } from '../../../common/crypto/integration-token.crypto';
 import { XeroPracticeManagerSyncService } from './xero-practice-manager-sync.service';
 import { XeroRepository } from './xero.repository';
+import { XeroCompanyRepository } from './xero-company.repository';
+import { XeroLoggerService } from './xero-logger.service';
+import { XeroOAuthService } from './xero-oauth.service';
 import { resolveXeroScopesArray, resolveXeroScopesString } from './xero-scopes';
 
-const XERO_RESOURCES = [
-  'Contacts',
+export type SyncFrequency = 'MIN_30' | 'DAILY' | 'WEEKLY' | 'MONTHLY' | 'YEARLY';
+
+const RESOURCE_BY_FREQUENCY: Record<SyncFrequency, string[]> = {
+  MIN_30: ['Contacts', 'Invoices', 'Organisation'],
+  DAILY: [
+    'BankTransactions',
+    'Payments',
+    'Receipts',
+    'CreditNotes',
+    'Overpayments',
+    'Prepayments',
+    'Journals',
+    'LinkedTransactions',
+  ],
+  WEEKLY: ['BatchPayments', 'Items', 'ManualJournals', 'Quotes'],
+  MONTHLY: [
+    'Accounts',
+    'Budgets',
+    'ContactGroups',
+    'Employees',
+    'RepeatingInvoices',
+    'Reports/BalanceSheet',
+    'Reports/ProfitAndLoss',
+    'Reports/TrialBalance',
+    'TaxRates',
+    'Users',
+    'TrackingCategories',
+  ],
+  YEARLY: ['Currencies'],
+};
+
+// Resources whose Xero API endpoints do not support pagination
+const NO_PAGINATION = new Set([
   'Accounts',
-  'Invoices',
-  'BankTransactions',
-  'CreditNotes',
-  'Payments',
   'Items',
-] as const;
+  'Organisation',
+  'TaxRates',
+  'Users',
+  'Currencies',
+  'ContactGroups',
+  'TrackingCategories',
+  'Budgets',
+  'Reports/BalanceSheet',
+  'Reports/ProfitAndLoss',
+  'Reports/TrialBalance',
+]);
+
+// Maps Xero resource names to the camelCase body key returned by the SDK
+const BODY_KEY: Record<string, string> = {
+  Contacts: 'contacts',
+  Accounts: 'accounts',
+  Invoices: 'invoices',
+  BankTransactions: 'bankTransactions',
+  CreditNotes: 'creditNotes',
+  Payments: 'payments',
+  Items: 'items',
+  Receipts: 'receipts',
+  Overpayments: 'overpayments',
+  Prepayments: 'prepayments',
+  Journals: 'journals',
+  LinkedTransactions: 'linkedTransactions',
+  BatchPayments: 'batchPayments',
+  ManualJournals: 'manualJournals',
+  Quotes: 'quotes',
+  Organisation: 'organisations',
+  Budgets: 'budgets',
+  ContactGroups: 'contactGroups',
+  Employees: 'employees',
+  RepeatingInvoices: 'repeatingInvoices',
+  TaxRates: 'taxRates',
+  TrackingCategories: 'trackingCategories',
+  Users: 'users',
+  Currencies: 'currencies',
+};
 
 @Injectable()
 export class XeroSyncService {
@@ -25,94 +93,70 @@ export class XeroSyncService {
   constructor(
     private readonly config: ConfigService,
     private readonly xeroRepo: XeroRepository,
+    private readonly companyRepo: XeroCompanyRepository,
     private readonly tokens: IntegrationTokenService,
     private readonly xpmSync: XeroPracticeManagerSyncService,
+    private readonly xeroLogger: XeroLoggerService,
+    private readonly xeroOAuth: XeroOAuthService,
   ) {}
 
-  async syncFull(
-    clientId: string,
-  ): Promise<{
-    resourceTypes: string[];
-    totalUpserts: number;
-    runSummary: {
-      durationMs: number;
-      pagesFetched: number;
-      retryCount: number;
-      failedResources: string[];
-      practiceManager?: Record<string, unknown>;
-    };
-  }> {
+  async syncFull(clientId: string) {
     const startedAt = Date.now();
     let pagesFetched = 0;
     let retryCount = 0;
     const failedResources: string[] = [];
-    const conn = await this.xeroRepo.findConnection(clientId);
-    if (!conn?.externalOrgId) {
-      throw new Error('Xero connection or tenant id missing');
-    }
-    const access = await this.tokens.ensureXeroAccessToken(conn);
-    const tenantId = conn.externalOrgId;
 
-    // Xero SDK expects a "token set" on the client.
-    // We already refresh access tokens via `IntegrationTokenService`, but we still
-    // provide the refresh token into the SDK so it can manage token lifecycles if needed.
-    const encryptionKey = this.config
-      .get<string>('integrations.encryptionKey')
-      ?.trim();
-    if (!encryptionKey) {
-      throw new Error('INTEGRATION_ENCRYPTION_KEY is not set');
-    }
-    const connFresh = await this.xeroRepo.findConnection(clientId);
-    const accessPlain = connFresh?.accessTokenEnc
-      ? decryptIntegrationSecret(connFresh.accessTokenEnc, encryptionKey)
-      : access;
-    const refreshPlain = connFresh?.refreshTokenEnc
-      ? decryptIntegrationSecret(connFresh.refreshTokenEnc, encryptionKey)
-      : null;
-    const expires_in = connFresh?.tokenExpiresAt
-      ? Math.max(
-          0,
-          Math.floor((connFresh.tokenExpiresAt.getTime() - Date.now()) / 1000),
-        )
+    const conn = await this.xeroRepo.findConnection(clientId);
+    if (!conn?.externalOrgId) throw new Error('Xero connection or tenant id missing');
+
+    const encryptionKey = this.config.get<string>('integrations.encryptionKey')?.trim();
+    if (!encryptionKey) throw new Error('INTEGRATION_ENCRYPTION_KEY is not set');
+
+    // ensureXeroAccessToken() refreshes if within the 5-min skew window and
+    // writes the new tokens back to the DB. The returned string IS the fresh token —
+    // no second DB read needed.
+    const freshAccess = await this.tokens.ensureXeroAccessToken(conn);
+
+    const refreshPlain = conn.refreshTokenEnc
+      ? decryptIntegrationSecret(conn.refreshTokenEnc, encryptionKey)
+      : undefined;
+    const expiresIn = conn.tokenExpiresAt
+      ? Math.max(0, Math.floor((conn.tokenExpiresAt.getTime() - Date.now()) / 1000))
       : 1800;
 
-    const xeroClient = new XeroClient({
-      clientId:
-        this.config.get<string>('integrations.xero.clientId')?.trim() ?? '',
-      clientSecret:
-        this.config.get<string>('integrations.xero.clientSecret')?.trim() ?? '',
-      redirectUris: [
-        this.config.get<string>('integrations.xero.redirectUri')?.trim() ?? '',
-      ].filter(Boolean),
-      scopes: resolveXeroScopesArray(),
-    });
-    await xeroClient.initialize();
-    await xeroClient.setTokenSet({
-      access_token: accessPlain,
-      refresh_token: refreshPlain ?? undefined,
-      expires_in,
-      token_type: 'Bearer',
-      scope: resolveXeroScopesString().split(/\s+/).filter(Boolean),
-    } as any);
+    // buildClient() is properly async — initialize() is awaited before the
+    // token is set, eliminating the race condition from the previous implementation.
+    const xeroClient = await this.xeroOAuth.buildClient(freshAccess, refreshPlain, expiresIn);
+
+    const companies = await this.companyRepo.findAllForClient(clientId);
+    const tenantsToSync =
+      companies.length > 0
+        ? companies
+        : [{ tenantId: conn.externalOrgId, tenantName: conn.externalOrgName }];
 
     let totalUpserts = 0;
     const resourceTypes: string[] = [];
-    for (const resource of XERO_RESOURCES) {
-      try {
-        const result = await this.syncResourcePages(
-          clientId,
-          tenantId,
-          xeroClient,
-          resource,
-        );
-        totalUpserts += result.upserts;
-        pagesFetched += result.pagesFetched;
-        retryCount += result.retryCount;
-        resourceTypes.push(resource);
-      } catch {
-        failedResources.push(resource);
+    const allResources = Object.values(RESOURCE_BY_FREQUENCY).flat();
+
+    for (const company of tenantsToSync) {
+      for (const resource of allResources) {
+        try {
+          const result = await this.syncResourceForTenant(
+            clientId,
+            company.tenantId,
+            xeroClient,
+            resource,
+          );
+          totalUpserts += result.upserts;
+          pagesFetched += result.pagesFetched;
+          retryCount += result.retryCount;
+          if (!resourceTypes.includes(resource)) resourceTypes.push(resource);
+        } catch {
+          if (!failedResources.includes(resource)) failedResources.push(resource);
+        }
       }
     }
+
     let pmSummary: Record<string, unknown> = {};
     try {
       const pm = await this.xpmSync.syncPracticeManager(clientId);
@@ -124,20 +168,11 @@ export class XeroSyncService {
       };
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
-      this.logger.warn({
-        msg: 'xero_pm_sync_outer_failed',
-        clientId,
-        message,
-      });
+      this.logger.warn({ msg: 'xero_pm_sync_outer_failed', clientId, message });
       pmSummary = { ok: false, error: message.slice(0, 500) };
     }
 
-    this.logger.log({
-      msg: 'xero_sync_full_done',
-      clientId,
-      totalUpserts,
-      resourceTypes,
-    });
+    this.logger.log({ msg: 'xero_sync_full_done', clientId, totalUpserts, resourceTypes });
     return {
       resourceTypes,
       totalUpserts,
@@ -150,6 +185,211 @@ export class XeroSyncService {
       },
     };
   }
+
+  async syncByFrequency(clientId: string, frequency: SyncFrequency): Promise<void> {
+    const conn = await this.xeroRepo.findConnection(clientId);
+    if (!conn) return;
+
+    const encryptionKey = this.config.get<string>('integrations.encryptionKey')?.trim();
+    if (!encryptionKey) throw new Error('INTEGRATION_ENCRYPTION_KEY is not set');
+
+    const freshAccess = await this.tokens.ensureXeroAccessToken(conn);
+    const refreshPlain = conn.refreshTokenEnc
+      ? decryptIntegrationSecret(conn.refreshTokenEnc, encryptionKey)
+      : undefined;
+    const expiresIn = conn.tokenExpiresAt
+      ? Math.max(0, Math.floor((conn.tokenExpiresAt.getTime() - Date.now()) / 1000))
+      : 1800;
+
+    const xeroClient = await this.xeroOAuth.buildClient(freshAccess, refreshPlain, expiresIn);
+
+    const companies = await this.companyRepo.findAllForClient(clientId);
+    const tenantsToSync =
+      companies.length > 0
+        ? companies
+        : [{ tenantId: conn.externalOrgId!, tenantName: conn.externalOrgName }];
+
+    const resources = RESOURCE_BY_FREQUENCY[frequency] ?? [];
+
+    for (const company of tenantsToSync) {
+      for (const resource of resources) {
+        try {
+          await this.syncResourceForTenant(clientId, company.tenantId, xeroClient, resource);
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          this.logger.warn({
+            msg: 'xero_resource_sync_failed',
+            clientId,
+            tenantId: company.tenantId,
+            resource,
+            error: msg,
+          });
+          await this.xeroLogger.logEvent({
+            clientId,
+            tenantId: company.tenantId,
+            tenantName: company.tenantName ?? undefined,
+            event: 'RESOURCE_SYNC_FAILED',
+            status: 'failed',
+            resource,
+            error: err,
+            meta: { triggeredBy: 'cron', cronFrequency: frequency },
+          });
+        }
+      }
+      await this.companyRepo.updateLastSync(clientId, company.tenantId);
+    }
+  }
+
+  async syncIncremental(clientId: string) {
+    return this.syncFull(clientId);
+  }
+
+  // ─── Private: resource dispatch ───────────────────────────────────────────────
+
+  private async syncResourceForTenant(
+    clientId: string,
+    tenantId: string,
+    xeroClient: XeroClient,
+    resource: string,
+  ): Promise<{ upserts: number; pagesFetched: number; retryCount: number }> {
+    if (NO_PAGINATION.has(resource)) {
+      return this.syncNonPagedResource(clientId, tenantId, xeroClient, resource);
+    }
+    return this.syncPagedResource(clientId, tenantId, xeroClient, resource);
+  }
+
+  private async syncNonPagedResource(
+    clientId: string,
+    tenantId: string,
+    xeroClient: XeroClient,
+    resource: string,
+  ): Promise<{ upserts: number; pagesFetched: number; retryCount: number }> {
+    try {
+      const { data, retries } = await this.callXeroWithRetry(
+        () => this.callXeroEndpoint(xeroClient, tenantId, resource),
+        { clientId, resource, op: resource },
+      );
+      const body = (data as any)?.body ?? {};
+      const bodyKey = BODY_KEY[resource] ?? resource.toLowerCase();
+      let items = body[bodyKey] as Record<string, unknown>[] | undefined;
+
+      if (!items && resource.startsWith('Reports/')) {
+        const rpt = body['reports']?.[0] ?? body['Reports']?.[0];
+        items = rpt ? [rpt] : [];
+      }
+
+      if (!Array.isArray(items) || items.length === 0) {
+        return { upserts: 0, pagesFetched: 0, retryCount: retries };
+      }
+      const upserts = await this.xeroRepo.upsertSyncedResourcePage(clientId, resource, items);
+      return { upserts, pagesFetched: 1, retryCount: retries };
+    } catch {
+      return { upserts: 0, pagesFetched: 0, retryCount: 0 };
+    }
+  }
+
+  private async syncPagedResource(
+    clientId: string,
+    tenantId: string,
+    xeroClient: XeroClient,
+    resource: string,
+  ): Promise<{ upserts: number; pagesFetched: number; retryCount: number }> {
+    let page = 1;
+    let upserts = 0;
+    let pagesFetched = 0;
+    let retryCount = 0;
+    const maxPages = 200;
+    const bodyKey = BODY_KEY[resource] ?? resource.toLowerCase();
+
+    while (page <= maxPages) {
+      const { data, retries } = await this.callXeroWithRetry(
+        () => this.callXeroEndpoint(xeroClient, tenantId, resource, page),
+        { clientId, resource, op: `${resource}_page_${page}` },
+      );
+      retryCount += retries;
+      const body = (data as any)?.body ?? {};
+      const items = (body[bodyKey] as Record<string, unknown>[]) ?? [];
+      if (!Array.isArray(items) || items.length === 0) break;
+      const n = await this.xeroRepo.upsertSyncedResourcePage(clientId, resource, items);
+      upserts += n;
+      pagesFetched += 1;
+      if (items.length < 100) break;
+      page += 1;
+      await this.sleep(200);
+    }
+    return { upserts, pagesFetched, retryCount };
+  }
+
+  // ─── Private: SDK endpoint dispatch ──────────────────────────────────────────
+
+  private callXeroEndpoint(
+    xeroClient: XeroClient,
+    tenantId: string,
+    resource: string,
+    page?: number,
+  ): Promise<unknown> {
+    const api = xeroClient.accountingApi;
+    switch (resource) {
+      case 'Contacts':
+        return api.getContacts(tenantId, undefined, undefined, undefined, undefined, page, undefined, undefined, undefined, 100);
+      case 'Invoices':
+        return api.getInvoices(tenantId, undefined, undefined, undefined, undefined, undefined, undefined, undefined, page, undefined, undefined, 4, undefined, 100);
+      case 'BankTransactions':
+        return api.getBankTransactions(tenantId, undefined, undefined, undefined, page, 4, 100);
+      case 'CreditNotes':
+        return api.getCreditNotes(tenantId, undefined, undefined, undefined, page, 4, 100);
+      case 'Payments':
+        return api.getPayments(tenantId, undefined, undefined, undefined, page, 100);
+      case 'Receipts':
+        return api.getReceipts(tenantId, undefined, undefined, undefined, 4);
+      case 'Overpayments':
+        return api.getOverpayments(tenantId, undefined, undefined, undefined, page, 4, 100);
+      case 'Prepayments':
+        return api.getPrepayments(tenantId, undefined, undefined, undefined, page, 4, 100);
+      case 'Journals':
+        return api.getJournals(tenantId, undefined, page);
+      case 'LinkedTransactions':
+        return api.getLinkedTransactions(tenantId, undefined, undefined, undefined, undefined, undefined, page ? String(page) : undefined);
+      case 'BatchPayments':
+        return api.getBatchPayments(tenantId);
+      case 'Items':
+        return api.getItems(tenantId, undefined, undefined, undefined, 4);
+      case 'ManualJournals':
+        return api.getManualJournals(tenantId, undefined, undefined, undefined, page);
+      case 'Quotes':
+        return api.getQuotes(tenantId, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, page ? String(page) : undefined, '100');
+      case 'Accounts':
+        return api.getAccounts(tenantId);
+      case 'Budgets':
+        return api.getBudgets(tenantId);
+      case 'ContactGroups':
+        return api.getContactGroups(tenantId);
+      case 'Employees':
+        return api.getEmployees(tenantId);
+      case 'RepeatingInvoices':
+        return api.getRepeatingInvoices(tenantId);
+      case 'Organisation':
+        return api.getOrganisations(tenantId);
+      case 'TaxRates':
+        return api.getTaxRates(tenantId);
+      case 'TrackingCategories':
+        return api.getTrackingCategories(tenantId);
+      case 'Users':
+        return api.getUsers(tenantId);
+      case 'Currencies':
+        return api.getCurrencies(tenantId);
+      case 'Reports/BalanceSheet':
+        return api.getReportBalanceSheet(tenantId);
+      case 'Reports/ProfitAndLoss':
+        return api.getReportProfitAndLoss(tenantId);
+      case 'Reports/TrialBalance':
+        return api.getReportTrialBalance(tenantId);
+      default:
+        return Promise.reject(new Error(`Unsupported Xero resource: ${resource}`));
+    }
+  }
+
+  // ─── Private: retry + helpers ─────────────────────────────────────────────────
 
   private sleep(ms: number) {
     return new Promise((resolve) => setTimeout(resolve, ms));
@@ -167,7 +407,9 @@ export class XeroSyncService {
   }
 
   private isRetryable(err: unknown): boolean {
-    const status = Number((err as any)?.response?.statusCode ?? (err as any)?.statusCode ?? 0);
+    const status = Number(
+      (err as any)?.response?.statusCode ?? (err as any)?.statusCode ?? 0,
+    );
     return status === 429 || status >= 500;
   }
 
@@ -188,215 +430,10 @@ export class XeroSyncService {
         const retryAfterMs = this.getRetryAfterMs(err);
         const jitter = Math.floor(Math.random() * 250);
         const waitMs = Math.min(15_000, retryAfterMs ?? delayMs + jitter);
-        this.logger.warn({
-          msg: 'xero_retry_backoff',
-          ...meta,
-          retries,
-          waitMs,
-          statusCode: (err as any)?.response?.statusCode ?? (err as any)?.statusCode ?? null,
-        });
+        this.logger.warn({ msg: 'xero_retry_backoff', ...meta, retries, waitMs });
         await this.sleep(waitMs);
         delayMs = Math.min(12_000, delayMs * 2);
       }
     }
-  }
-
-  private async syncResourcePages(
-    clientId: string,
-    tenantId: string,
-    xeroClient: XeroClient,
-    resource: string,
-  ): Promise<{ upserts: number; pagesFetched: number; retryCount: number }> {
-    const bodyKeyByResource: Record<string, string> = {
-      Contacts: 'contacts',
-      Accounts: 'accounts',
-      Invoices: 'invoices',
-      BankTransactions: 'bankTransactions',
-      CreditNotes: 'creditNotes',
-      Payments: 'payments',
-      Items: 'items',
-    };
-
-    // Some endpoints in xero-node don't support `page` (e.g. Accounts / Items).
-    if (resource === 'Accounts') {
-      const result = await this.callXeroWithRetry(
-        () => xeroClient.accountingApi.getAccounts(tenantId),
-        { clientId, resource, op: 'getAccounts' },
-      );
-      const response = result.data;
-      const items = (response as any)?.body?.accounts as
-        | Record<string, unknown>[]
-        | undefined;
-      const upserts =
-        items?.length
-          ? await this.xeroRepo.upsertSyncedResourcePage(clientId, resource, items)
-          : 0;
-      return { upserts, pagesFetched: upserts > 0 ? 1 : 0, retryCount: result.retries };
-    }
-
-    if (resource === 'Items') {
-      // unitdp parameter controls decimal precision.
-      const result = await this.callXeroWithRetry(
-        () =>
-          xeroClient.accountingApi.getItems(
-            tenantId,
-            undefined,
-            undefined,
-            undefined,
-            4,
-          ),
-        { clientId, resource, op: 'getItems' },
-      );
-      const response = result.data;
-      const items = (response as any)?.body?.items as
-        | Record<string, unknown>[]
-        | undefined;
-      const upserts =
-        items?.length
-          ? await this.xeroRepo.upsertSyncedResourcePage(clientId, resource, items)
-          : 0;
-      return { upserts, pagesFetched: upserts > 0 ? 1 : 0, retryCount: result.retries };
-    }
-
-    let page = 1;
-    let upserts = 0;
-    let pagesFetched = 0;
-    let retryCount = 0;
-    const maxPages = 200;
-    while (page <= maxPages) {
-      const bodyKey = bodyKeyByResource[resource];
-      let response: unknown;
-
-      if (resource === 'Contacts') {
-        const result = await this.callXeroWithRetry(
-          () =>
-            xeroClient.accountingApi.getContacts(
-              tenantId,
-              undefined,
-              undefined,
-              undefined,
-              undefined,
-              page,
-              undefined,
-              undefined,
-              undefined,
-              100,
-            ),
-          { clientId, resource, op: 'getContacts' },
-        );
-        response = result.data;
-        retryCount += result.retries;
-      } else if (resource === 'Invoices') {
-        const result = await this.callXeroWithRetry(
-          () =>
-            xeroClient.accountingApi.getInvoices(
-              tenantId,
-              undefined,
-              undefined,
-              undefined,
-              undefined,
-              undefined,
-              undefined,
-              undefined,
-              page,
-              undefined,
-              undefined,
-              4,
-              undefined,
-              100,
-            ),
-          { clientId, resource, op: 'getInvoices' },
-        );
-        response = result.data;
-        retryCount += result.retries;
-      } else if (resource === 'CreditNotes') {
-        const result = await this.callXeroWithRetry(
-          () =>
-            xeroClient.accountingApi.getCreditNotes(
-              tenantId,
-              undefined,
-              undefined,
-              undefined,
-              page,
-              4,
-              100,
-            ),
-          { clientId, resource, op: 'getCreditNotes' },
-        );
-        response = result.data;
-        retryCount += result.retries;
-      } else if (resource === 'BankTransactions') {
-        const result = await this.callXeroWithRetry(
-          () =>
-            xeroClient.accountingApi.getBankTransactions(
-              tenantId,
-              undefined,
-              undefined,
-              undefined,
-              page,
-              4,
-              100,
-            ),
-          { clientId, resource, op: 'getBankTransactions' },
-        );
-        response = result.data;
-        retryCount += result.retries;
-      } else if (resource === 'Payments') {
-        const result = await this.callXeroWithRetry(
-          () =>
-            xeroClient.accountingApi.getPayments(
-              tenantId,
-              undefined,
-              undefined,
-              undefined,
-              page,
-              100,
-            ),
-          { clientId, resource, op: 'getPayments' },
-        );
-        response = result.data;
-        retryCount += result.retries;
-      } else {
-        // Should be unreachable due to XERO_RESOURCES list.
-        throw new Error(`Unsupported Xero resource: ${resource}`);
-      }
-
-      const body = (response as any)?.body ?? {};
-      const items = (body[bodyKey] as Record<string, unknown>[]) ?? [];
-      if (!Array.isArray(items) || items.length === 0) break;
-
-      const n = await this.xeroRepo.upsertSyncedResourcePage(
-        clientId,
-        resource,
-        items,
-      );
-      upserts += n;
-      pagesFetched += 1;
-      if (items.length < 100) break;
-      page += 1;
-    }
-
-    return { upserts, pagesFetched, retryCount };
-  }
-
-  /**
-   * Incremental sync path. Xero Accounting API delta sync is not wired yet; we run the same
-   * paginated full fetch as {@link syncFull} so jobs complete reliably. Replace with
-   * `If-Modified-Since` / change tracking when product requirements define it.
-   */
-  async syncIncremental(
-    clientId: string,
-  ): Promise<{
-    resourceTypes: string[];
-    totalUpserts: number;
-    runSummary: {
-      durationMs: number;
-      pagesFetched: number;
-      retryCount: number;
-      failedResources: string[];
-      practiceManager?: Record<string, unknown>;
-    };
-  }> {
-    return this.syncFull(clientId);
   }
 }

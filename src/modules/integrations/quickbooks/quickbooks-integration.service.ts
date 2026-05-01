@@ -5,11 +5,19 @@ import {
   Logger,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { Prisma } from '@prisma/client';
 import { encryptIntegrationSecret } from '../../../common/crypto/integration-token.crypto';
 import type { AuthenticatedUser } from '../../../common/interfaces/authenticated-user.interface';
 import { IntegrationOAuthStateService } from '../integration-oauth-state.service';
+import { IntegrationTokenService } from '../integration-token.service';
 import { IntegrationsRepository } from '../integrations.repository';
+import { isRecord } from '../mapping/json-guards';
 import { QuickbooksOAuthService } from './quickbooks-oauth.service';
+import { QuickbooksRepository } from './quickbooks.repository';
+import { QuickbooksSyncService } from './quickbooks-sync.service';
+import type { CreateQuickbooksInvoiceDto } from './dto/quickbooks-invoice.dto';
+
+const QB_MINOR_VERSION = 73;
 
 @Injectable()
 export class QuickbooksIntegrationService {
@@ -20,11 +28,13 @@ export class QuickbooksIntegrationService {
     private readonly config: ConfigService,
     private readonly qbOAuth: QuickbooksOAuthService,
     private readonly oauthState: IntegrationOAuthStateService,
+    private readonly tokens: IntegrationTokenService,
+    private readonly qbRepo: QuickbooksRepository,
+    private readonly qbSync: QuickbooksSyncService,
   ) {}
 
   private requireOwner(actor: AuthenticatedUser): string {
-    if (!actor.clientId)
-      throw new ForbiddenException('Client owner context required');
+    if (!actor.clientId) throw new ForbiddenException('Client owner context required');
     return actor.clientId;
   }
 
@@ -38,6 +48,18 @@ export class QuickbooksIntegrationService {
     return key;
   }
 
+  private getApiBaseUrl(useSandbox: boolean): string {
+    return useSandbox
+      ? 'https://sandbox-quickbooks.api.intuit.com'
+      : 'https://quickbooks.api.intuit.com';
+  }
+
+  private resolveUseSandbox(): boolean {
+    return this.config.get<boolean>('integrations.quickbooks.useSandbox') !== false;
+  }
+
+  // ─── OAuth ─────────────────────────────────────────────────────────────────
+
   async buildAuthorizeResponse(actor: AuthenticatedUser) {
     const clientId = this.requireOwner(actor);
     const state = await this.oauthState.createState({
@@ -49,11 +71,8 @@ export class QuickbooksIntegrationService {
     return { url, state };
   }
 
-  async completeOAuth(
-    code: string,
-    state: string,
-    realmId: string | undefined,
-  ) {
+
+  async completeOAuth(code: string, state: string, realmId: string | undefined) {
     const trimmedRealm = realmId?.trim();
     if (!trimmedRealm) {
       throw new BadRequestException(
@@ -64,25 +83,19 @@ export class QuickbooksIntegrationService {
     if (!payload || payload.provider !== 'QUICKBOOKS') {
       throw new BadRequestException('Invalid or expired OAuth state');
     }
+
     const encryptionKey = this.getEncryptionKey();
     const tokens = await this.qbOAuth.exchangeCodeForTokens(code);
     const expiresAt = new Date(Date.now() + (tokens.expires_in ?? 3600) * 1000);
-    const accessEnc = encryptIntegrationSecret(
-      tokens.access_token,
-      encryptionKey,
-    );
+    const accessEnc = encryptIntegrationSecret(tokens.access_token, encryptionKey);
     const refreshEnc = tokens.refresh_token
       ? encryptIntegrationSecret(tokens.refresh_token, encryptionKey)
       : null;
-    const useSandbox =
-      this.config.get<boolean>('integrations.quickbooks.useSandbox') !== false;
+    const useSandbox = this.resolveUseSandbox();
 
     await this.repo.upsertConnection({
       where: {
-        clientId_provider: {
-          clientId: payload.clientId,
-          provider: 'QUICKBOOKS',
-        },
+        clientId_provider: { clientId: payload.clientId, provider: 'QUICKBOOKS' },
       },
       create: {
         clientId: payload.clientId,
@@ -108,11 +121,349 @@ export class QuickbooksIntegrationService {
       },
     });
 
-    this.logger.log({
-      msg: 'quickbooks_connected',
-      clientId: payload.clientId,
-      realmId: trimmedRealm,
+    this.logger.log({ msg: 'quickbooks_connected', clientId: payload.clientId, realmId: trimmedRealm });
+
+    // Background full sync — don't block the OAuth callback response
+    void this.qbSync.syncFull(payload.clientId).catch((err: unknown) => {
+      this.logger.warn({
+        msg: 'quickbooks_initial_sync_failed',
+        clientId: payload.clientId,
+        error: err instanceof Error ? err.message : String(err),
+      });
     });
+
     return { provider: 'QUICKBOOKS' as const, realmId: trimmedRealm };
+  }
+
+  // ─── Connection ────────────────────────────────────────────────────────────
+
+  async disconnect(actor: AuthenticatedUser) {
+    const clientId = this.requireOwner(actor);
+    await this.repo.deleteConnections(clientId, 'QUICKBOOKS');
+    this.logger.log({ msg: 'quickbooks_disconnected', clientId });
+    return { disconnected: true };
+  }
+
+  async getConnectionStatus(actor: AuthenticatedUser) {
+    const clientId = this.requireOwner(actor);
+    const conn = await this.qbRepo.findConnection(clientId);
+
+    if (!conn) {
+      return {
+        connected: false,
+        connectionHealth: 'not_connected' as const,
+        reconnectRequired: false,
+        tokenFreshnessWindowMinutes: null,
+        realmId: null,
+        companyName: null,
+      };
+    }
+
+    const meta = (conn.metadata ?? {}) as Record<string, unknown>;
+    const expiresAt = conn.tokenExpiresAt?.getTime() ?? 0;
+    const remainingMs = Math.max(0, expiresAt - Date.now());
+    const tokenFreshnessWindowMinutes = Math.floor(remainingMs / 60000);
+    const reconnectRequired =
+      Boolean(conn.lastSyncError) &&
+      /refresh token|invalid_grant|reconnect/i.test(conn.lastSyncError ?? '');
+    const connectionHealth =
+      reconnectRequired || tokenFreshnessWindowMinutes <= 0
+        ? 'degraded'
+        : conn.lastSyncError
+          ? 'warning'
+          : 'healthy';
+
+    return {
+      connected: true,
+      connectionHealth,
+      reconnectRequired,
+      tokenFreshnessWindowMinutes,
+      realmId: conn.externalOrgId,
+      companyName: (meta.companyName as string | undefined) ?? conn.externalOrgName ?? null,
+      lastSyncAt: conn.lastSyncAt,
+      lastSyncError: conn.lastSyncError,
+    };
+  }
+
+  // ─── Sync ──────────────────────────────────────────────────────────────────
+
+  async triggerSyncAll(actor: AuthenticatedUser) {
+    const clientId = this.requireOwner(actor);
+    void this.qbSync.syncFull(clientId).catch((err: unknown) => {
+      this.logger.warn({
+        msg: 'quickbooks_manual_sync_failed',
+        clientId,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    });
+    return { queued: true };
+  }
+
+  // ─── Company Info ──────────────────────────────────────────────────────────
+
+  async getCompanyInfo(clientId: string) {
+    const [records] = await this.repo.findSyncedRecordsPage(
+      clientId,
+      'QUICKBOOKS',
+      'CompanyInfo',
+      0,
+      1,
+    );
+    return records[0]?.payload ?? null;
+  }
+
+  // ─── Contacts (Customers) ──────────────────────────────────────────────────
+
+  async getContacts(
+    clientId: string,
+    opts: { search?: string; page?: number; limit?: number },
+  ) {
+    const { search, page = 1, limit = 50 } = opts;
+    const skip = (page - 1) * limit;
+    const [records, total] = await this.repo.findSyncedRecordsPage(
+      clientId,
+      'QUICKBOOKS',
+      'Customer',
+      skip,
+      limit,
+    );
+    let data = records.map((r) => r.payload as Record<string, unknown>);
+    if (search) {
+      const q = search.toLowerCase();
+      data = data.filter((c) => {
+        const name = String(c.DisplayName ?? c.FullyQualifiedName ?? '').toLowerCase();
+        const email = String(
+          (c.PrimaryEmailAddr as Record<string, unknown> | undefined)?.Address ?? '',
+        ).toLowerCase();
+        return name.includes(q) || email.includes(q);
+      });
+    }
+    return { data, total, page, limit };
+  }
+
+  async getContactSuggestions(clientId: string, query: string) {
+    const all = await this.repo.findSyncedRecordsAll(clientId, 'QUICKBOOKS', 'Customer');
+    const q = query.toLowerCase();
+    return (all as Array<{ payload: unknown }>)
+      .map((r) => r.payload as Record<string, unknown>)
+      .filter((c) => {
+        const name = String(c.DisplayName ?? c.FullyQualifiedName ?? '').toLowerCase();
+        const email = String(
+          (c.PrimaryEmailAddr as Record<string, unknown> | undefined)?.Address ?? '',
+        ).toLowerCase();
+        return name.includes(q) || email.includes(q);
+      })
+      .slice(0, 20);
+  }
+
+  // ─── Invoices ──────────────────────────────────────────────────────────────
+
+  async getInvoices(
+    clientId: string,
+    opts: { search?: string; page?: number; limit?: number },
+  ) {
+    const { search, page = 1, limit = 50 } = opts;
+    const skip = (page - 1) * limit;
+    const [records, total] = await this.repo.findSyncedRecordsPage(
+      clientId,
+      'QUICKBOOKS',
+      'Invoice',
+      skip,
+      limit,
+    );
+    let data = records.map((r) => r.payload as Record<string, unknown>);
+    if (search) {
+      const q = search.toLowerCase();
+      data = data.filter((inv) => {
+        const docNum = String(inv.DocNumber ?? '').toLowerCase();
+        const customerName = String(
+          (inv.CustomerRef as Record<string, unknown> | undefined)?.name ?? '',
+        ).toLowerCase();
+        return docNum.includes(q) || customerName.includes(q);
+      });
+    }
+    return { data, total, page, limit };
+  }
+
+  // ─── Vendors ───────────────────────────────────────────────────────────────
+
+  async getVendors(
+    clientId: string,
+    opts: { search?: string; page?: number; limit?: number },
+  ) {
+    const { search, page = 1, limit = 50 } = opts;
+    const skip = (page - 1) * limit;
+    const [records, total] = await this.repo.findSyncedRecordsPage(
+      clientId,
+      'QUICKBOOKS',
+      'Vendor',
+      skip,
+      limit,
+    );
+    let data = records.map((r) => r.payload as Record<string, unknown>);
+    if (search) {
+      const q = search.toLowerCase();
+      data = data.filter((v) =>
+        String(v.DisplayName ?? v.CompanyName ?? '').toLowerCase().includes(q),
+      );
+    }
+    return { data, total, page, limit };
+  }
+
+  // ─── Accounts ──────────────────────────────────────────────────────────────
+
+  async getAccounts(
+    clientId: string,
+    opts: { type?: string; search?: string; page?: number; limit?: number },
+  ) {
+    const { type, search, page = 1, limit = 50 } = opts;
+    const skip = (page - 1) * limit;
+    const [records, total] = await this.repo.findSyncedRecordsPage(
+      clientId,
+      'QUICKBOOKS',
+      'Account',
+      skip,
+      limit,
+    );
+    let data = records.map((r) => r.payload as Record<string, unknown>);
+    if (type) {
+      const t = type.toUpperCase();
+      data = data.filter((a) => String(a.AccountType ?? a.Classification ?? '').toUpperCase() === t);
+    }
+    if (search) {
+      const q = search.toLowerCase();
+      data = data.filter((a) =>
+        String(a.Name ?? a.FullyQualifiedName ?? '').toLowerCase().includes(q),
+      );
+    }
+    return { data, total, page, limit };
+  }
+
+  // ─── Generic Synced Record Lookup ──────────────────────────────────────────
+
+  async findSyncedRecord(clientId: string, resourceType: string, externalId: string) {
+    const all = await this.repo.findSyncedRecordsAll(clientId, 'QUICKBOOKS', resourceType);
+    return (all as Array<{ externalId: string; payload: unknown }>).find(
+      (r) => r.externalId === externalId,
+    )?.payload ?? null;
+  }
+
+  // ─── Onboarding ────────────────────────────────────────────────────────────
+
+  async getOnboardingStatus(actor: AuthenticatedUser) {
+    const clientId = this.requireOwner(actor);
+    const conn = await this.qbRepo.findConnection(clientId);
+    if (!conn) {
+      return {
+        currentStep: 0,
+        isSkipped: false,
+        completedSteps: [] as string[],
+        status: 'none',
+        lastUpdated: null,
+      };
+    }
+    const meta = (conn.metadata ?? {}) as Record<string, unknown>;
+    const onboarding = (meta.quickbooksOnboarding ?? {}) as Record<string, unknown>;
+    return {
+      currentStep: (onboarding.currentStep as number) ?? 0,
+      isSkipped: (onboarding.isSkipped as boolean) ?? false,
+      completedSteps: (onboarding.completedSteps as string[]) ?? [],
+      status: (onboarding.status as string) ?? 'none',
+      lastUpdated: (onboarding.lastUpdated as string) ?? null,
+    };
+  }
+
+  async updateOnboardingStatus(
+    actor: AuthenticatedUser,
+    dto: {
+      currentStep?: number;
+      isSkipped?: boolean;
+      completedSteps?: string[];
+      status?: string;
+    },
+  ) {
+    const clientId = this.requireOwner(actor);
+    const existing = await this.getOnboardingStatus(actor);
+    const updated = { ...existing, ...dto, lastUpdated: new Date().toISOString() };
+    await this.repo.patchConnectionMetadata(clientId, 'QUICKBOOKS', {
+      quickbooksOnboarding: updated,
+    });
+    return updated;
+  }
+
+  // ─── Invoice Creation ──────────────────────────────────────────────────────
+
+  async createInvoice(actor: AuthenticatedUser, dto: CreateQuickbooksInvoiceDto) {
+    const clientId = this.requireOwner(actor);
+    const conn = await this.qbRepo.findConnection(clientId);
+    if (!conn?.externalOrgId) {
+      throw new BadRequestException('QuickBooks is not connected for this workspace.');
+    }
+    const realmId = conn.externalOrgId;
+    const access = await this.tokens.ensureQuickbooksAccessToken(conn);
+    const meta = (conn.metadata ?? {}) as Record<string, unknown>;
+    const useSandbox =
+      typeof meta.useSandbox === 'boolean' ? meta.useSandbox : this.resolveUseSandbox();
+    const base = this.getApiBaseUrl(useSandbox);
+
+    const invoicePayload = {
+      Line: dto.lineItems.map((item) => ({
+        Description: item.description,
+        Amount: item.unitAmount * item.quantity,
+        DetailType: 'SalesItemLineDetail',
+        SalesItemLineDetail: {
+          ItemRef: { value: item.itemRef ?? '1' },
+          Qty: item.quantity,
+          UnitPrice: item.unitAmount,
+          TaxCodeRef: { value: item.taxCodeRef ?? 'TAX' },
+        },
+      })),
+      CustomerRef: { value: dto.customer.externalId },
+      DocNumber: dto.invoiceNumber,
+      TxnDate: dto.invoiceDate,
+      DueDate: dto.dueDate,
+      PrivateNote: dto.description ?? '',
+    };
+
+    const url = `${base}/v3/company/${realmId}/invoice?minorversion=${QB_MINOR_VERSION}`;
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${access}`,
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(invoicePayload),
+    });
+
+    const json = (await res.json()) as Record<string, unknown>;
+
+    if (!res.ok) {
+      const fault = (json.Fault as Record<string, unknown> | undefined);
+      const detail =
+        Array.isArray(fault?.Error) && isRecord((fault!.Error as unknown[])[0])
+          ? String((fault!.Error[0] as Record<string, unknown>).Detail ?? 'Unknown error')
+          : `QuickBooks invoice creation failed (${res.status})`;
+      throw new BadRequestException(detail);
+    }
+
+    const created = (json.Invoice ?? json.invoice) as Record<string, unknown> | undefined;
+    if (!created) throw new BadRequestException('QuickBooks did not return invoice details.');
+
+    // Mirror in local DB
+    const invoiceId = String(created.Id ?? '');
+    if (invoiceId) {
+      await this.repo.upsertSyncedRows(clientId, 'QUICKBOOKS', 'Invoice', [
+        { externalId: invoiceId, payload: created as Prisma.InputJsonValue },
+      ]);
+    }
+
+    await this.repo.updateManyLastSync(clientId, 'QUICKBOOKS', { lastSyncAt: new Date() });
+
+    return {
+      created: true as const,
+      invoiceId: created.Id ?? null,
+      docNumber: created.DocNumber ?? null,
+    };
   }
 }

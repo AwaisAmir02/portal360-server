@@ -12,10 +12,13 @@ import { MyobOAuthService } from './myob/myob-oauth.service';
 import { MyobRepository } from './myob/myob.repository';
 import { MyobSyncService } from './myob/myob-sync.service';
 import { QuickbooksIntegrationController } from './quickbooks/quickbooks.controller';
+import { QuickbooksWebhookController } from './quickbooks/quickbooks-webhook.controller';
 import { QuickbooksIntegrationService } from './quickbooks/quickbooks-integration.service';
 import { QuickbooksOAuthService } from './quickbooks/quickbooks-oauth.service';
 import { QuickbooksRepository } from './quickbooks/quickbooks.repository';
 import { QuickbooksSyncService } from './quickbooks/quickbooks-sync.service';
+import { QuickbooksCronService } from './quickbooks/quickbooks-cron.service';
+import { QuickbooksWebhookService } from './quickbooks/quickbooks-webhook.service';
 import { VerifymyController } from './verifymy/verifymy.controller';
 import { VerifymyService } from './verifymy/verifymy.service';
 import { EmailInboxController } from './email/email-inbox.controller';
@@ -30,21 +33,30 @@ import { LegacyV2EmailOAuthController } from './email/legacy-v2-email-oauth.cont
 import { OutlookIntegrationController } from './email/outlook.controller';
 import { OutlookIntegrationService } from './email/outlook-integration.service';
 import { OutlookOAuthService } from './email/outlook-oauth.service';
+// Xero
 import { XeroIntegrationController } from './xero/xero.controller';
 import { XeroOAuthRootController } from './xero/xero-oauth-root.controller';
+import { XeroWebhookController } from './xero/xero-webhook.controller';
 import { XeroIntegrationService } from './xero/xero-integration.service';
 import { XeroOAuthService } from './xero/xero-oauth.service';
 import { XeroPracticeManagerSyncService } from './xero/xero-practice-manager-sync.service';
 import { XeroRepository } from './xero/xero.repository';
+import { XeroCompanyRepository } from './xero/xero-company.repository';
 import { XeroSyncService } from './xero/xero-sync.service';
+import { XeroCronService } from './xero/xero-cron.service';
+import { XeroLoggerService } from './xero/xero-logger.service';
+import { XeroWebhookService } from './xero/xero-webhook.service';
+import { XeroTokenGuard } from './xero/guards/xero-token.guard';
 
 @Module({
   controllers: [
     IntegrationsController,
     XeroOAuthRootController,
     XeroIntegrationController,
+    XeroWebhookController,
     MyobIntegrationController,
     QuickbooksIntegrationController,
+    QuickbooksWebhookController,
     GmailIntegrationController,
     LegacyV2EmailOAuthController,
     OutlookIntegrationController,
@@ -55,31 +67,43 @@ import { XeroSyncService } from './xero/xero-sync.service';
   providers: [
     IntegrationsRepository,
     IntegrationsService,
+    // Xero
     XeroIntegrationService,
-    MyobIntegrationService,
-    QuickbooksIntegrationService,
-    IntegrationOAuthStateService,
-    IntegrationTokenService,
     XeroOAuthService,
+    XeroRepository,
+    XeroCompanyRepository,
+    XeroPracticeManagerSyncService,
+    XeroSyncService,
+    XeroCronService,
+    XeroLoggerService,
+    XeroWebhookService,
+    XeroTokenGuard,
+    // MYOB
+    MyobIntegrationService,
     MyobOAuthService,
+    MyobRepository,
+    MyobSyncService,
+    // QuickBooks
+    QuickbooksIntegrationService,
     QuickbooksOAuthService,
+    QuickbooksRepository,
+    QuickbooksSyncService,
+    QuickbooksCronService,
+    QuickbooksWebhookService,
+    // Email
     GmailOAuthService,
-    OutlookOAuthService,
     GmailIntegrationService,
+    OutlookOAuthService,
     OutlookIntegrationService,
     EmailSendService,
     EmailInboxService,
-    QuickbooksRepository,
-    QuickbooksSyncService,
-    XeroRepository,
-    MyobRepository,
-    XeroPracticeManagerSyncService,
-    XeroSyncService,
-    MyobSyncService,
-    IntegrationSyncOrchestratorService,
-    VerifymyService,
-    IntegrationTokenRefreshJob,
     ScheduledMessageDispatchJob,
+    // Other
+    VerifymyService,
+    IntegrationOAuthStateService,
+    IntegrationTokenService,
+    IntegrationSyncOrchestratorService,
+    IntegrationTokenRefreshJob,
   ],
   exports: [
     IntegrationsService,
@@ -91,6 +115,8 @@ import { XeroSyncService } from './xero/xero-sync.service';
     OutlookOAuthService,
     GmailIntegrationService,
     OutlookIntegrationService,
+    XeroTokenGuard,
+    XeroLoggerService,
   ],
 })
 export class IntegrationsModule {}

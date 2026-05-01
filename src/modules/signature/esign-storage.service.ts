@@ -74,7 +74,13 @@ export class ESignStorageService {
     }
     const chunks: Buffer[] = [];
     for await (const chunk of download.readableStreamBody) {
-      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array));
+      if (Buffer.isBuffer(chunk)) {
+        chunks.push(chunk);
+      } else if (typeof chunk === 'string') {
+        chunks.push(Buffer.from(chunk, 'utf8'));
+      } else {
+        chunks.push(Buffer.from(chunk as Uint8Array));
+      }
     }
     return Buffer.concat(chunks);
   }

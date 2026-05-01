@@ -249,6 +249,7 @@ model Client {
   integrationConnections    IntegrationConnection[]
   syncedExternalRecords     SyncedExternalRecord[]
   externalContactMappings   ExternalContactMapping[]
+  xeroCompanyConnections    XeroCompanyConnection[]
   communicationFolders      CommunicationFolder[]
   communicationFiles        CommunicationFile[]
   feedbacks                 Feedback[]
@@ -2092,4 +2093,51 @@ model VerifimeWebhookEvent {
   updatedAt     DateTime              @updatedAt
 
   @@index([referenceData])
+}
+
+/// Xero per-tenant/organisation connections for multi-org support.
+model XeroCompanyConnection {
+  id          String    @id @default(cuid())
+  clientId    String
+  client      Client    @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  userId      String?
+  tenantId    String
+  tenantName  String?
+  tenantType  String?
+  isActive    Boolean   @default(true)
+  isPrimary   Boolean   @default(false)
+  isIgnored   Boolean   @default(false)
+  lastSyncAt  DateTime?
+  syncErrors  Json?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@unique([clientId, tenantId])
+  @@index([clientId, isActive])
+  @@index([clientId, isIgnored])
+}
+
+/// Structured audit log for all Xero integration events (OAuth, sync, webhook, cron).
+model XeroLog {
+  id           String   @id @default(cuid())
+  clientId     String?
+  userId       String?
+  connectionId String?
+  xeroEmail    String?
+  tenantId     String?
+  tenantName   String?
+  event        String
+  status       String   @default("info")
+  resource     String?
+  errorSource  String?
+  syncStats    Json?
+  errorDetails Json?
+  meta         Json?
+  createdAt    DateTime @default(now())
+
+  @@index([clientId, event])
+  @@index([clientId, tenantId])
+  @@index([clientId, status])
+  @@index([event, status])
+  @@index([tenantId])
 }
