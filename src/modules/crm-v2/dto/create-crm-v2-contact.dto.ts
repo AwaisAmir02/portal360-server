@@ -29,6 +29,10 @@ export class CreateCrmV2ContactDto {
   din?: string;
 
   @IsOptional()
+  @IsString()
+  notes?: string;
+
+  @IsOptional()
   @IsBoolean()
   isPrimaryContact?: boolean;
 

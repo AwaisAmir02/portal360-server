@@ -81,6 +81,15 @@ enum CrmEntityTypeV2 {
   TRUST
 }
 
+enum CrmTrustSubTypeV2 {
+  FAMILY_TRUST
+  UNIT_TRUST
+  DISCRETIONARY_TRUST
+  HYBRID_TRUST
+  BARE_TRUST
+  TESTAMENTARY_TRUST
+}
+
 enum CrmEntityStatusV2 {
   ACTIVE
   INACTIVE
@@ -1072,6 +1081,8 @@ model CrmEntityV2 {
   abn                   String?
   acn                   String?
   tfn                   String?
+  ausKey                String?
+  trustSubType          CrmTrustSubTypeV2?
   payg                  String?
   incorporationDate     DateTime?
   street                String?
@@ -1122,6 +1133,11 @@ model CrmEntityV2 {
   customFieldValues     CrmCustomFieldValueV2[]
   emailMessages         EmailMessage[]
   sharedMailboxes       SharedMailbox[]
+  notes                 String?
+  /// Default billing rate for this CRM client (entity), not the tenant `Client` row.
+  hourlyRate            Decimal?                @db.Decimal(10, 2)
+  /// Firm-visible alert for this CRM client.
+  clientAlert           String?
   /// Xero Accounting API ContactID when this entity was created from a synced Xero contact (idempotent imports + invoice matching).
   xeroContactId         String?
   createdAt             DateTime                @default(now())
@@ -1148,6 +1164,7 @@ model CrmContactV2 {
   role              String?
   tfn               String?
   din               String?
+  notes             String?
   isPrimaryContact  Boolean                 @default(false)
   hasPortalAccess   Boolean                 @default(false)
   portalPassword    String?

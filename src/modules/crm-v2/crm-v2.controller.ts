@@ -101,4 +101,10 @@ export class CrmV2Controller {
   removeEntity(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
     return this.crmV2Service.removeEntity(user, id);
   }
+
+  @Roles(UserRole.USER)
+  @Post('leads/:id/convert-to-client')
+  convertLeadToClient(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
+    return this.crmV2Service.convertLeadToClient(user, id);
+  }
 }

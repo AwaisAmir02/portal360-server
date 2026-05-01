@@ -343,6 +343,14 @@ export class CrmV2Service {
           abn: dto.entity.abn?.trim(),
           acn: dto.entity.acn?.trim(),
           tfn: dto.entity.tfn?.trim(),
+          ausKey: dto.entity.ausKey?.trim(),
+          trustSubType: dto.entity.trustSubType ?? undefined,
+          notes: dto.entity.notes?.trim(),
+          hourlyRate:
+            dto.entity.hourlyRate != null && !Number.isNaN(Number(dto.entity.hourlyRate))
+              ? new Prisma.Decimal(dto.entity.hourlyRate)
+              : undefined,
+          clientAlert: dto.entity.clientAlert?.trim(),
           payg: dto.entity.payg?.trim(),
           incorporationDate: dto.entity.incorporationDate
             ? new Date(dto.entity.incorporationDate)
@@ -430,6 +438,7 @@ export class CrmV2Service {
               role: contact.role,
               tfn: contact.tfn?.trim(),
               din: contact.din?.trim(),
+              notes: contact.notes?.trim(),
               isPrimaryContact: contact.isPrimaryContact ?? false,
               hasPortalAccess: contact.hasPortalAccess ?? false,
               portalPassword: portalHash,
@@ -671,6 +680,7 @@ export class CrmV2Service {
         role: dto.role?.trim() ?? 'Other',
         tfn: dto.tfn?.trim(),
         din: dto.din?.trim(),
+        notes: dto.notes?.trim(),
         isPrimaryContact: dto.isPrimaryContact ?? false,
         hasPortalAccess: dto.hasPortalAccess ?? false,
         portalPassword: portalHash,
@@ -704,6 +714,7 @@ export class CrmV2Service {
     if (dto.role !== undefined) data.role = dto.role?.trim() ?? 'Other';
     if (dto.tfn !== undefined) data.tfn = dto.tfn?.trim() || null;
     if (dto.din !== undefined) data.din = dto.din?.trim() || null;
+    if (dto.notes !== undefined) data.notes = dto.notes?.trim() || null;
     if (dto.isPrimaryContact !== undefined) data.isPrimaryContact = dto.isPrimaryContact;
     if (dto.hasPortalAccess !== undefined) data.hasPortalAccess = dto.hasPortalAccess;
 
@@ -853,6 +864,18 @@ export class CrmV2Service {
     if (dto.abn !== undefined) data.abn = dto.abn.trim() || null;
     if (dto.acn !== undefined) data.acn = dto.acn.trim() || null;
     if (dto.tfn !== undefined) data.tfn = dto.tfn.trim() || null;
+    if (dto.ausKey !== undefined) data.ausKey = dto.ausKey.trim() || null;
+    if (dto.trustSubType !== undefined) data.trustSubType = dto.trustSubType ?? null;
+    if (dto.notes !== undefined) data.notes = dto.notes.trim() || null;
+    if (dto.hourlyRate !== undefined) {
+      data.hourlyRate =
+        dto.hourlyRate == null || Number.isNaN(Number(dto.hourlyRate))
+          ? null
+          : new Prisma.Decimal(dto.hourlyRate);
+    }
+    if (dto.clientAlert !== undefined) {
+      data.clientAlert = dto.clientAlert.trim() || null;
+    }
     if (dto.payg !== undefined) data.payg = dto.payg.trim() || null;
     if (dto.incorporationDate !== undefined) {
       data.incorporationDate = dto.incorporationDate ? new Date(dto.incorporationDate) : null;
@@ -970,5 +993,61 @@ export class CrmV2Service {
     if (!existing) throw new NotFoundException('Entity not found');
     await this.prisma.crmEntityV2.delete({ where: { id: entityId } });
     return { ok: true, deletedId: entityId, deletedName: existing.entityName };
+  }
+
+  async convertLeadToClient(actor: AuthenticatedUser, leadId: string) {
+    await assertNotClientPortal(actor, this.prisma);
+    const clientId = this.requireClient(actor);
+
+    const lead = await this.prisma.crmLead.findFirst({
+      where: { id: leadId, clientId },
+    });
+    if (!lead) throw new NotFoundException('Lead not found');
+
+    const entityName = lead.companyName?.trim() || `${lead.firstName ?? ''} ${lead.lastName ?? ''}`.trim() || lead.title;
+    const entityType = lead.companyName?.trim() ? 'COMPANY' : 'INDIVIDUAL';
+
+    const entity = await this.prisma.$transaction(async (tx) => {
+      const created = await tx.crmEntityV2.create({
+        data: {
+          clientId,
+          createdById: actor.userId,
+          entityName,
+          entityType,
+          companyCategory: 'General',
+          email: lead.email ?? '',
+          phone: lead.phone ?? '',
+          status: 'ACTIVE',
+          notes: lead.notes ?? undefined,
+          tenantId: clientId,
+        },
+      });
+
+      if (lead.firstName?.trim()) {
+        await tx.crmContactV2.create({
+          data: {
+            clientId,
+            entityId: created.id,
+            createdById: actor.userId,
+            firstName: lead.firstName?.trim() ?? '',
+            lastName: lead.lastName?.trim() ?? '',
+            email: lead.email?.trim() ?? '',
+            phone: lead.phone?.trim() ?? '',
+            role: 'Other',
+            isPrimaryContact: true,
+            hasPortalAccess: false,
+          },
+        });
+      }
+
+      await tx.crmLead.update({
+        where: { id: leadId },
+        data: { status: 'CLOSED_WON' },
+      });
+
+      return created;
+    });
+
+    return { ok: true, entity };
   }
 }

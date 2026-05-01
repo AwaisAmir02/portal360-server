@@ -93,7 +93,14 @@ export class HttpExceptionFilter implements ExceptionFilter {
         this.logger.warn(`Prisma ${exception.code}: ${exception.message}`);
         status = HttpStatus.SERVICE_UNAVAILABLE;
         message =
-          'Database schema is missing a required table or column. Run: npx prisma migrate deploy';
+          'Database schema is missing a required table or column. From portal360-backend run: npm run prisma:migrate:deploy (same DATABASE_URL as the API; use DATABASE_MIGRATION_URL if you use a pooler).';
+        if (
+          process.env.NODE_ENV !== 'production' &&
+          exception.meta &&
+          Object.keys(exception.meta).length > 0
+        ) {
+          message = `${message} Details: ${JSON.stringify(exception.meta)}`;
+        }
         error = {
           type: 'database',
           code: exception.code,

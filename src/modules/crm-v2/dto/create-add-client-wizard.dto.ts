@@ -43,6 +43,15 @@ export enum ContactRoleInput {
   Other = 'Other',
 }
 
+export enum TrustSubTypeInput {
+  FamilyTrust = 'FAMILY_TRUST',
+  UnitTrust = 'UNIT_TRUST',
+  DiscretionaryTrust = 'DISCRETIONARY_TRUST',
+  HybridTrust = 'HYBRID_TRUST',
+  BareTrust = 'BARE_TRUST',
+  TestamentaryTrust = 'TESTAMENTARY_TRUST',
+}
+
 export class AddClientWizardEntityDto {
   @IsString()
   @IsNotEmpty()
@@ -89,6 +98,28 @@ export class AddClientWizardEntityDto {
   @IsOptional()
   @IsString()
   tfn?: string;
+
+  @IsOptional()
+  @IsString()
+  ausKey?: string;
+
+  @IsOptional()
+  @IsEnum(TrustSubTypeInput)
+  trustSubType?: TrustSubTypeInput;
+
+  @IsOptional()
+  @IsString()
+  notes?: string;
+
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  @Type(() => Number)
+  hourlyRate?: number;
+
+  @IsOptional()
+  @IsString()
+  clientAlert?: string;
 
   @IsOptional()
   @IsString()
@@ -235,6 +266,10 @@ export class AddClientWizardContactDto {
   @IsOptional()
   @IsString()
   din?: string;
+
+  @IsOptional()
+  @IsString()
+  notes?: string;
 
   @IsOptional()
   @IsBoolean()
