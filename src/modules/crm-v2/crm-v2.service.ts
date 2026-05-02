@@ -5,7 +5,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { Prisma, TenantMemberKind, UserRole } from '@prisma/client';
+import { IntegrationProvider, Prisma, TenantMemberKind, UserRole } from '@prisma/client';
 import { hash } from 'bcrypt';
 import type { AuthenticatedUser } from '../../common/interfaces/authenticated-user.interface';
 import {
@@ -18,6 +18,7 @@ import { mapJsonToXeroContactMapped } from '../integrations/mapping/xero/xero-co
 import type { XeroContactMapped } from '../integrations/mapping/xero/xero-contact.mapper';
 import {
   BasFrequencyInput,
+  ContactRoleInput,
   CreateAddClientWizardDto,
   EntityStatusInput,
   EntityTypeInput,
@@ -27,6 +28,7 @@ import { CreateCrmV2ContactDto } from './dto/create-crm-v2-contact.dto';
 import { ListCrmV2EntitiesDto } from './dto/list-crm-v2-entities.dto';
 import { UpdateCrmV2ContactDto } from './dto/update-crm-v2-contact.dto';
 import { UpdateCrmV2EntityDto } from './dto/update-crm-v2-entity.dto';
+import { mapJsonToXeroInvoiceMapped } from '../integrations/mapping/xero/xero-invoice.mapper';
 
 @Injectable()
 export class CrmV2Service {
@@ -326,6 +328,30 @@ export class CrmV2Service {
       [BasFrequencyInput.Yearly]: 'ANNUALLY',
     };
 
+    const resolvedEntityKind = entityTypeMap[dto.entity.entityType];
+    if (resolvedEntityKind === 'INDIVIDUAL' && dto.contacts.length > 1) {
+      throw new BadRequestException('Individual entities may only have one linked contact');
+    }
+
+    let contactsPayload = dto.contacts;
+    if (resolvedEntityKind === 'INDIVIDUAL' && dto.contacts.length === 0) {
+      const parts = dto.entity.entityName.trim().split(/\s+/).filter(Boolean);
+      const firstName = parts[0] ?? 'Individual';
+      const lastName = parts.length > 1 ? parts.slice(1).join(' ') : '—';
+      contactsPayload = [
+        {
+          firstName,
+          lastName,
+          email: dto.entity.email.trim(),
+          phone: dto.entity.phone?.trim() ?? '',
+          role: ContactRoleInput.Other,
+          tfn: dto.entity.tfn,
+          isPrimaryContact: true,
+          hasPortalAccess: false,
+        },
+      ];
+    }
+
     const result = await this.prisma.$transaction(async (tx) => {
       const entity = await tx.crmEntityV2.create({
         data: {
@@ -333,7 +359,7 @@ export class CrmV2Service {
           createdById: actor.userId,
           entityName: dto.entity.entityName.trim(),
           tradingName: dto.entity.tradingName?.trim(),
-          entityType: entityTypeMap[dto.entity.entityType],
+          entityType: resolvedEntityKind,
           companyCategory: dto.entity.companyCategory.trim(),
           email: dto.entity.email.trim(),
           phone: dto.entity.phone?.trim(),
@@ -421,7 +447,7 @@ export class CrmV2Service {
       });
 
       const contacts = await Promise.all(
-        dto.contacts.map(async (contact) => {
+        contactsPayload.map(async (contact) => {
           const portalHash =
             contact.hasPortalAccess && contact.portalPassword
               ? await hash(contact.portalPassword, 10)
@@ -470,7 +496,7 @@ export class CrmV2Service {
         const resolvedContactId =
           owner.ownerType === 'CONTACT' ? resolveOwnerContactId(owner.ownerId) : null;
         if (owner.ownerType === 'CONTACT' && owner.ownerId?.startsWith('new:') && !resolvedContactId) {
-          throw new BadRequestException('Invalid ownership: contact index does not match contacts in this request');
+          continue;
         }
         await tx.crmOwnershipV2.create({
           data: {
@@ -542,7 +568,7 @@ export class CrmV2Service {
           },
           select: { entityId: true },
         });
-        if (!contact) {
+        if (!contact?.entityId) {
           return { rows: [], total: 0, page, pageSize };
         }
         where.id = contact.entityId;
@@ -570,12 +596,94 @@ export class CrmV2Service {
       accountNumber: protectedEntityFields.has('accountNumber')
         ? this.applyMask(row.accountNumber)
         : row.accountNumber,
+      ausKey: protectedEntityFields.has('ausKey') ? this.applyMask(row.ausKey) : row.ausKey,
       contacts: row.contacts.map((c) => ({
         ...c,
         tfn: protectedContactFields.has('tfn') ? this.applyMask(c.tfn) : c.tfn,
+        din: protectedContactFields.has('din') ? this.applyMask(c.din) : c.din,
       })),
     }));
     return { rows: maskedRows, total, page, pageSize };
+  }
+
+  /**
+   * Sums from synced Xero **Invoices** where the invoice contact matches the entity's `xeroContactId`.
+   * Staff only. Requires invoice sync in Integrations; no Xero link → `linked: false`.
+   */
+  async getEntityBillingSummary(actor: AuthenticatedUser, entityId: string) {
+    await assertNotClientPortal(actor, this.prisma);
+    const clientId = this.requireClient(actor);
+    const entity = await this.prisma.crmEntityV2.findFirst({
+      where: { id: entityId, clientId },
+      select: {
+        id: true,
+        entityName: true,
+        currency: true,
+        xeroContactId: true,
+      },
+    });
+    if (!entity) throw new NotFoundException('Entity not found');
+
+    const xeroCid = entity.xeroContactId?.trim();
+    if (!xeroCid) {
+      return {
+        linked: false as const,
+        currency: entity.currency ?? 'AUD',
+        billedYtd: null as number | null,
+        billedLifetime: null as number | null,
+        unpaidTotal: null as number | null,
+        matchedInvoiceCount: 0,
+        message:
+          'Link this entity to a Xero contact (e.g. import from Marketplace) to aggregate sales invoices.',
+      };
+    }
+
+    const rows = await this.prisma.syncedExternalRecord.findMany({
+      where: {
+        clientId,
+        provider: IntegrationProvider.XERO,
+        resourceType: 'Invoices',
+      },
+      select: { externalId: true, payload: true },
+    });
+
+    const cid = xeroCid.toLowerCase();
+    const y = new Date().getUTCFullYear();
+    let billedYtd = 0;
+    let billedLifetime = 0;
+    let unpaidTotal = 0;
+    let matchedInvoiceCount = 0;
+
+    for (const row of rows) {
+      const m = mapJsonToXeroInvoiceMapped(row.payload, row.externalId);
+      if (!m || m.type !== 'ACCREC') continue;
+      const invCid = m.contact?.contactId?.trim().toLowerCase();
+      if (!invCid || invCid !== cid) continue;
+      if (m.status === 'VOID' || m.status === 'DELETED') continue;
+
+      matchedInvoiceCount += 1;
+      const total = Number(m.total ?? 0);
+      billedLifetime += total;
+
+      if (m.date) {
+        const d = new Date(m.date);
+        if (!Number.isNaN(d.getTime()) && d.getUTCFullYear() === y) {
+          billedYtd += total;
+        }
+      }
+
+      unpaidTotal += Number(m.amountDue ?? 0);
+    }
+
+    return {
+      linked: true as const,
+      currency: entity.currency ?? 'AUD',
+      billedYtd,
+      billedLifetime,
+      unpaidTotal,
+      matchedInvoiceCount,
+      message: null as string | null,
+    };
   }
 
   async getHierarchy(actor: AuthenticatedUser) {
@@ -625,7 +733,9 @@ export class CrmV2Service {
         where: { clientId, hasPortalAccess: true, email: actor.email },
         select: { entityId: true },
       });
-      if (primaryContact?.entityId !== id) throw new ForbiddenException('Not allowed');
+      if (!primaryContact?.entityId || primaryContact.entityId !== id) {
+        throw new ForbiddenException('Not allowed');
+      }
     }
     const entity = await this.prisma.crmEntityV2.findFirst({
       where: { id, clientId },
@@ -648,11 +758,148 @@ export class CrmV2Service {
       accountNumber: protectedEntityFields.has('accountNumber')
         ? this.applyMask(entity.accountNumber)
         : entity.accountNumber,
+      ausKey: protectedEntityFields.has('ausKey') ? this.applyMask(entity.ausKey) : entity.ausKey,
+      protectionMeta: {
+        entityKeys: Array.from(protectedEntityFields),
+        contactKeys: Array.from(protectedContactFields),
+      },
       contacts: entity.contacts.map((c) => ({
         ...c,
         tfn: protectedContactFields.has('tfn') ? this.applyMask(c.tfn) : c.tfn,
+        din: protectedContactFields.has('din') ? this.applyMask(c.din) : c.din,
       })),
     };
+  }
+
+  /**
+   * Full contact row + all CRM memberships for the same email (relationship viewer).
+   * Staff-only; used from CRM Contacts tab.
+   */
+  async getContactProfile(actor: AuthenticatedUser, contactId: string) {
+    await assertNotClientPortal(actor, this.prisma);
+    const clientId = this.requireClient(actor);
+    const protectedContactFields = await this.getProtectedFieldSet(clientId, 'CONTACT');
+
+    const anchor = await this.prisma.crmContactV2.findFirst({
+      where: { id: contactId, clientId },
+      include: {
+        entity: { select: { id: true, entityName: true, status: true, entityType: true } },
+      },
+    });
+    if (!anchor) throw new NotFoundException('Contact not found');
+
+    const emailTrim = anchor.email?.trim() ?? '';
+    const membershipWhere: Prisma.CrmContactV2WhereInput =
+      emailTrim.length > 0
+        ? {
+            clientId,
+            email: { equals: emailTrim, mode: 'insensitive' },
+          }
+        : { clientId, id: contactId };
+
+    const rows = await this.prisma.crmContactV2.findMany({
+      where: membershipWhere,
+      include: {
+        entity: { select: { id: true, entityName: true, status: true, entityType: true } },
+      },
+      orderBy: [{ updatedAt: 'desc' }],
+    });
+
+    const maskRow = (c: (typeof rows)[0]) => ({
+      id: c.id,
+      firstName: c.firstName,
+      lastName: c.lastName,
+      email: c.email,
+      phone: c.phone,
+      role: c.role,
+      notes: c.notes,
+      tfn: protectedContactFields.has('tfn') ? this.applyMask(c.tfn) : c.tfn,
+      din: protectedContactFields.has('din') ? this.applyMask(c.din) : c.din,
+      isPrimaryContact: c.isPrimaryContact,
+      hasPortalAccess: c.hasPortalAccess,
+      entityId: c.entityId,
+      createdAt: c.createdAt,
+      updatedAt: c.updatedAt,
+      entity: c.entity
+        ? {
+            id: c.entity.id,
+            entityName: c.entity.entityName,
+            status: c.entity.status,
+            entityType: c.entity.entityType,
+          }
+        : null,
+    });
+
+    return {
+      memberships: rows.map((r) => ({
+        ...maskRow(r),
+        isAnchor: r.id === contactId,
+      })),
+    };
+  }
+
+  async listDirectoryContacts(actor: AuthenticatedUser) {
+    await assertNotClientPortal(actor, this.prisma);
+    const clientId = this.requireClient(actor);
+    const protectedContactFields = await this.getProtectedFieldSet(clientId, 'CONTACT');
+    const rows = await this.prisma.crmContactV2.findMany({
+      where: { clientId, entityId: null },
+      select: {
+        id: true,
+        firstName: true,
+        lastName: true,
+        email: true,
+        phone: true,
+        role: true,
+        tfn: true,
+        din: true,
+        notes: true,
+        isPrimaryContact: true,
+        hasPortalAccess: true,
+        createdAt: true,
+        updatedAt: true,
+      },
+      orderBy: [{ updatedAt: 'desc' }],
+    });
+    return rows.map((c) => ({
+      ...c,
+      tfn: protectedContactFields.has('tfn') ? this.applyMask(c.tfn) : c.tfn,
+      din: protectedContactFields.has('din') ? this.applyMask(c.din) : c.din,
+    }));
+  }
+
+  async createStandaloneContact(actor: AuthenticatedUser, dto: CreateCrmV2ContactDto) {
+    await assertNotClientPortal(actor, this.prisma);
+    const clientId = this.requireClient(actor);
+    const portalHash =
+      dto.hasPortalAccess && dto.portalPassword ? await hash(dto.portalPassword, 10) : null;
+    const created = await this.prisma.crmContactV2.create({
+      data: {
+        clientId,
+        entityId: null,
+        createdById: actor.userId,
+        firstName: dto.firstName.trim(),
+        lastName: dto.lastName?.trim() ?? '',
+        email: dto.email?.trim() ?? '',
+        phone: dto.phone?.trim() ?? '',
+        role: dto.role?.trim() ?? 'Other',
+        tfn: dto.tfn?.trim(),
+        din: dto.din?.trim(),
+        notes: dto.notes?.trim(),
+        isPrimaryContact: dto.isPrimaryContact ?? false,
+        hasPortalAccess: dto.hasPortalAccess ?? false,
+        portalPassword: portalHash,
+      },
+    });
+    if (dto.hasPortalAccess && portalHash && created.email.trim()) {
+      await this.syncPortalLoginUser(this.prisma, {
+        clientId,
+        email: created.email,
+        passwordHash: portalHash,
+        hasPortalAccess: true,
+      });
+    }
+    return created;
   }
 
   async addEntityContact(actor: AuthenticatedUser, entityId: string, dto: CreateCrmV2ContactDto) {
@@ -660,9 +907,20 @@ export class CrmV2Service {
     const clientId = this.requireClient(actor);
     const entity = await this.prisma.crmEntityV2.findFirst({
       where: { id: entityId, clientId },
-      select: { id: true },
+      select: { id: true, entityType: true },
     });
     if (!entity) throw new NotFoundException('Entity not found');
+
+    if (entity.entityType === 'INDIVIDUAL') {
+      const existingContacts = await this.prisma.crmContactV2.count({
+        where: { entityId, clientId },
+      });
+      if (existingContacts >= 1) {
+        throw new BadRequestException(
+          'Individual entities support only one contact. Edit or remove the existing contact.',
+        );
+      }
+    }
 
     const portalHash =
       dto.hasPortalAccess && dto.portalPassword
@@ -963,6 +1221,19 @@ export class CrmV2Service {
       } else {
         data.workCoverState = null;
         data.workCoverPolicyNumber = null;
+      }
+    }
+
+    const nextEntityType =
+      dto.entityType !== undefined ? entityTypeMap[dto.entityType] : existing.entityType;
+    if (nextEntityType === 'INDIVIDUAL') {
+      const contactCount = await this.prisma.crmContactV2.count({
+        where: { clientId, entityId },
+      });
+      if (contactCount > 1) {
+        throw new BadRequestException(
+          'This entity has more than one contact. Remove extra contacts before setting type to Individual.',
+        );
       }
     }
 

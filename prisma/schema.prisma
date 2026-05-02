@@ -252,6 +252,8 @@ model Client {
   emailDrafts               EmailDraft[]
   emailTemplates            EmailTemplate[]
   emailRules                EmailRule[]
+  /// Tenant-wide CRM UI preferences (lead stage order/labels, column visibility, etc.).
+  crmHubPreferences         Json?
   createdAt                 DateTime                     @default(now())
   updatedAt                 DateTime                     @updatedAt
 }
@@ -1155,8 +1157,9 @@ model CrmContactV2 {
   id                String                  @id @default(cuid())
   clientId          String
   client            Client                  @relation(fields: [clientId], references: [id], onDelete: Cascade)
-  entityId          String
-  entity            CrmEntityV2             @relation(fields: [entityId], references: [id], onDelete: Cascade)
+  /// When null, this is a firm directory contact not tied to a CRM entity.
+  entityId          String?
+  entity            CrmEntityV2?            @relation(fields: [entityId], references: [id], onDelete: SetNull)
   firstName         String
   lastName          String
   email             String
@@ -1178,6 +1181,7 @@ model CrmContactV2 {
 
   @@index([clientId, entityId, isPrimaryContact])
   @@index([clientId, email])
+  @@index([clientId, entityId])
 }
 
 model CrmOwnershipV2 {

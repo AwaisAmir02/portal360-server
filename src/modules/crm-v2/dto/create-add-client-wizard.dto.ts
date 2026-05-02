@@ -1,5 +1,4 @@
 import {
-  ArrayMinSize,
   IsArray,
   IsBoolean,
   IsDateString,
@@ -152,7 +151,6 @@ export class AddClientWizardEntityDto {
   @IsOptional()
   @IsString()
   financialYearType?: string;
-
 
   @IsOptional()
   @IsDateString()
@@ -314,9 +312,9 @@ export class CreateAddClientWizardDto {
   entity!: AddClientWizardEntityDto;
 
   @IsArray()
-  @ArrayMinSize(1)
   @ValidateNested({ each: true })
   @Type(() => AddClientWizardContactDto)
+  /** May be empty — add contacts later from the entity detail screen. */
   contacts!: AddClientWizardContactDto[];
 
   @IsArray()
