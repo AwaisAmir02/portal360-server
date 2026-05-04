@@ -1,8 +1,11 @@
 import {
   Body,
   Controller,
+  Delete,
+  Get,
   HttpCode,
   HttpStatus,
+  Param,
   Patch,
   Post,
 } from '@nestjs/common';
@@ -28,6 +31,12 @@ import { SendOtpDto } from './dto/send-otp.dto';
 import { GoogleLoginDto } from './dto/google-login.dto';
 import { TwoFactorCodeDto } from './dto/two-factor-code.dto';
 import { VerifyOtpDto } from './dto/verify-otp.dto';
+import { MfaSendSmsDto } from './dto/mfa-send-sms.dto';
+import { MfaVerifySmsDto } from './dto/mfa-verify-sms.dto';
+import { MfaVerifyEmailDto } from './dto/mfa-verify-email.dto';
+import { MfaChallengeSendDto } from './dto/mfa-challenge-send.dto';
+import { MfaChallengeVerifyDto } from './dto/mfa-challenge-verify.dto';
+import { PasskeyRegisterVerifyDto, PasskeyAuthVerifyDto } from './dto/passkey-register.dto';
 
 const registerAuthExample = {
   success: true,
@@ -282,5 +291,182 @@ export class AuthController {
     @Body() dto: TwoFactorCodeDto,
   ) {
     return this.authService.disableTwoFactor(user.userId, dto);
+  }
+
+  // ─── MFA Login Challenge (public — no JWT yet) ─────────────────────────────
+
+  @Public()
+  @Post('mfa/challenge/send')
+  @ApiOperation({
+    summary: 'MFA login — send OTP',
+    description: 'After login returns mfaRequired, call this to send a code via email or SMS.',
+  })
+  mfaChallengeSend(@Body() dto: MfaChallengeSendDto) {
+    return this.authService.mfaChallengeSend(dto);
+  }
+
+  @Public()
+  @Post('mfa/challenge/verify')
+  @ApiOperation({
+    summary: 'MFA login — verify OTP and complete login',
+    description: 'Verify the code. On success returns accessToken + refreshToken.',
+  })
+  mfaChallengeVerify(@Body() dto: MfaChallengeVerifyDto) {
+    return this.authService.mfaChallengeVerify(dto);
+  }
+
+  // ─── MFA: Email ────────────────────────────────────────────────────────────
+
+  @Post('mfa/email/send')
+  @ApiBearerAuth('access-token')
+  @ApiOperation({
+    summary: 'MFA — send email code',
+    description: 'Sends a 6-digit code to the signed-in user\'s email address.',
+  })
+  mfaSendEmailCode(@CurrentUser() user: AuthenticatedUser) {
+    return this.authService.mfaSendEmailCode(user.userId);
+  }
+
+  @Post('mfa/email/verify')
+  @ApiBearerAuth('access-token')
+  @ApiOperation({
+    summary: 'MFA — verify email code and enable email MFA',
+    description: 'Verifies the 6-digit code and sets mfaMethod=email on the user.',
+  })
+  mfaVerifyEmailCode(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: MfaVerifyEmailDto,
+  ) {
+    return this.authService.mfaVerifyEmailCode(user.userId, dto);
+  }
+
+  // ─── MFA: SMS (Twilio) ──────────────────────────────────────────────────────
+
+  @Post('mfa/sms/send')
+  @ApiBearerAuth('access-token')
+  @ApiOperation({
+    summary: 'MFA — send SMS code via Twilio',
+    description: 'Sends a 6-digit code to the provided phone number via Twilio SMS.',
+  })
+  mfaSendSmsCode(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: MfaSendSmsDto,
+  ) {
+    return this.authService.mfaSendSmsCode(user.userId, dto);
+  }
+
+  @Post('mfa/sms/verify')
+  @ApiBearerAuth('access-token')
+  @ApiOperation({
+    summary: 'MFA — verify SMS code and enable SMS MFA',
+    description: 'Verifies the 6-digit code and sets mfaMethod=sms on the user.',
+  })
+  mfaVerifySmsCode(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: MfaVerifySmsDto,
+  ) {
+    return this.authService.mfaVerifySmsCode(user.userId, dto);
+  }
+
+  // ─── MFA: Disable / Status ─────────────────────────────────────────────────
+
+  @Post('mfa/disable')
+  @ApiBearerAuth('access-token')
+  @ApiOperation({ summary: 'MFA — disable ALL MFA for the current user' })
+  mfaDisable(@CurrentUser() user: AuthenticatedUser) {
+    return this.authService.mfaDisable(user.userId);
+  }
+
+  @Post('mfa/email/disable')
+  @ApiBearerAuth('access-token')
+  @ApiOperation({ summary: 'MFA — disable email MFA only' })
+  mfaDisableEmail(@CurrentUser() user: AuthenticatedUser) {
+    return this.authService.mfaDisableEmail(user.userId);
+  }
+
+  @Post('mfa/sms/disable')
+  @ApiBearerAuth('access-token')
+  @ApiOperation({ summary: 'MFA — disable SMS MFA only' })
+  mfaDisableSms(@CurrentUser() user: AuthenticatedUser) {
+    return this.authService.mfaDisableSms(user.userId);
+  }
+
+  @Post('mfa/status')
+  @ApiBearerAuth('access-token')
+  @ApiOperation({ summary: 'MFA — get current MFA status' })
+  mfaStatus(@CurrentUser() user: AuthenticatedUser) {
+    return this.authService.mfaStatus(user.userId);
+  }
+
+  // ─── MFA: TOTP (Google Authenticator) ─────────────────────────────────────
+
+  @Post('mfa/totp/enable')
+  @ApiBearerAuth('access-token')
+  @ApiOperation({
+    summary: 'MFA — verify TOTP code and enable TOTP MFA',
+    description: 'Call POST /auth/2fa/enable first to get the QR code, then verify here.',
+  })
+  mfaEnableTotp(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: TwoFactorCodeDto,
+  ) {
+    return this.authService.mfaEnableTotp(user.userId, dto);
+  }
+
+  @Post('mfa/totp/disable')
+  @ApiBearerAuth('access-token')
+  @ApiOperation({ summary: 'MFA — disable TOTP MFA' })
+  mfaDisableTotp(@CurrentUser() user: AuthenticatedUser) {
+    return this.authService.mfaDisableTotp(user.userId);
+  }
+
+  // ─── Passkeys (WebAuthn) ───────────────────────────────────────────────────
+
+  @Post('passkey/register/options')
+  @ApiBearerAuth('access-token')
+  @ApiOperation({ summary: 'Passkey — get registration options (step 1)' })
+  passkeyRegisterOptions(@CurrentUser() user: AuthenticatedUser) {
+    return this.authService.passkeyRegisterOptions(user.userId);
+  }
+
+  @Post('passkey/register/verify')
+  @ApiBearerAuth('access-token')
+  @ApiOperation({ summary: 'Passkey — verify registration and save credential (step 2)' })
+  passkeyRegisterVerify(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: PasskeyRegisterVerifyDto,
+  ) {
+    return this.authService.passkeyRegisterVerify(user.userId, dto);
+  }
+
+  @Public()
+  @Post('passkey/auth/options')
+  @ApiOperation({ summary: 'Passkey — get authentication options (step 1, during MFA login)' })
+  passkeyAuthOptions(@Body('mfaToken') mfaToken: string) {
+    return this.authService.passkeyAuthOptions(mfaToken);
+  }
+
+  @Public()
+  @Post('passkey/auth/verify')
+  @ApiOperation({ summary: 'Passkey — verify authentication and complete login (step 2)' })
+  passkeyAuthVerify(@Body() dto: PasskeyAuthVerifyDto) {
+    return this.authService.passkeyAuthVerify(dto);
+  }
+
+  @Get('passkey/list')
+  @ApiBearerAuth('access-token')
+  @ApiOperation({ summary: 'Passkey — list registered passkeys' })
+  passkeyList(@CurrentUser() user: AuthenticatedUser) {
+    return this.authService.passkeyList(user.userId);
+  }
+
+  @Delete('passkey/:id')
+  @ApiBearerAuth('access-token')
+  @ApiOperation({ summary: 'Passkey — delete a registered passkey' })
+  passkeyDelete(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+  ) {
+    return this.authService.passkeyDelete(user.userId, id);
   }
 }

@@ -58,6 +58,7 @@ import { StorageModule } from './storage/storage.module';
 import { AiAssistantModule } from './modules/ai-assistant/ai-assistant.module';
 import { WorkflowAutomationModule } from './modules/workflow-automation/workflow-automation.module';
 import { VerifimeModule } from './modules/verifime/verifime.module';
+import { ServiceCatalogueModule } from './modules/service-catalogue/service-catalogue.module';
 
 const queuesDisabled = isQueuesDisabled();
 
@@ -163,6 +164,7 @@ const queueSupportImports: (Type<unknown> | DynamicModule)[] = queuesDisabled
     MeetingsModule,
     WorkflowAutomationModule,
     VerifimeModule,
+    ServiceCatalogueModule,
   ],
   controllers: [AppController],
   providers: [

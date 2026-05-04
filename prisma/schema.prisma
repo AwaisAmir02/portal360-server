@@ -78,7 +78,22 @@ enum CrmCustomFieldResourceType {
 enum CrmEntityTypeV2 {
   COMPANY
   INDIVIDUAL
+  SOLE_TRADER
+  PARTNERSHIP
   TRUST
+  SUPERANNUATION_FUND
+  ASSOCIATION
+  GOVERNMENT_ENTITY
+  JOINT_VENTURE
+}
+
+enum CrmTrustSubTypeV2 {
+  FAMILY_TRUST
+  UNIT_TRUST
+  DISCRETIONARY_TRUST
+  HYBRID_TRUST
+  BARE_TRUST
+  TESTAMENTARY_TRUST
 }
 
 enum CrmEntityStatusV2 {
@@ -274,6 +289,9 @@ model Client {
   storedAssets              StoredAsset[]
   workflowAutomations       WorkflowAutomation[]
   workflowAutomationRuns    WorkflowAutomationRun[]
+  serviceCatalogueItems     ServiceCatalogueItem[]
+  servicePackages           ServicePackage[]
+  engagements               EngagementService[]
   aiConnectionLogs          AiConnectionLog[]
   tenantDeployment          TenantDeployment?
   emailAccounts             EmailAccount[]
@@ -287,6 +305,7 @@ model Client {
   verifimeConnection        VerifimeConnection?
   verifimeOrders            VerifimeOrder[]
   verifimeSuggestions       VerifimeSuggestion[]
+  crmHubPreferences         Json?
   createdAt                 DateTime                     @default(now())
   updatedAt                 DateTime                     @updatedAt
 }
@@ -368,6 +387,21 @@ model User {
   emailDrafts                EmailDraft[]                @relation("EmailDraftAuthor")
   emailSignatures            EmailSignature[]            @relation("EmailSignatureOwner")
   emailTemplatesCreated      EmailTemplate[]             @relation("EmailTemplateCreator")
+
+  /// MFA settings
+  mfaEnabled                 Boolean                     @default(false)
+  /// "email" | "sms" | null
+  mfaMethod                  String?
+  /// Phone number used for SMS MFA
+  mfaPhone                   String?
+  /// Independent email MFA flag
+  mfaEmailEnabled            Boolean                     @default(false)
+  /// Independent SMS MFA flag
+  mfaSmsEnabled              Boolean                     @default(false)
+  /// Independent TOTP (Google Authenticator) MFA flag
+  mfaTotpEnabled             Boolean                     @default(false)
+  /// Passkeys registered by this user
+  passkeys                   Passkey[]
   emailRulesCreated          EmailRule[]                 @relation("EmailRuleCreator")
   sharedMailboxesCreated     SharedMailbox[]             @relation("SharedMailboxCreator")
   sharedMailboxMemberships        SharedMailboxMember[]       @relation("SharedMailboxMembership")
@@ -655,10 +689,57 @@ model CrmLead {
   contacts                CrmContact[]
   customFieldValues       CrmCustomFieldValue[]
 
+  // --- Lead Identification & Source ---
+  referredBy              String?
+  referralFeeApplicable   Boolean?
+  
+  // --- Contact & Entity Details ---
+  provisionalEntityTypes  Json?
+  estimatedAnnualRevenue  Float?
+  numberOfEmployees       Int?
+  
+  // --- Current Accounting Situation ---
+  currentAccountant       String?
+  reasonForLeaving        String?
+  currentSoftware         String?
+  outstandingLodgements   Boolean?
+  outstandingDebt         Boolean?
+  
+  // --- Services Interested In ---
+  servicesRequested       Json?
+  engagementFrequency     String?
+  priorityService         String?
+  urgency                 String?
+  
+  // --- Financial Qualification ---
+  estimatedFee            Float?
+  feeSensitivity          String?
+  complexityRating        String?
+  
+  // --- Due Diligence ---
+  ddStatus                String?
+  idVerificationStatus    String?
+  amlCheckStatus          String?
+  conflictCheckStatus     String?
+  professionalClearanceStatus String?
+  
+  // --- Conversion Data ---
+  expectedCloseDate       DateTime?
+  winProbability          Int?
+  pipelineValue           Float?
+  lostReason              String?
+
+  engagements             EngagementService[]
+
+  /// CRM entity created when this lead was converted (idempotent re-convert returns this row).
+  convertedToEntityId     String?
+  convertedToEntity       CrmEntityV2?             @relation("LeadConvertedToEntity", fields: [convertedToEntityId], references: [id], onDelete: SetNull)
+
   @@index([clientId])
   @@index([email])
   @@index([clientId, status])
   @@index([clientId, status, boardPosition])
+  @@index([convertedToEntityId])
 }
 
 /// CRM person (not the same as workspace User). Optional link to a deal/lead.
@@ -824,6 +905,27 @@ model TwoFactorSecret {
   verifiedAt  DateTime?
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
+}
+
+/// WebAuthn / Passkey credential stored per user
+model Passkey {
+  id                   String   @id @default(cuid())
+  userId               String
+  user                 User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// Base64URL-encoded credential ID from WebAuthn
+  credentialId         String   @unique
+  /// CBOR-encoded public key (base64url)
+  publicKey            String
+  /// Signature counter — incremented on each use
+  counter              BigInt   @default(0)
+  /// Friendly name set by user
+  name                 String   @default("My Passkey")
+  /// Authenticator transports (json array: ["internal","hybrid",…])
+  transports           Json?
+  createdAt            DateTime @default(now())
+  lastUsedAt           DateTime?
+
+  @@index([userId])
 }
 
 model CmsContent {
@@ -1245,6 +1347,8 @@ model CrmEntityV2 {
   abn                   String?
   acn                   String?
   tfn                   String?
+  ausKey                String?
+  trustSubType          CrmTrustSubTypeV2?
   payg                  String?
   incorporationDate     DateTime?
   street                String?
@@ -1279,6 +1383,74 @@ model CrmEntityV2 {
   shareClass            String?
   totalShares           Int?
   paidUpValue           Decimal?                @db.Decimal(18, 2)
+  entitySubType         String?
+
+  // Tax & Regulatory
+  gstRegistered         Boolean                 @default(false)
+  gstEffectiveDate      DateTime?
+  gstAccountingMethod   String?
+  paygWithholdingRegDate DateTime?
+  paygInstalmentRegistered Boolean              @default(false)
+  paygInstalmentAmount  Decimal?                @db.Decimal(18, 2)
+  fbtRegistered         Boolean                 @default(false)
+  fbtYearEnd            String?
+  fuelTaxCreditsRegistered Boolean              @default(false)
+  exciseRegistered      Boolean                 @default(false)
+  tparIndustry          Boolean                 @default(false)
+  div7aExposure         Boolean                 @default(false)
+
+  // Lodgement & Compliance
+  taxReturnType         String?
+  lodgementDueDate      DateTime?
+  taxAgentLodgementStatus String?
+  taxYearEnd            String?
+  priorYearReturnStatus String?
+  atoPaymentPlanActive  Boolean                 @default(false)
+  atoPaymentPlanAmount  Decimal?                @db.Decimal(18, 2)
+  atoPaymentPlanFrequency String?
+  atoDebtFlag           Boolean                 @default(false)
+
+  // Trusts
+  trusteeType           String?
+  trustDeedDate         DateTime?
+  fteMade               Boolean                 @default(false)
+  fteYearMade           String?
+  interposedEntityElection Boolean              @default(false)
+  vestingDate           DateTime?
+
+  // Companies
+  registeredOfficeAddress String?
+  principalPlaceOfBusiness String?
+  companySecretary      String?
+  shareholderAgreementsFlag Boolean             @default(false)
+  corporateTrusteeFlag  Boolean                 @default(false)
+
+  // SMSF
+  smsfTrusteeStructure  String?
+  auditorName           String?
+  auditorRegNumber      String?
+  investmentStrategyDate DateTime?
+  pensionPhaseFlag      Boolean                 @default(false)
+  tbaCapTrackingFlag    Boolean                 @default(false)
+  smsfAnnualReturnDueDate DateTime?
+
+  // Partnerships
+  partnershipAgreementDate DateTime?
+
+  // Practice Management (Internal)
+  clientSinceDate       DateTime?
+  responsiblePartnerId  String?
+  responsibleManagerId  String?
+  billingContactId      String?
+  feeArrangement        String?
+  riskRating            String?
+  sourceOfFundsDate     DateTime?
+  kycVerifiedDate       DateTime?
+  kycMethod             String?
+
+  // International
+  countryOfTaxResidence String?
+  doubleTaxTreatyFlag   Boolean                 @default(false)
   parentEntityId        String?
   parentEntity          CrmEntityV2?            @relation("CrmV2EntityHierarchy", fields: [parentEntityId], references: [id], onDelete: SetNull)
   childEntities         CrmEntityV2[]           @relation("CrmV2EntityHierarchy")
@@ -1295,8 +1467,15 @@ model CrmEntityV2 {
   customFieldValues     CrmCustomFieldValueV2[]
   emailMessages         EmailMessage[]
   sharedMailboxes       SharedMailbox[]
+  notes                 String?
+  /// Default billing rate for this CRM client (entity), not the tenant `Client` row.
+  hourlyRate            Decimal?                @db.Decimal(10, 2)
+  /// Firm-visible alert for this CRM client.
+  clientAlert           String?
   /// Xero Accounting API ContactID when this entity was created from a synced Xero contact (idempotent imports + invoice matching).
   xeroContactId         String?
+  engagements           EngagementService[]
+  leadsConvertedHere    CrmLead[]               @relation("LeadConvertedToEntity")
   createdAt             DateTime                @default(now())
   updatedAt             DateTime                @updatedAt
 
@@ -1312,15 +1491,130 @@ model CrmContactV2 {
   id                String                  @id @default(cuid())
   clientId          String
   client            Client                  @relation(fields: [clientId], references: [id], onDelete: Cascade)
-  entityId          String
-  entity            CrmEntityV2             @relation(fields: [entityId], references: [id], onDelete: Cascade)
+  /// When null, this is a firm directory contact not tied to a CRM entity.
+  entityId          String?
+  entity            CrmEntityV2?            @relation(fields: [entityId], references: [id], onDelete: SetNull)
+
+  // ── Core Identity ─────────────────────────────────────────────────────────
   firstName         String
+  middleName        String?
   lastName          String
+  preferredName     String?
+  formerName        String?
+  title             String?                 // Mr, Mrs, Ms, Dr, Prof
+  suffix            String?                 // Jr, Sr, II
+  dateOfBirth       DateTime?
+  gender            String?
+  placeOfBirth      String?
+  deceasedFlag      Boolean                 @default(false)
+  dateOfDeath       DateTime?
+
+  // ── Tax & Government IDs ───────────────────────────────────────────────────
+  tfn               String?                 // masked in UI
+  abn               String?
+  din               String?                 // Director ID — masked
+  taxResidencyStatus          String?       // Australian Resident, Foreign Resident, WHM
+  countryOfTaxResidency       String?
+  foreignTaxIdNumber          String?
+  medicareLevyExemption       Boolean?
+  medicareLevyExemptionReason String?
+  helpHecsFlag                Boolean?
+  financialSupplementDebt     Boolean?
+
+  // ── Contact Details ────────────────────────────────────────────────────────
   email             String
+  emailSecondary    String?
   phone             String
+  phoneMobile       String?
+  phoneHome         String?
+  phoneWork         String?
+  preferredContactMethod  String?           // Email, Mobile, Post, Phone
+  preferredContactTime    String?           // Morning, Business hours, Evening
+  doNotContact            Boolean           @default(false)
+  doNotContactReason      String?
+
+  // ── Residential Address ────────────────────────────────────────────────────
+  residentialStreet   String?
+  residentialSuburb   String?
+  residentialState    String?
+  residentialPostcode String?
+  residentialCountry  String?
+  postalStreet        String?
+  postalSuburb        String?
+  postalState         String?
+  postalPostcode      String?
+  postalCountry       String?
+  addressValidFrom    DateTime?
+  overseasAddress     String?
+
+  // ── Spouse / Family ────────────────────────────────────────────────────────
+  spouseContactId       String?
+  relationshipType      String?             // Married, De Facto, Separated
+  relationshipFromDate  DateTime?
+  relationshipToDate    DateTime?
+
+  // ── Employment & Income ────────────────────────────────────────────────────
+  employmentStatus      String?             // Employed, Self-Employed, Retired, etc.
+  employerName          String?
+  employerAbn           String?
+  occupation            String?
+  anzscoCode            String?
+  industry              String?
+  salarySacrifice       Boolean?
+  closelyHeldEmployee   Boolean?
+
+  // ── Superannuation ─────────────────────────────────────────────────────────
+  smsfMember              Boolean?
+  linkedSmsfEntityId      String?
+  apraFundName            String?
+  apraFundUsi             String?
+  memberAccountNumber     String?
+  transferBalanceCapStatus String?
+  pensionPhase            Boolean?
+  deathBenefitNomination  String?           // Binding, Non-binding, None
+
+  // ── Residency & Visa ───────────────────────────────────────────────────────
+  citizenship             String?
+  countryOfBirth          String?
+  australianResidentForTax Boolean?
+  visaType                String?
+  visaSubclass            String?
+  visaExpiryDate          DateTime?
+  workingHolidayMaker     Boolean?
+
+  // ── KYC / AML ─────────────────────────────────────────────────────────────
+  idVerified              Boolean           @default(false)
+  verificationDate        DateTime?
+  verificationMethod      String?           // In-person, Digital, Certified copy
+  idDocumentType          String?           // Passport, Driver's Licence, Medicare
+  idDocumentNumber        String?           // encrypted/masked
+  idDocumentExpiry        DateTime?
+  idIssuingCountryState   String?
+  pepFlag                 Boolean           @default(false)
+  sanctionsCheck          Boolean?
+  sanctionsCheckDate      DateTime?
+  sourceOfWealth          String?
+  riskRating              String?           // Low, Medium, High
+  riskRatingReviewDate    DateTime?
+
+  // ── Engagement & Practice Management ──────────────────────────────────────
+  engagementLetterSigned  Boolean?
+  engagementLetterDate    DateTime?
+  privacyConsentGiven     Boolean?
+  privacyConsentDate      DateTime?
+  marketingOptIn          Boolean?
+  preferredLanguage       String?
+  interpreterRequired     Boolean?
+  contactStatus           String?           // Active, Inactive, Deceased, Archived
+  contactSource           String?           // Referral, Website, Walk-in
+  referredBy              String?
+  assignedStaffId         String?
+  internalNotes           String?           @db.Text
+  sensitivityFlag         Boolean           @default(false)
+
+  // ── Existing flags ─────────────────────────────────────────────────────────
   role              String?
-  tfn               String?
-  din               String?
+  notes             String?
   isPrimaryContact  Boolean                 @default(false)
   hasPortalAccess   Boolean                 @default(false)
   portalPassword    String?
@@ -1334,7 +1628,9 @@ model CrmContactV2 {
 
   @@index([clientId, entityId, isPrimaryContact])
   @@index([clientId, email])
+  @@index([clientId, entityId])
 }
+
 
 model CrmOwnershipV2 {
   id                  String                  @id @default(cuid())
@@ -1961,10 +2257,6 @@ model EmailRule {
   @@index([clientId, isActive, priority])
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
-// VERIFIME — KYC / AML verification module
-// ─────────────────────────────────────────────────────────────────────────────
-
 enum VerifimeStripePaymentStatus {
   PENDING
   SUCCEEDED
@@ -1992,7 +2284,6 @@ enum VerifimePricingCategory {
   ADDITIONAL
 }
 
-/// One VerifiMe connection per client (accounting firm). Stores org code + webhook secret.
 model VerifimeConnection {
   id                    String   @id @default(cuid())
   clientId              String   @unique
@@ -2011,7 +2302,6 @@ model VerifimeConnection {
   @@index([connectedByUserId])
 }
 
-/// Global verification pricing catalogue — seeded once on first request.
 model VerifimePricing {
   id          String                  @id @default(cuid())
   type        String                  @unique
@@ -2024,19 +2314,16 @@ model VerifimePricing {
   updatedAt   DateTime                @updatedAt
 }
 
-/// A single KYC/AML order placed by an accounting firm on behalf of their CRM entity.
 model VerifimeOrder {
   id                    String                      @id @default(cuid())
   clientId              String
   client                Client                      @relation(fields: [clientId], references: [id], onDelete: Cascade)
-  /// CrmEntityV2 id being verified (stored as plain string — no hard FK for flexibility)
   crmEntityId           String
   createdByUserId       String
   createdBy             User                        @relation("VerifimeOrderCreator", fields: [createdByUserId], references: [id], onDelete: Restrict)
   endClientEmail        String
   endClientName         String?
   endClientPhone        String?
-  /// JSON array of { type, label, price, quantity }
   verificationItems     Json                        @default("[]")
   totalAmount           Float
   stripePaymentIntentId String?
@@ -2061,7 +2348,6 @@ model VerifimeOrder {
   @@index([createdByUserId])
 }
 
-/// AI-suggested verification selections saved before placing an order.
 model VerifimeSuggestion {
   id                     String   @id @default(cuid())
   clientId               String
@@ -2081,7 +2367,6 @@ model VerifimeSuggestion {
   @@index([createdByUserId])
 }
 
-/// Idempotency log for incoming VerifiMe webhook events.
 model VerifimeWebhookEvent {
   id            String                @id @default(cuid())
   eventId       String                @unique
@@ -2095,7 +2380,6 @@ model VerifimeWebhookEvent {
   @@index([referenceData])
 }
 
-/// Xero per-tenant/organisation connections for multi-org support.
 model XeroCompanyConnection {
   id          String    @id @default(cuid())
   clientId    String
@@ -2117,7 +2401,6 @@ model XeroCompanyConnection {
   @@index([clientId, isIgnored])
 }
 
-/// Structured audit log for all Xero integration events (OAuth, sync, webhook, cron).
 model XeroLog {
   id           String   @id @default(cuid())
   clientId     String?
@@ -2140,4 +2423,108 @@ model XeroLog {
   @@index([clientId, status])
   @@index([event, status])
   @@index([tenantId])
+}
+
+model ServiceCatalogueItem {
+  id                    String   @id @default(cuid())
+  clientId              String
+  client                Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  
+  name                  String
+  category              String?
+  description           String?
+  amlDesignatedService  Boolean  @default(false)
+  defaultFee            Float?
+  xeroMappingCode       String?
+  myobMappingCode       String?
+
+  isActive              Boolean  @default(true)
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  packageLines          ServicePackageLine[]
+  engagementLines       EngagementServiceLine[]
+
+  @@index([clientId])
+}
+
+model ServicePackage {
+  id            String   @id @default(cuid())
+  clientId      String
+  client        Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  
+  name          String
+  description   String?
+  basePrice     Float?
+  isActive      Boolean  @default(true)
+  
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  lines         ServicePackageLine[]
+
+  @@index([clientId])
+}
+
+model ServicePackageLine {
+  id               String   @id @default(cuid())
+  packageId        String
+  package          ServicePackage @relation(fields: [packageId], references: [id], onDelete: Cascade)
+  
+  catalogueItemId  String
+  catalogueItem    ServiceCatalogueItem @relation(fields: [catalogueItemId], references: [id], onDelete: Restrict)
+  
+  quantity         Int      @default(1)
+  isOptional       Boolean  @default(false)
+  
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  @@index([packageId])
+  @@index([catalogueItemId])
+}
+
+model EngagementService {
+  id              String   @id @default(cuid())
+  clientId        String
+  client          Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  
+  crmLeadId       String?
+  crmLead         CrmLead? @relation(fields: [crmLeadId], references: [id], onDelete: SetNull)
+  
+  entityId        String?
+  entity          CrmEntityV2? @relation(fields: [entityId], references: [id], onDelete: SetNull)
+
+  status          String   @default("DRAFT")
+  totalAgreedFee  Float?
+  engagementDate  DateTime?
+  
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  lines           EngagementServiceLine[]
+
+  @@index([clientId])
+  @@index([crmLeadId])
+  @@index([entityId])
+}
+
+model EngagementServiceLine {
+  id               String   @id @default(cuid())
+  engagementId     String
+  engagement       EngagementService @relation(fields: [engagementId], references: [id], onDelete: Cascade)
+  
+  catalogueItemId  String?
+  catalogueItem    ServiceCatalogueItem? @relation(fields: [catalogueItemId], references: [id], onDelete: SetNull)
+  
+  customServiceName String?
+  agreedFee         Float?
+  billingContactId  String?
+  linkedEntityId    String?
+  
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  @@index([engagementId])
+  @@index([catalogueItemId])
 }

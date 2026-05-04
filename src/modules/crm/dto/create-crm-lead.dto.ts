@@ -3,6 +3,7 @@ import { CrmCustomFieldResourceType, CrmLeadStatus } from '@prisma/client';
 import { Type } from 'class-transformer';
 import {
   IsArray,
+  IsDateString,
   IsEmail,
   IsEnum,
   IsInt,
@@ -154,4 +155,141 @@ export class CreateCrmLeadDto {
   @IsOptional()
   @IsArray()
   customFieldValues?: CreateCrmLeadCustomFieldValueDto[];
+
+  // --- Lead Identification & Source ---
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  referredBy?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  referralFeeApplicable?: boolean;
+
+  // --- Contact & Entity Details ---
+  @ApiPropertyOptional({ description: 'Provisional entity type(s) interested in' })
+  @IsOptional()
+  @IsObject()
+  provisionalEntityTypes?: Record<string, unknown>;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  estimatedAnnualRevenue?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  numberOfEmployees?: number;
+
+  // --- Current Accounting Situation ---
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  currentAccountant?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  reasonForLeaving?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  currentSoftware?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  outstandingLodgements?: boolean;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  outstandingDebt?: boolean;
+
+  // --- Services Interested In ---
+  @ApiPropertyOptional({ description: 'Services requested from catalogue' })
+  @IsOptional()
+  @IsObject()
+  servicesRequested?: Record<string, unknown>;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  engagementFrequency?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  priorityService?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  urgency?: string;
+
+  // --- Financial Qualification ---
+  @ApiPropertyOptional()
+  @IsOptional()
+  @Type(() => Number)
+  estimatedFee?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  feeSensitivity?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  complexityRating?: string;
+
+  // --- Due Diligence ---
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  ddStatus?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  idVerificationStatus?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  amlCheckStatus?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  conflictCheckStatus?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  professionalClearanceStatus?: string;
+
+  // --- Conversion Data ---
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsDateString()
+  expectedCloseDate?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  winProbability?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @Type(() => Number)
+  pipelineValue?: number;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  lostReason?: string;
 }

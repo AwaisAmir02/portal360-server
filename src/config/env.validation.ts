@@ -254,6 +254,17 @@ class EnvironmentVariables {
   @IsOptional()
   @IsString()
   AZURE_OPENAI_API_VERSION?: string;
+  @IsOptional()
+  @IsString()
+  TWILIO_ACCOUNT_SID?: string;
+
+  @IsOptional()
+  @IsString()
+  TWILIO_AUTH_TOKEN?: string;
+
+  @IsOptional()
+  @IsString()
+  TWILIO_FROM_NUMBER?: string;
 }
 
 export function validateEnv(
