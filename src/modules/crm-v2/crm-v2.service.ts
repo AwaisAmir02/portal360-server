@@ -966,11 +966,38 @@ export class CrmV2Service {
     const clientId = this.requireClient(actor);
     const existing = await this.prisma.crmContactV2.findFirst({
       where: { id: contactId, clientId },
-      select: { id: true, email: true, hasPortalAccess: true },
+      select: { id: true, email: true, hasPortalAccess: true, entityId: true },
     });
     if (!existing) throw new NotFoundException('Contact not found');
 
     const data: Prisma.CrmContactV2UpdateInput = {};
+
+    if (dto.entityId !== undefined) {
+      if (dto.entityId === null) {
+        data.entity = { disconnect: true };
+      } else {
+        const ent = await this.prisma.crmEntityV2.findFirst({
+          where: { id: dto.entityId, clientId },
+          select: { id: true, entityType: true },
+        });
+        if (!ent) throw new BadRequestException('Entity not found');
+        if (ent.entityType === 'INDIVIDUAL') {
+          const others = await this.prisma.crmContactV2.count({
+            where: {
+              entityId: ent.id,
+              clientId,
+              id: { not: contactId },
+            },
+          });
+          if (others >= 1) {
+            throw new BadRequestException(
+              'Individual entities support only one contact. Remove or move the other contact first.',
+            );
+          }
+        }
+        data.entity = { connect: { id: dto.entityId } };
+      }
+    }
     if (dto.firstName !== undefined) data.firstName = dto.firstName.trim();
     if (dto.lastName !== undefined) data.lastName = dto.lastName?.trim() ?? '';
     if (dto.email !== undefined) data.email = dto.email?.trim() ?? '';
