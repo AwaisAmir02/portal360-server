@@ -127,8 +127,36 @@ export class CrmV2Controller {
   }
 
   @Roles(UserRole.USER)
+  @Delete('contacts/:id')
+  removeContact(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
+    return this.crmV2Service.removeContact(user, id);
+  }
+
+  @Roles(UserRole.USER)
+  @Post('entities/:id/ownerships')
+  addOwnership(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') entityId: string,
+    @Body() body: { ownerType: string; ownerContactId?: string; ownerEntityId?: string; percentage?: number; shares?: number; shareClass?: string },
+  ) {
+    return this.crmV2Service.addOwnership(user, entityId, body);
+  }
+
+  @Roles(UserRole.USER)
+  @Delete('ownerships/:id')
+  removeOwnership(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
+    return this.crmV2Service.removeOwnership(user, id);
+  }
+
+  @Roles(UserRole.USER)
   @Post('leads/:id/convert-to-client')
   convertLeadToClient(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
     return this.crmV2Service.convertLeadToClient(user, id);
+  }
+
+  @Roles(UserRole.USER)
+  @Get('abn-lookup/:abn')
+  abnLookup(@CurrentUser() user: AuthenticatedUser, @Param('abn') abn: string) {
+    return this.crmV2Service.abnLookup(user, abn);
   }
 }

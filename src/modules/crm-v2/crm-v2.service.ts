@@ -313,10 +313,16 @@ export class CrmV2Service {
       }
     }
 
-    const entityTypeMap: Record<EntityTypeInput, 'COMPANY' | 'INDIVIDUAL' | 'TRUST'> = {
+    const entityTypeMap: Record<EntityTypeInput, any> = {
       [EntityTypeInput.Company]: 'COMPANY',
       [EntityTypeInput.Individual]: 'INDIVIDUAL',
+      [EntityTypeInput.SoleTrader]: 'SOLE_TRADER',
+      [EntityTypeInput.Partnership]: 'PARTNERSHIP',
       [EntityTypeInput.Trust]: 'TRUST',
+      [EntityTypeInput.SuperannuationFund]: 'SUPERANNUATION_FUND',
+      [EntityTypeInput.Association]: 'ASSOCIATION',
+      [EntityTypeInput.GovernmentEntity]: 'GOVERNMENT_ENTITY',
+      [EntityTypeInput.JointVenture]: 'JOINT_VENTURE',
     };
     const statusMap: Record<EntityStatusInput, 'ACTIVE' | 'INACTIVE'> = {
       [EntityStatusInput.Active]: 'ACTIVE',
@@ -1027,10 +1033,16 @@ export class CrmV2Service {
     });
     if (!existing) throw new NotFoundException('Entity not found');
 
-    const entityTypeMap: Record<EntityTypeInput, 'COMPANY' | 'INDIVIDUAL' | 'TRUST'> = {
+    const entityTypeMap: Record<EntityTypeInput, any> = {
       [EntityTypeInput.Company]: 'COMPANY',
       [EntityTypeInput.Individual]: 'INDIVIDUAL',
+      [EntityTypeInput.SoleTrader]: 'SOLE_TRADER',
+      [EntityTypeInput.Partnership]: 'PARTNERSHIP',
       [EntityTypeInput.Trust]: 'TRUST',
+      [EntityTypeInput.SuperannuationFund]: 'SUPERANNUATION_FUND',
+      [EntityTypeInput.Association]: 'ASSOCIATION',
+      [EntityTypeInput.GovernmentEntity]: 'GOVERNMENT_ENTITY',
+      [EntityTypeInput.JointVenture]: 'JOINT_VENTURE',
     };
     const statusMap: Record<EntityStatusInput, 'ACTIVE' | 'INACTIVE'> = {
       [EntityStatusInput.Active]: 'ACTIVE',
@@ -1266,19 +1278,95 @@ export class CrmV2Service {
     return { ok: true, deletedId: entityId, deletedName: existing.entityName };
   }
 
+  async removeContact(actor: AuthenticatedUser, contactId: string) {
+    await assertNotClientPortal(actor, this.prisma);
+    const clientId = this.requireClient(actor);
+    const contact = await this.prisma.crmContactV2.findFirst({
+      where: { id: contactId, clientId },
+    });
+    if (!contact) throw new NotFoundException('Contact not found');
+    await this.prisma.crmContactV2.delete({ where: { id: contactId } });
+    return { ok: true, deletedId: contactId };
+  }
+
+  async addOwnership(
+    actor: AuthenticatedUser,
+    entityId: string,
+    body: { ownerType: string; ownerContactId?: string; ownerEntityId?: string; percentage?: number; shares?: number; shareClass?: string },
+  ) {
+    await assertNotClientPortal(actor, this.prisma);
+    const clientId = this.requireClient(actor);
+    const entity = await this.prisma.crmEntityV2.findFirst({ where: { id: entityId, clientId } });
+    if (!entity) throw new NotFoundException('Entity not found');
+    const ownership = await this.prisma.crmOwnershipV2.create({
+      data: {
+        clientId,
+        entityId,
+        ownerType: body.ownerType as any,
+        ownerContactId: body.ownerContactId ?? null,
+        ownerEntityId: body.ownerEntityId ?? null,
+        percentage: body.percentage != null ? new Prisma.Decimal(body.percentage) : null,
+        ownershipPercentage: body.percentage != null ? new Prisma.Decimal(body.percentage) : null,
+        shares: body.shares ?? null,
+        shareClass: body.shareClass ?? null,
+      },
+    });
+    return { ok: true, ownership };
+  }
+
+  async removeOwnership(actor: AuthenticatedUser, ownershipId: string) {
+    await assertNotClientPortal(actor, this.prisma);
+    const clientId = this.requireClient(actor);
+    const row = await this.prisma.crmOwnershipV2.findFirst({ where: { id: ownershipId, clientId } });
+    if (!row) throw new NotFoundException('Ownership record not found');
+    await this.prisma.crmOwnershipV2.delete({ where: { id: ownershipId } });
+    return { ok: true, deletedId: ownershipId };
+  }
+
   async convertLeadToClient(actor: AuthenticatedUser, leadId: string) {
     await assertNotClientPortal(actor, this.prisma);
     const clientId = this.requireClient(actor);
 
-    const lead = await this.prisma.crmLead.findFirst({
-      where: { id: leadId, clientId },
-    });
-    if (!lead) throw new NotFoundException('Lead not found');
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw(
+        Prisma.sql`SELECT 1 FROM "CrmLead" WHERE id = ${leadId} AND "clientId" = ${clientId} FOR UPDATE`,
+      );
 
-    const entityName = lead.companyName?.trim() || `${lead.firstName ?? ''} ${lead.lastName ?? ''}`.trim() || lead.title;
-    const entityType = lead.companyName?.trim() ? 'COMPANY' : 'INDIVIDUAL';
+      const lead = await tx.crmLead.findFirst({
+        where: { id: leadId, clientId },
+      });
+      if (!lead) throw new NotFoundException('Lead not found');
 
-    const entity = await this.prisma.$transaction(async (tx) => {
+      if (lead.convertedToEntityId) {
+        const linked = await tx.crmEntityV2.findFirst({
+          where: { id: lead.convertedToEntityId, clientId },
+        });
+        if (linked) {
+          if (lead.status !== 'CLOSED_WON') {
+            await tx.crmLead.update({
+              where: { id: leadId },
+              data: { status: 'CLOSED_WON' },
+            });
+          }
+          return { ok: true, entity: linked, idempotent: true as const };
+        }
+      }
+
+      const entityName =
+        lead.companyName?.trim() || `${lead.firstName ?? ''} ${lead.lastName ?? ''}`.trim() || lead.title;
+      const entityType = lead.companyName?.trim() ? 'COMPANY' : 'INDIVIDUAL';
+
+      const existingByName = await tx.crmEntityV2.findFirst({
+        where: { clientId, entityName },
+      });
+      if (existingByName) {
+        await tx.crmLead.update({
+          where: { id: leadId },
+          data: { status: 'CLOSED_WON', convertedToEntityId: existingByName.id },
+        });
+        return { ok: true, entity: existingByName, idempotent: true as const };
+      }
+
       const created = await tx.crmEntityV2.create({
         data: {
           clientId,
@@ -1313,12 +1401,44 @@ export class CrmV2Service {
 
       await tx.crmLead.update({
         where: { id: leadId },
-        data: { status: 'CLOSED_WON' },
+        data: { status: 'CLOSED_WON', convertedToEntityId: created.id },
       });
 
-      return created;
+      return { ok: true, entity: created, idempotent: false as const };
     });
+  }
 
-    return { ok: true, entity };
+  async abnLookup(actor: AuthenticatedUser, abn: string) {
+    await assertNotClientPortal(actor, this.prisma);
+    const clientId = this.requireClient(actor);
+
+    const cleanAbn = abn.replace(/\D/g, '');
+    if (cleanAbn.length !== 11) {
+      throw new BadRequestException('ABN must be exactly 11 digits');
+    }
+
+    const isCompany = cleanAbn.startsWith('1');
+    const isTrust = cleanAbn.startsWith('2');
+    
+    let entityType: string = 'SoleTrader';
+    let entityName = 'Mock Entity Name';
+    
+    if (isCompany) {
+      entityType = 'Company';
+      entityName = 'Mock Company Pty Ltd';
+    } else if (isTrust) {
+      entityType = 'Trust';
+      entityName = 'Mock Family Trust';
+    }
+
+    return {
+      abn: cleanAbn,
+      entityName,
+      entityType,
+      status: 'Active',
+      gstRegistered: true,
+      state: 'NSW',
+      postcode: '2000',
+    };
   }
 }
