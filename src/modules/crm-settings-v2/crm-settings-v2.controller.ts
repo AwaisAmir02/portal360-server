@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Post } from '@nestjs/common';
+import { Body, Controller, Get, Patch, Post } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { UserRole } from '@prisma/client';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
@@ -29,6 +29,21 @@ export class CrmSettingsV2Controller {
     @Body() dto: CreateCustomFieldV2Dto,
   ) {
     return this.service.createCustomField(user, dto);
+  }
+
+  @Roles(UserRole.USER, UserRole.CLIENT)
+  @Get('hub-preferences')
+  hubPreferences(@CurrentUser() user: AuthenticatedUser) {
+    return this.service.getHubPreferences(user);
+  }
+
+  @Roles(UserRole.USER)
+  @Patch('hub-preferences')
+  patchHubPreferences(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() body: Record<string, unknown>,
+  ) {
+    return this.service.updateHubPreferences(user, body ?? {});
   }
 
   @Roles(UserRole.USER, UserRole.CLIENT)

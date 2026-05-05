@@ -129,7 +129,7 @@ export class AiAssistantToolsService {
           },
           select: { entityId: true },
         });
-        if (!contact) {
+        if (!contact?.entityId) {
           return { id: '__none__' };
         }
         return { id: contact.entityId };
@@ -150,7 +150,7 @@ export class AiAssistantToolsService {
           where: { clientId, hasPortalAccess: true, email: actor.email },
           select: { entityId: true },
         });
-        if (primaryContact?.entityId !== entityId) {
+        if (!primaryContact?.entityId || primaryContact.entityId !== entityId) {
           throw new ForbiddenException('Not allowed to access this record');
         }
       }
