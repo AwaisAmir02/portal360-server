@@ -10,6 +10,8 @@ type Mapping = { csvColumn: string; systemField: string };
 type Row = Record<string, string>;
 
 const n = (v: string | undefined): string | undefined => v?.trim() || undefined;
+// Truncate to safe DB length
+const s = (v: string | undefined, max = 255): string | undefined => { const t = v?.trim(); return t ? t.slice(0, max) : undefined; };
 
 // ─── Field definitions for each resource ───────────────────────────────────
 
@@ -100,17 +102,28 @@ export class ImportService {
 
   // ─── Parse CSV ────────────────────────────────────────────────────────────
 
+  private detectDelimiter(firstLine: string): string {
+    const counts: Record<string, number> = { ',': 0, '\t': 0, ';': 0, '|': 0 };
+    for (const ch of firstLine) if (ch in counts) counts[ch]++;
+    return Object.entries(counts).sort((a, b) => b[1] - a[1])[0][0];
+  }
+
   parseCsv(csvContent: string): { headers: string[]; rows: Row[] } {
     let text = csvContent;
     if (/^[A-Za-z0-9+/]+=*$/.test(csvContent.trim().replace(/\n/g, ''))) {
       try { text = Buffer.from(csvContent, 'base64').toString('utf-8'); } catch { /* not base64 */ }
     }
+    // Remove BOM if present
+    text = text.replace(/^﻿/, '');
+    const firstLine = text.split('\n')[0] ?? '';
+    const delimiter = this.detectDelimiter(firstLine);
     try {
       const records = parse(text, {
         columns: true,
         skip_empty_lines: true,
         trim: true,
         relax_column_count: true,
+        delimiter,
       }) as Row[];
       if (!records.length) return { headers: [], rows: [] };
       return { headers: Object.keys(records[0]), rows: records };
@@ -219,24 +232,29 @@ Rules:
     for (const [i, row] of rows.entries()) {
       const entityName = row.entityName?.trim();
       if (!entityName) { results.skipped++; continue; }
+      // Guard: if entityName is suspiciously long, the CSV delimiter was wrong
+      if (entityName.length > 200) {
+        results.errors.push(`Row ${i + 2}: Entity name is too long (${entityName.length} chars) — check your CSV delimiter.`);
+        continue;
+      }
       try {
         const entityType = VALID_TYPES.includes(row.entityType?.toUpperCase()) ? row.entityType.toUpperCase() : 'COMPANY';
         const data: Record<string, unknown> = {
           clientId: user.clientId!,
           createdById: user.userId,
-          entityName,
+          entityName: s(entityName, 200),
           entityType,
-          tradingName: n(row.tradingName),
-          email: n(row.email),
-          phone: n(row.phone),
-          abn: n(row.abn),
-          acn: n(row.acn),
-          tfn: n(row.tfn),
-          street: n(row.street),
-          suburb: n(row.suburb),
-          state: n(row.state),
-          postcode: n(row.postcode),
-          country: n(row.country) ?? 'Australia',
+          tradingName: s(row.tradingName),
+          email: s(row.email, 320),
+          phone: s(row.phone, 50),
+          abn: s(row.abn, 20),
+          acn: s(row.acn, 20),
+          tfn: s(row.tfn, 20),
+          street: s(row.street),
+          suburb: s(row.suburb, 100),
+          state: s(row.state, 50),
+          postcode: s(row.postcode, 20),
+          country: s(row.country, 100) ?? 'Australia',
           status: row.status?.toUpperCase() === 'INACTIVE' ? 'INACTIVE' : 'ACTIVE',
         };
         // Only include migration-added fields when they have a value (avoids column-not-found if migration not yet applied)
