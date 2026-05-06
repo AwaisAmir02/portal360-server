@@ -339,6 +339,19 @@ export class CrmV2Service {
       throw new BadRequestException('Individual entities may only have one linked contact');
     }
 
+    const parentIdRaw = dto.entity.parentEntityId?.trim();
+    if (parentIdRaw) {
+      const parentOk = await this.prisma.crmEntityV2.findFirst({
+        where: { id: parentIdRaw, clientId },
+        select: { id: true },
+      });
+      if (!parentOk) {
+        throw new BadRequestException(
+          'Parent entity not found or does not belong to this workspace',
+        );
+      }
+    }
+
     let contactsPayload = dto.contacts;
     if (resolvedEntityKind === 'INDIVIDUAL' && dto.contacts.length === 0) {
       const parts = dto.entity.entityName.trim().split(/\s+/).filter(Boolean);
@@ -447,7 +460,7 @@ export class CrmV2Service {
             dto.entity.paidUpValue !== undefined
               ? new Prisma.Decimal(dto.entity.paidUpValue)
               : new Prisma.Decimal(1),
-          parentEntityId: dto.entity.parentEntityId,
+          parentEntityId: parentIdRaw || undefined,
           tenantId: clientId,
         },
       });
