@@ -243,6 +243,7 @@ model Client {
   emailDrafts               EmailDraft[]
   emailTemplates            EmailTemplate[]
   emailRules                EmailRule[]
+  billingItems              BillingItem[]
   createdAt                 DateTime                     @default(now())
   updatedAt                 DateTime                     @updatedAt
 }
@@ -324,24 +325,24 @@ model User {
   emailTemplatesCreated      EmailTemplate[]             @relation("EmailTemplateCreator")
 
   /// MFA settings
-  mfaEnabled                 Boolean                     @default(false)
+  mfaEnabled               Boolean               @default(false)
   /// "email" | "sms" | null
-  mfaMethod                  String?
+  mfaMethod                String?
   /// Phone number used for SMS MFA
-  mfaPhone                   String?
+  mfaPhone                 String?
   /// Independent email MFA flag
-  mfaEmailEnabled            Boolean                     @default(false)
+  mfaEmailEnabled          Boolean               @default(false)
   /// Independent SMS MFA flag
-  mfaSmsEnabled              Boolean                     @default(false)
+  mfaSmsEnabled            Boolean               @default(false)
   /// Independent TOTP (Google Authenticator) MFA flag
-  mfaTotpEnabled             Boolean                     @default(false)
+  mfaTotpEnabled           Boolean               @default(false)
   /// Passkeys registered by this user
-  passkeys                   Passkey[]
-  emailRulesCreated          EmailRule[]                 @relation("EmailRuleCreator")
-  sharedMailboxesCreated     SharedMailbox[]             @relation("SharedMailboxCreator")
-  sharedMailboxMemberships   SharedMailboxMember[]       @relation("SharedMailboxMembership")
-  createdAt                  DateTime                    @default(now())
-  updatedAt                  DateTime                    @updatedAt
+  passkeys                 Passkey[]
+  emailRulesCreated        EmailRule[]           @relation("EmailRuleCreator")
+  sharedMailboxesCreated   SharedMailbox[]       @relation("SharedMailboxCreator")
+  sharedMailboxMemberships SharedMailboxMember[] @relation("SharedMailboxMembership")
+  createdAt                DateTime              @default(now())
+  updatedAt                DateTime              @updatedAt
 
   @@index([clientId])
   @@index([email])
@@ -699,21 +700,21 @@ model CrmCustomFieldValue {
 
 /// Shared workspace folder (communication center — legacy “folder share”).
 model CommunicationFolder {
-  id          String                      @id @default(cuid())
-  clientId    String
-  client      Client                      @relation(fields: [clientId], references: [id], onDelete: Cascade)
-  crmEntityId String?
-  crmEntity   CrmEntityV2?                @relation(fields: [crmEntityId], references: [id], onDelete: SetNull)
-  name        String
-  description String?
-  createdById String
-  creator     User                        @relation("FolderCreator", fields: [createdById], references: [id], onDelete: Cascade)
-  isActive    Boolean                     @default(true)
-  isSystemLocked Boolean                  @default(false)
-  members     CommunicationFolderMember[]
-  files       CommunicationFile[]
-  createdAt   DateTime                    @default(now())
-  updatedAt   DateTime                    @updatedAt
+  id             String                      @id @default(cuid())
+  clientId       String
+  client         Client                      @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  crmEntityId    String?
+  crmEntity      CrmEntityV2?                @relation(fields: [crmEntityId], references: [id], onDelete: SetNull)
+  name           String
+  description    String?
+  createdById    String
+  creator        User                        @relation("FolderCreator", fields: [createdById], references: [id], onDelete: Cascade)
+  isActive       Boolean                     @default(true)
+  isSystemLocked Boolean                     @default(false)
+  members        CommunicationFolderMember[]
+  files          CommunicationFile[]
+  createdAt      DateTime                    @default(now())
+  updatedAt      DateTime                    @updatedAt
 
   @@index([clientId])
   @@index([clientId, crmEntityId])
@@ -794,21 +795,21 @@ model TwoFactorSecret {
 
 /// WebAuthn / Passkey credential stored per user
 model Passkey {
-  id                   String   @id @default(cuid())
-  userId               String
-  user                 User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id           String    @id @default(cuid())
+  userId       String
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   /// Base64URL-encoded credential ID from WebAuthn
-  credentialId         String   @unique
+  credentialId String    @unique
   /// CBOR-encoded public key (base64url)
-  publicKey            String
+  publicKey    String
   /// Signature counter — incremented on each use
-  counter              BigInt   @default(0)
+  counter      BigInt    @default(0)
   /// Friendly name set by user
-  name                 String   @default("My Passkey")
+  name         String    @default("My Passkey")
   /// Authenticator transports (json array: ["internal","hybrid",…])
-  transports           Json?
-  createdAt            DateTime @default(now())
-  lastUsedAt           DateTime?
+  transports   Json?
+  createdAt    DateTime  @default(now())
+  lastUsedAt   DateTime?
 
   @@index([userId])
 }
@@ -847,36 +848,36 @@ model Worksheet {
 }
 
 model Task {
-  id                 String          @id @default(cuid())
+  id                 String            @id @default(cuid())
   title              String
   description        String?
-  status             TaskStatus      @default(TODO)
-  priority           TaskPriority    @default(MEDIUM)
+  status             TaskStatus        @default(TODO)
+  priority           TaskPriority      @default(MEDIUM)
   dueDate            DateTime?
   startDate          DateTime?
   endDate            DateTime?
   assignedTo         String?
   assignedBy         String?
-  assignee           User?           @relation("TaskAssignee", fields: [assignedTo], references: [id], onDelete: SetNull)
+  assignee           User?             @relation("TaskAssignee", fields: [assignedTo], references: [id], onDelete: SetNull)
   assignees          TaskAssignee[]
   worksheetId        String
-  worksheet          Worksheet       @relation(fields: [worksheetId], references: [id], onDelete: Cascade)
+  worksheet          Worksheet         @relation(fields: [worksheetId], references: [id], onDelete: Cascade)
   createdBy          String
-  creator            User            @relation("TaskCreator", fields: [createdBy], references: [id], onDelete: Cascade)
+  creator            User              @relation("TaskCreator", fields: [createdBy], references: [id], onDelete: Cascade)
   clientId           String
-  client             Client          @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  client             Client            @relation(fields: [clientId], references: [id], onDelete: Cascade)
   internalApproval   Boolean?
   clientApproval     Boolean?
-  timeTrackedSeconds Int             @default(0)
+  timeTrackedSeconds Int               @default(0)
   timerStartedAt     DateTime?
   timerStartedBy     String?
-  isBlocked          Boolean         @default(false)
+  isBlocked          Boolean           @default(false)
   /// Tax / lodgement style task (legacy `isLodgement`).
-  isLodgement        Boolean         @default(false)
+  isLodgement        Boolean           @default(false)
   /// When true, `recurrenceRule` may include `frequency`, `remaining`, `lastRecurredAt` (see `RecurringTasksJob`).
-  isRecurring        Boolean         @default(false)
+  isRecurring        Boolean           @default(false)
   recurrenceRule     Json?
-  isDeleted          Boolean         @default(false)
+  isDeleted          Boolean           @default(false)
   deletedAt          DateTime?
   deletedBy          String?
   subtasks           TaskSubtask[]
@@ -885,12 +886,16 @@ model Task {
   checklistItems     ChecklistItem[]
   logs               TaskLog[]
   timeEntries        TaskTimeEntry[]
-  createdAt          DateTime        @default(now())
-  updatedAt          DateTime        @updatedAt
+  billingMode        String?           @default("time")
+  billingRate        Decimal?          @db.Decimal(10, 2)
+  taskBillingItems   TaskBillingItem[]
+  createdAt          DateTime          @default(now())
+  updatedAt          DateTime          @updatedAt
 
   @@index([clientId, status])
   @@index([worksheetId])
   @@index([assignedTo])
+  @@index([billingMode])
 }
 
 model TaskAssignee {
@@ -1822,4 +1827,47 @@ model EmailRule {
   updatedAt   DateTime @updatedAt
 
   @@index([clientId, isActive, priority])
+}
+
+/// Billing items for value/item based billing
+model BillingItem {
+  id               String            @id @default(cuid())
+  clientId         String
+  client           Client            @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  name             String
+  description      String?
+  unitPrice        Decimal           @db.Decimal(10, 2)
+  accountCode      String?
+  taxType          String?           @default("OUTPUT")
+  isActive         Boolean           @default(true)
+  taskBillingItems TaskBillingItem[]
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+
+  @@index([clientId])
+  @@index([clientId, isActive])
+}
+
+/// Junction table for tasks and billing items (many-to-many)
+model TaskBillingItem {
+  id            String      @id @default(cuid())
+  taskId        String
+  task          Task        @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  billingItemId String
+  billingItem   BillingItem @relation(fields: [billingItemId], references: [id], onDelete: Cascade)
+  quantity      Int         @default(1)
+  unitPrice     Decimal     @db.Decimal(10, 2)
+  discount      Decimal     @default(0) @db.Decimal(10, 2)
+  subtotal      Decimal     @db.Decimal(10, 2)
+  tax           Decimal     @default(0) @db.Decimal(10, 2)
+  total         Decimal     @db.Decimal(10, 2)
+  description   String?
+  accountCode   String?
+  taxType       String?
+  isBilled      Boolean     @default(false)
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+
+  @@index([taskId])
+  @@index([billingItemId])
 }

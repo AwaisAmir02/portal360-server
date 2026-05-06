@@ -26,10 +26,16 @@ export class StorageController {
   ) {
     const file = await this.storage.openAsset(assetId, token);
     const contentType = file.mimeType?.trim() || 'application/octet-stream';
-    const dispositionType =
-      download === '1' || !contentType.startsWith('image/')
-        ? 'attachment'
-        : 'inline';
+
+    // Viewable inline types — browser can render these natively
+    const isViewable =
+      contentType.startsWith('image/') ||
+      contentType === 'application/pdf' ||
+      contentType.startsWith('text/') ||
+      contentType === 'application/json';
+
+    // Force download only when ?download=1 is explicitly passed
+    const dispositionType = download === '1' ? 'attachment' : isViewable ? 'inline' : 'attachment';
 
     res.setHeader('Content-Type', contentType);
     res.setHeader('Content-Length', String(file.buffer.length));
