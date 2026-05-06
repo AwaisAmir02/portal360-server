@@ -305,6 +305,8 @@ model Client {
   verifimeConnection        VerifimeConnection?
   verifimeOrders            VerifimeOrder[]
   verifimeSuggestions       VerifimeSuggestion[]
+  emailRuleExecutionLogs    EmailRuleExecutionLog[]
+  /// Tenant-wide CRM UI preferences (lead stage order/labels, column visibility, etc.).
   crmHubPreferences         Json?
   billingItems              BillingItem[]
   createdAt                 DateTime                     @default(now())
@@ -1977,6 +1979,58 @@ enum EmailMessageStatus {
   CLOSED
 }
 
+/// Email rule condition field — what to match against
+enum EmailRuleConditionField {
+  FROM
+  TO
+  CC
+  BCC
+  SUBJECT
+  BODY
+  FROM_DOMAIN
+  RECIPIENT_COUNT
+  HAS_ATTACHMENTS
+  SENDER_IN_CONTACTS
+}
+
+/// Email rule condition operator — how to match
+enum EmailRuleConditionOperator {
+  EQUALS
+  CONTAINS
+  NOT_CONTAINS
+  STARTS_WITH
+  ENDS_WITH
+  MATCHES_REGEX
+  GREATER_THAN
+  LESS_THAN
+}
+
+/// Email rule action type — what to do when rule matches
+enum EmailRuleActionType {
+  TAG
+  MOVE_TO_FOLDER
+  MARK_AS_READ
+  MARK_AS_UNREAD
+  STAR
+  FLAG
+  ASSIGN_TO_USER
+  DELETE
+  SKIP_INBOX
+  AUTO_REPLY
+  FORWARD_TO
+  CREATE_TASK
+  LINK_TO_CRM
+  APPLY_LABEL
+}
+
+/// Email rule execution status
+enum EmailRuleExecutionStatus {
+  PENDING
+  COMPLETED
+  FAILED
+  SKIPPED
+}
+
 /// Per-user email account (supports multi-account per user, multi-provider).
 /// Separate from org-level IntegrationConnection — each team member can connect their own.
 model EmailAccount {
@@ -2242,24 +2296,46 @@ model EmailTemplate {
   @@index([clientId, isShared])
 }
 
-/// Auto-tagging / routing rule for incoming emails.
 model EmailRule {
-  id          String   @id @default(cuid())
-  clientId    String
-  client      Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
-  name        String
-  isActive    Boolean  @default(true)
-  /// Conditions: [{field: 'from'|'subject'|'body', op: 'contains'|'equals', value: '...'}]
-  conditions  Json
-  /// Actions: [{type: 'tag'|'assign'|'move'|'mark_read', value: '...'}]
-  actions     Json
-  priority    Int      @default(0)
-  createdById String
-  createdBy   User     @relation("EmailRuleCreator", fields: [createdById], references: [id], onDelete: Cascade)
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  id           String                    @id @default(cuid())
+  clientId     String
+  client       Client                    @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  name         String
+  description  String?
+  isActive     Boolean                   @default(true)
+  stopIfMatch  Boolean                   @default(false)
+  conditions   Json 
+  actions      Json
+  priority     Int                       @default(0)
+  createdById  String
+  createdBy    User                      @relation("EmailRuleCreator", fields: [createdById], references: [id], onDelete: Cascade)
+  executionLog EmailRuleExecutionLog[]
+  createdAt    DateTime                  @default(now())
+  updatedAt    DateTime                  @updatedAt
 
   @@index([clientId, isActive, priority])
+  @@index([clientId, createdAt])
+}
+
+/// One row per rule-message evaluation (not per action).
+model EmailRuleExecutionLog {
+  id              String                   @id @default(cuid())
+  clientId        String
+  client          Client                   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  ruleId          String
+  rule            EmailRule                @relation(fields: [ruleId], references: [id], onDelete: Cascade)
+  messageId       String?
+  isDryRun        Boolean                  @default(false)
+  status          EmailRuleExecutionStatus @default(PENDING)
+  conditionsMatched Boolean               @default(false)
+  actionsExecuted Json?
+  errorMessage    String?
+  emailContext    Json?
+  executedAt      DateTime                 @default(now())
+
+  @@index([clientId, ruleId, executedAt])
+  @@index([clientId, messageId])
+  @@index([clientId, status])
 }
 
 enum VerifimeStripePaymentStatus {

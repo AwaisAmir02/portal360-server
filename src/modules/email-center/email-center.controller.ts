@@ -5,6 +5,7 @@ import {
   Delete,
   Get,
   Param,
+  ParseIntPipe,
   Patch,
   Post,
   Query,
@@ -31,7 +32,7 @@ import { IntegrationOAuthStateService } from '../integrations/integration-oauth-
 import { ConfigService } from '@nestjs/config';
 import { handleEmailOAuthBrowserCallback } from '../integrations/email/email-oauth-callback.handler';
 import { CreateEmailAccountDto } from './dto/create-email-account.dto';
-import { CreateEmailRuleDto, UpdateEmailRuleDto } from './dto/create-email-rule.dto';
+import { CreateEmailRuleDto, UpdateEmailRuleDto, TestEmailRuleDto } from './dto/create-email-rule.dto';
 import { CreateEmailSignatureDto } from './dto/create-email-signature.dto';
 import { CreateEmailTagDto, UpdateEmailTagDto } from './dto/create-email-tag.dto';
 import {
@@ -64,14 +65,14 @@ export class EmailCenterController {
     private readonly sharedMailboxService: SharedMailboxesService,
     private readonly templatesService: EmailTemplatesService,
     private readonly syncService: EmailSyncService,
-    private readonly rulesService: EmailRulesService,
+    private readonly emailRulesService: EmailRulesService,
     private readonly gmailOAuth: GmailOAuthService,
     private readonly outlookOAuth: OutlookOAuthService,
     private readonly gmailService: GmailIntegrationService,
     private readonly outlookService: OutlookIntegrationService,
     private readonly oauthState: IntegrationOAuthStateService,
     private readonly config: ConfigService,
-  ) {}
+  ) { }
 
   private buildOAuthEmailSettings(query: Record<string, string | undefined>) {
     const syncTimeframe = query.syncTimeframe?.trim() || EmailSyncTimeframe.LAST_12_MONTHS;
@@ -465,44 +466,98 @@ export class EmailCenterController {
   }
 
   // ── Rules ──────────────────────────────────────────────────────────────────
-
+  // 1. List all rules
   @Roles(UserRole.USER)
-  @Get('rules')
+  @Get('email-rules/rules')
   @ApiOperation({ summary: 'List email automation rules' })
   listRules(@CurrentUser() actor: AuthenticatedUser) {
-    return this.rulesService.list(actor);
+    return this.emailRulesService.list(actor);
   }
 
+  // 2. Create a new rule
   @Roles(UserRole.USER)
-  @Post('rules')
+  @Post('email-rules/rules')
   @ApiOperation({ summary: 'Create automation rule' })
   createRule(
     @CurrentUser() actor: AuthenticatedUser,
     @Body() dto: CreateEmailRuleDto,
   ) {
-    return this.rulesService.create(actor, dto);
+    return this.emailRulesService.create(actor, dto);
   }
 
+  // 3. Update an existing rule
   @Roles(UserRole.USER)
-  @Patch('rules/:id')
+  @Patch('email-rules/rules/:id')
   @ApiOperation({ summary: 'Update automation rule' })
   updateRule(
     @CurrentUser() actor: AuthenticatedUser,
     @Param('id') id: string,
     @Body() dto: UpdateEmailRuleDto,
   ) {
-    return this.rulesService.update(actor, id, dto);
+    return this.emailRulesService.update(actor, id, dto);
   }
 
+  // 4. Delete a rule
   @Roles(UserRole.USER)
-  @Delete('rules/:id')
+  @Delete('email-rules/rules/:id')
   @ApiOperation({ summary: 'Delete automation rule' })
   deleteRule(
     @CurrentUser() actor: AuthenticatedUser,
     @Param('id') id: string,
   ) {
-    return this.rulesService.delete(actor, id);
+    return this.emailRulesService.delete(actor, id);
   }
+
+  // 5. Test a rule with sample data (Dry-Run)
+  // Iska fayda ye hy kay user rule save karny say pehly check kar sakay ga
+  @Roles(UserRole.USER)
+  @Post('email-rules/rules/:id/test')
+  @ApiOperation({ summary: 'Test a rule with sample email data (dry-run)' })
+  testRule(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() dto: TestEmailRuleDto,
+  ) {
+    // Hum service mein isay isDryRun: true kay sath pass karain gay
+    return this.emailRulesService.testRule(actor, id, dto);
+  }
+
+  // 6. Get execution history for a SPECIFIC rule
+  @Roles(UserRole.USER)
+  @Get('email-rules/rules/:id/execution-history')
+  @ApiOperation({ summary: 'Get execution history for a rule' })
+  getRuleExecutionHistory(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('id') id: string,
+    @Query('limit', new ParseIntPipe({ optional: true })) limit?: number,
+  ) {
+    return this.emailRulesService.getExecutionHistory(actor, {
+      ruleId: id,
+      limit: limit || 100,
+    });
+  }
+
+  // 7. Get history for a SPECIFIC email message
+  @Roles(UserRole.USER)
+  @Get('email-rules/execution-history/message/:messageId')
+  @ApiOperation({ summary: 'Get all rule executions for a message' })
+  getMessageExecutionHistory(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('messageId') messageId: string,
+    @Query('limit', new ParseIntPipe({ optional: true })) limit?: number,
+  ) {
+    return this.emailRulesService.getExecutionHistory(actor, {
+      messageId,
+      limit: limit || 100,
+    });
+  }
+
+
+  
+
+
+  // ── Rules ──────────────────────────────────────────────────────────────────
+
 
   // ── Webhooks ───────────────────────────────────────────────────────────────
 
