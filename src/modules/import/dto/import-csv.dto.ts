@@ -1,4 +1,5 @@
-import { IsArray, IsEnum, IsObject, IsOptional, IsString } from 'class-validator';
+import { Type } from 'class-transformer';
+import { IsArray, IsEnum, IsOptional, IsString, ValidateNested } from 'class-validator';
 
 export enum ImportResourceType {
   CrmEntities = 'crm_entities',
@@ -17,17 +18,16 @@ export class ImportExecuteDto {
   @IsEnum(ImportResourceType)
   resourceType!: ImportResourceType;
 
-  /** Base64-encoded CSV content OR raw text */
   @IsString()
   csvContent!: string;
 
   @IsArray()
-  @IsObject({ each: true })
-  mappings!: { csvColumn: string; systemField: string }[];
+  @ValidateNested({ each: true })
+  @Type(() => ColumnMapping)
+  mappings!: ColumnMapping[];
 
   @IsOptional()
   @IsString()
-  /** For crm_contacts: link to an existing entity */
   entityId?: string;
 }
 
