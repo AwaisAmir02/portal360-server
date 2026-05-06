@@ -1,0 +1,5 @@
+-- RenameIndex
+ALTER INDEX "ExternalContactMapping_clientId_provider_resourceType_externalI" RENAME TO "ExternalContactMapping_clientId_provider_resourceType_exter_key";
+
+-- RenameIndex
+ALTER INDEX "SyncedExternalRecord_clientId_provider_resourceType_externalId_" RENAME TO "SyncedExternalRecord_clientId_provider_resourceType_externa_key";

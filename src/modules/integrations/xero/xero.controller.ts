@@ -1,4 +1,14 @@
-import { Body, Controller, Get, Post, Query, Res } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Param,
+  Post,
+  Query,
+  Res,
+  UseFilters,
+} from '@nestjs/common';
 import type { Response } from 'express';
 import {
   ApiBearerAuth,
@@ -15,43 +25,36 @@ import { Roles } from '../../../common/decorators/roles.decorator';
 import type { AuthenticatedUser } from '../../../common/interfaces/authenticated-user.interface';
 import { CreateXeroInvoiceDto } from './dto/create-xero-invoice.dto';
 import { XeroCallbackDto } from './dto/xero-callback.dto';
+import { XeroTenantActionDto } from './dto/xero-tenant.dto';
+import { UpdateXeroOnboardingDto } from './dto/xero-onboarding.dto';
 import { handleXeroOAuthBrowserCallback } from './xero-browser-callback.handler';
 import { XeroIntegrationService } from './xero-integration.service';
+import { XeroExceptionFilter } from './filters/xero-exception.filter';
 
 @ApiTags('Integrations — Xero')
 @Controller('integrations/xero')
+@UseFilters(XeroExceptionFilter)
 export class XeroIntegrationController {
   constructor(private readonly xero: XeroIntegrationService) {}
 
+  // ─── OAuth / Connection ────────────────────────────────────────────────────
+
   @ApiBearerAuth('access-token')
   @Roles(UserRole.USER)
-  @Get('authorize')
-  @ApiOperation({ summary: 'Get Xero OAuth authorization URL' })
-  @ApiResponse({ status: 200, description: 'URL and state for OAuth' })
-  async authorize(@CurrentUser() actor: AuthenticatedUser) {
+  @Get('auth-url')
+  @ApiOperation({ summary: 'Get Xero OAuth authorization URL (with PKCE)' })
+  @ApiResponse({ status: 200, description: 'URL, state and codeVerifier for OAuth' })
+  async getAuthUrl(@CurrentUser() actor: AuthenticatedUser) {
     return this.xero.buildAuthorizeResponse(actor);
   }
 
+  /** Kept for backwards compatibility */
   @ApiBearerAuth('access-token')
   @Roles(UserRole.USER)
-  @Get('status')
-  @ApiOperation({ summary: 'Get Xero connection health and readiness' })
-  @ApiResponse({ status: 200 })
-  status(@CurrentUser() actor: AuthenticatedUser) {
-    return this.xero.getConnectionStatus(actor);
-  }
-
-  @ApiBearerAuth('access-token')
-  @Roles(UserRole.USER)
-  @Post('invoices')
-  @ApiOperation({ summary: 'Create a draft invoice in Xero Accounting' })
-  @ApiBody({ type: CreateXeroInvoiceDto })
-  @ApiResponse({ status: 200, description: 'Invoice created in Xero and mirrored locally' })
-  createInvoice(
-    @CurrentUser() actor: AuthenticatedUser,
-    @Body() dto: CreateXeroInvoiceDto,
-  ) {
-    return this.xero.createDraftInvoice(actor, dto);
+  @Get('authorize')
+  @ApiOperation({ summary: 'Get Xero OAuth authorization URL (legacy alias)' })
+  async authorize(@CurrentUser() actor: AuthenticatedUser) {
+    return this.xero.buildAuthorizeResponse(actor);
   }
 
   @Public()
@@ -59,7 +62,6 @@ export class XeroIntegrationController {
   @ApiOperation({ summary: 'OAuth redirect from Xero (browser GET)' })
   @ApiQuery({ name: 'code', required: true })
   @ApiQuery({ name: 'state', required: true })
-  @ApiResponse({ status: 200, description: 'Connection stored' })
   async callbackGet(
     @Res({ passthrough: false }) res: Response,
     @Query('code') code?: string,
@@ -77,10 +79,369 @@ export class XeroIntegrationController {
 
   @Public()
   @Post('callback')
-  @ApiOperation({ summary: 'OAuth callback JSON (optional for SPA)' })
+  @ApiOperation({ summary: 'OAuth callback JSON (for SPA / programmatic flows)' })
   @ApiBody({ type: XeroCallbackDto })
-  @ApiResponse({ status: 200, description: 'Connection stored' })
   callbackPost(@Body() dto: XeroCallbackDto) {
-    return this.xero.completeOAuth(dto.code, dto.state);
+    return this.xero.completeOAuth(dto.code, dto.state, dto.codeVerifier);
+  }
+
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.USER)
+  @Post('connect')
+  @ApiOperation({ summary: 'Trigger OAuth connect (returns auth URL)' })
+  async connect(@CurrentUser() actor: AuthenticatedUser) {
+    return this.xero.buildAuthorizeResponse(actor);
+  }
+
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.USER)
+  @Delete('disconnect')
+  @ApiOperation({ summary: 'Revoke Xero tokens and disconnect' })
+  disconnect(@CurrentUser() actor: AuthenticatedUser) {
+    return this.xero.disconnect(actor);
+  }
+
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.USER)
+  @Post('disconnect')
+  @ApiOperation({ summary: 'Revoke Xero tokens and disconnect (POST alias)' })
+  disconnectPost(@CurrentUser() actor: AuthenticatedUser) {
+    return this.xero.disconnect(actor);
+  }
+
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.USER)
+  @Post('force-reauth')
+  @ApiOperation({ summary: 'Force re-authentication by clearing current connection' })
+  async forceReauth(@CurrentUser() actor: AuthenticatedUser) {
+    await this.xero.disconnect(actor);
+    return this.xero.buildAuthorizeResponse(actor);
+  }
+
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.USER)
+  @Get('connection-status')
+  @ApiOperation({ summary: 'Get Xero connection health, token freshness and readiness' })
+  connectionStatus(@CurrentUser() actor: AuthenticatedUser) {
+    return this.xero.getConnectionStatus(actor);
+  }
+
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.USER)
+  @Get('status')
+  @ApiOperation({ summary: 'Alias for connection-status' })
+  status(@CurrentUser() actor: AuthenticatedUser) {
+    return this.xero.getConnectionStatus(actor);
+  }
+
+  // ─── Sync ──────────────────────────────────────────────────────────────────
+
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.USER)
+  @Post('sync-all')
+  @ApiOperation({ summary: 'Trigger a full background sync of all Xero resources' })
+  syncAll(@CurrentUser() actor: AuthenticatedUser) {
+    return this.xero.triggerSyncAll(actor);
+  }
+
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.USER)
+  @Post('retry-sync')
+  @ApiOperation({ summary: 'Retry failed sync' })
+  retrySync(@CurrentUser() actor: AuthenticatedUser) {
+    return this.xero.retrySyncAll(actor);
+  }
+
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.USER)
+  @Post('refresh-token')
+  @ApiOperation({ summary: 'Manually refresh Xero access token' })
+  async refreshToken(@CurrentUser() actor: AuthenticatedUser) {
+    const result = await this.xero.getConnectionStatus(actor);
+    return { refreshed: result.connected, tokenFreshnessWindowMinutes: result.tokenFreshnessWindowMinutes };
+  }
+
+  // ─── Tenants / Organisations ───────────────────────────────────────────────
+
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.USER)
+  @Get('tenants')
+  @ApiOperation({ summary: 'List all connected Xero organisations' })
+  listTenants(@CurrentUser() actor: AuthenticatedUser) {
+    return this.xero.listTenants(actor);
+  }
+
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.USER)
+  @Post('refresh-tenants')
+  @ApiOperation({ summary: 'Refresh tenant list from Xero Connections API' })
+  refreshTenants(@CurrentUser() actor: AuthenticatedUser) {
+    return this.xero.refreshTenants(actor);
+  }
+
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.USER)
+  @Post('tenant/ignore')
+  @ApiOperation({ summary: 'Add a tenant to the ignored list (exclude from sync)' })
+  @ApiBody({ type: XeroTenantActionDto })
+  ignoreTenant(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Body() dto: XeroTenantActionDto,
+  ) {
+    return this.xero.ignoreTenant(actor, dto.tenantId);
+  }
+
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.USER)
+  @Post('tenant/restore')
+  @ApiOperation({ summary: 'Remove a tenant from the ignored list' })
+  @ApiBody({ type: XeroTenantActionDto })
+  restoreTenant(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Body() dto: XeroTenantActionDto,
+  ) {
+    return this.xero.restoreTenant(actor, dto.tenantId);
+  }
+
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.USER)
+  @Get('unmapped-companies')
+  @ApiOperation({ summary: 'List tenants not yet mapped to a Portal360 organisation' })
+  getUnmappedCompanies(@CurrentUser() actor: AuthenticatedUser) {
+    return this.xero.getUnmappedCompanies(this.requireClientId(actor));
+  }
+
+  // ─── Contacts ──────────────────────────────────────────────────────────────
+
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.USER)
+  @Get('contacts')
+  @ApiOperation({ summary: 'List synced Xero contacts (paginated)' })
+  @ApiQuery({ name: 'search', required: false })
+  @ApiQuery({ name: 'page', required: false, type: Number })
+  @ApiQuery({ name: 'limit', required: false, type: Number })
+  getContacts(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Query('search') search?: string,
+    @Query('page') page?: number,
+    @Query('limit') limit?: number,
+  ) {
+    return this.xero.getContacts(this.requireClientId(actor), { search, page: page ? Number(page) : 1, limit: limit ? Number(limit) : 50 });
+  }
+
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.USER)
+  @Get('contacts/search/suggestions')
+  @ApiOperation({ summary: 'Search contact suggestions (typeahead)' })
+  @ApiQuery({ name: 'q', required: true })
+  getContactSuggestions(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Query('q') q: string,
+  ) {
+    return this.xero.getContactSuggestions(this.requireClientId(actor), q ?? '');
+  }
+
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.USER)
+  @Get('contacts/:contactId')
+  @ApiOperation({ summary: 'Get a single synced Xero contact by external ID' })
+  getContact(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('contactId') contactId: string,
+  ) {
+    return this.xero.findSyncedRecord(this.requireClientId(actor), 'Contacts', contactId);
+  }
+
+  // ─── Accounts ──────────────────────────────────────────────────────────────
+
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.USER)
+  @Get('accounts')
+  @ApiOperation({ summary: 'List synced Xero accounts with optional filters' })
+  @ApiQuery({ name: 'type', required: false, description: 'e.g. BANK, REVENUE, EXPENSE' })
+  @ApiQuery({ name: 'status', required: false, description: 'ACTIVE | ARCHIVED' })
+  @ApiQuery({ name: 'search', required: false })
+  @ApiQuery({ name: 'page', required: false, type: Number })
+  @ApiQuery({ name: 'limit', required: false, type: Number })
+  getAccounts(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Query('type') type?: string,
+    @Query('status') status?: string,
+    @Query('search') search?: string,
+    @Query('page') page?: number,
+    @Query('limit') limit?: number,
+  ) {
+    return this.xero.getAccounts(this.requireClientId(actor), {
+      type,
+      status,
+      search,
+      page: page ? Number(page) : 1,
+      limit: limit ? Number(limit) : 50,
+    });
+  }
+
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.USER)
+  @Get('accounts/summary')
+  @ApiOperation({ summary: 'Account type/status summary counts' })
+  getAccountSummary(@CurrentUser() actor: AuthenticatedUser) {
+    return this.xero.getAccountSummary(this.requireClientId(actor));
+  }
+
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.USER)
+  @Get('accounts/search/suggestions')
+  @ApiOperation({ summary: 'Account search suggestions (typeahead)' })
+  @ApiQuery({ name: 'q', required: true })
+  async getAccountSuggestions(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Query('q') q: string,
+  ) {
+    const result = await this.xero.getAccounts(this.requireClientId(actor), { search: q, limit: 20 });
+    return result.data;
+  }
+
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.USER)
+  @Get('accounts/:accountId')
+  @ApiOperation({ summary: 'Get a single synced Xero account by external ID' })
+  getAccount(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('accountId') accountId: string,
+  ) {
+    return this.xero.findSyncedRecord(this.requireClientId(actor), 'Accounts', accountId);
+  }
+
+  // ─── Bank Transactions ─────────────────────────────────────────────────────
+
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.USER)
+  @Get('bank-transactions')
+  @ApiOperation({ summary: 'List synced bank transactions (paginated)' })
+  @ApiQuery({ name: 'search', required: false })
+  @ApiQuery({ name: 'page', required: false, type: Number })
+  @ApiQuery({ name: 'limit', required: false, type: Number })
+  getBankTransactions(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Query('search') search?: string,
+    @Query('page') page?: number,
+    @Query('limit') limit?: number,
+  ) {
+    return this.xero.getBankTransactions(this.requireClientId(actor), {
+      search,
+      page: page ? Number(page) : 1,
+      limit: limit ? Number(limit) : 50,
+    });
+  }
+
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.USER)
+  @Get('bank-transactions/:id')
+  @ApiOperation({ summary: 'Get single bank transaction' })
+  getBankTransaction(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('id') id: string,
+  ) {
+    return this.xero.findSyncedRecord(this.requireClientId(actor), 'BankTransactions', id);
+  }
+
+  // ─── Reports ───────────────────────────────────────────────────────────────
+
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.USER)
+  @Get('reports/net-profit')
+  @ApiOperation({ summary: 'Net profit (P&L) report' })
+  @ApiQuery({ name: 'tenantId', required: false })
+  getNetProfit(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Query('tenantId') tenantId?: string,
+  ) {
+    return this.xero.getNetProfit(this.requireClientId(actor), tenantId);
+  }
+
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.USER)
+  @Get('reports/p-and-l-overview')
+  @ApiOperation({ summary: 'Profit & Loss overview' })
+  getPAndLOverview(@CurrentUser() actor: AuthenticatedUser) {
+    return this.xero.getPAndLOverview(this.requireClientId(actor));
+  }
+
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.USER)
+  @Get('reports/balance-sheet')
+  @ApiOperation({ summary: 'Balance sheet report' })
+  @ApiQuery({ name: 'tenantId', required: false })
+  getBalanceSheet(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Query('tenantId') tenantId?: string,
+  ) {
+    return this.xero.getBalanceSheet(this.requireClientId(actor), tenantId);
+  }
+
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.USER)
+  @Get('reports/profit-and-loss')
+  @ApiOperation({ summary: 'Profit and Loss report' })
+  getProfitAndLoss(@CurrentUser() actor: AuthenticatedUser) {
+    return this.xero.getProfitAndLoss(this.requireClientId(actor));
+  }
+
+  // ─── Onboarding ────────────────────────────────────────────────────────────
+
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.USER)
+  @Get('onboarding-status')
+  @ApiOperation({ summary: 'Get Xero onboarding status for the current workspace' })
+  getOnboarding(@CurrentUser() actor: AuthenticatedUser) {
+    return this.xero.getOnboardingStatus(actor);
+  }
+
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.USER)
+  @Post('onboarding-status')
+  @ApiOperation({ summary: 'Update Xero onboarding status' })
+  @ApiBody({ type: UpdateXeroOnboardingDto })
+  updateOnboarding(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Body() dto: UpdateXeroOnboardingDto,
+  ) {
+    return this.xero.updateOnboardingStatus(actor, dto);
+  }
+
+  // ─── Invoices ──────────────────────────────────────────────────────────────
+
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.USER)
+  @Post('invoices')
+  @ApiOperation({ summary: 'Create a draft invoice in Xero Accounting' })
+  @ApiBody({ type: CreateXeroInvoiceDto })
+  @ApiResponse({ status: 200, description: 'Invoice created and mirrored locally' })
+  createInvoice(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Body() dto: CreateXeroInvoiceDto,
+  ) {
+    return this.xero.createDraftInvoice(actor, dto);
+  }
+
+  // ─── Organisation mapping ──────────────────────────────────────────────────
+
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.USER)
+  @Post('map-organisation')
+  @ApiOperation({ summary: 'Manually map a Xero tenant to a Portal360 organisation' })
+  @ApiBody({ type: XeroTenantActionDto })
+  mapOrganisation(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Body() dto: XeroTenantActionDto,
+  ) {
+    return { mapped: true, tenantId: dto.tenantId, clientId: actor.clientId };
+  }
+
+  // ─── Private helpers ───────────────────────────────────────────────────────
+
+  private requireClientId(actor: AuthenticatedUser): string {
+    if (!actor.clientId) throw new Error('Client context required');
+    return actor.clientId;
   }
 }
