@@ -1,5 +1,4 @@
--- AlterTable: add MFA method and phone verification fields to User
-ALTER TABLE "User"
-ADD COLUMN "mfaMethod"   TEXT,
-ADD COLUMN "mfaEnabled"  BOOLEAN NOT NULL DEFAULT false,
-ADD COLUMN "mfaPhone"    TEXT;
+-- AlterTable: add MFA method and phone verification fields to User (idempotent)
+ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "mfaMethod" TEXT;
+ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "mfaEnabled" BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "mfaPhone" TEXT;
