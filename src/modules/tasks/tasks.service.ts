@@ -93,6 +93,11 @@ const taskDetailInclude = {
   attachments: true,
   checklistItems: true,
   timeEntries: { orderBy: { startTime: 'desc' as const } },
+  taskBillingItems: {
+    include: {
+      billingItem: true,
+    },
+  },
   creator: {
     select: {
       id: true,
@@ -1136,12 +1141,43 @@ export class TasksService {
       where: { id: itemId, taskId },
     });
     if (!item) throw new NotFoundException('Checklist item not found');
+    
+    const updateData: { isCompleted?: boolean; text?: string } = {};
+    if (dto.isCompleted !== undefined) {
+      updateData.isCompleted = dto.isCompleted;
+    }
+    if (dto.text !== undefined) {
+      updateData.text = dto.text.trim();
+    }
+    
     const row = await this.prisma.checklistItem.update({
       where: { id: item.id },
-      data: { isCompleted: dto.isCompleted },
+      data: updateData,
     });
     this.statsPulse(task.clientId);
     return row;
+  }
+
+  async deleteChecklistItem(
+    actor: AuthenticatedUser,
+    taskId: string,
+    itemId: string,
+  ) {
+    await assertNotClientPortal(
+      actor,
+      this.prisma,
+      'Checklist changes are not available for client portal accounts',
+    );
+    const task = await this.getTaskForActor(actor, taskId);
+    const item = await this.prisma.checklistItem.findFirst({
+      where: { id: itemId, taskId },
+    });
+    if (!item) throw new NotFoundException('Checklist item not found');
+    await this.prisma.checklistItem.delete({
+      where: { id: item.id },
+    });
+    this.statsPulse(task.clientId);
+    return { deleted: true, id: item.id };
   }
 
   async logs(actor: AuthenticatedUser, taskId: string) {
@@ -1331,5 +1367,196 @@ export class TasksService {
     });
     this.statsPulse(task.clientId);
     return { deleted: true, id: sub.id };
+  }
+
+  // ── Billing Methods ──
+
+  async changeBillingMode(
+    actor: AuthenticatedUser,
+    taskId: string,
+    dto: { billingMode: 'time' | 'value' | 'no_billing' },
+  ) {
+    const task = await this.getTaskForActor(actor, taskId);
+    
+    const updated = await this.prisma.task.update({
+      where: { id: task.id },
+      data: { billingMode: dto.billingMode },
+    });
+
+    await this.createLog({
+      taskId: task.id,
+      action: 'billing_mode_changed',
+      performedBy: actor.userId,
+      changes: { billingMode: dto.billingMode },
+    });
+
+    this.statsPulse(task.clientId);
+
+    return {
+      success: true,
+      message: `Billing mode changed to "${dto.billingMode}" successfully`,
+      data: {
+        taskId: updated.id,
+        billingMode: updated.billingMode,
+      },
+    };
+  }
+
+  async listBillingItems(actor: AuthenticatedUser) {
+    if (!actor.clientId) {
+      throw new ForbiddenException('No tenant context');
+    }
+
+    const items = await this.prisma.billingItem.findMany({
+      where: {
+        clientId: actor.clientId,
+        isActive: true,
+      },
+      orderBy: { name: 'asc' },
+    });
+
+    return {
+      success: true,
+      data: items,
+    };
+  }
+
+  async createBillingItem(
+    actor: AuthenticatedUser,
+    dto: {
+      name: string;
+      description?: string;
+      unitPrice: number;
+      accountCode?: string;
+      taxType?: string;
+    },
+  ) {
+    if (actor.role !== UserRole.USER) {
+      throw new ForbiddenException('Only USER can create billing items');
+    }
+    if (!actor.clientId) {
+      throw new ForbiddenException('No tenant context');
+    }
+
+    const item = await this.prisma.billingItem.create({
+      data: {
+        clientId: actor.clientId,
+        name: dto.name,
+        description: dto.description,
+        unitPrice: dto.unitPrice,
+        accountCode: dto.accountCode,
+        taxType: dto.taxType || 'OUTPUT',
+      },
+    });
+
+    return {
+      success: true,
+      message: 'Billing item created successfully',
+      data: item,
+    };
+  }
+
+  async addTaskBillingItem(
+    actor: AuthenticatedUser,
+    taskId: string,
+    dto: {
+      billingItemId: string;
+      quantity: number;
+      discount?: number;
+    },
+  ) {
+    const task = await this.getTaskForActor(actor, taskId);
+
+    // Get the billing item
+    const billingItem = await this.prisma.billingItem.findFirst({
+      where: {
+        id: dto.billingItemId,
+        clientId: task.clientId,
+        isActive: true,
+      },
+    });
+
+    if (!billingItem) {
+      throw new NotFoundException('Billing item not found');
+    }
+
+    // Calculate amounts
+    const unitPrice = Number(billingItem.unitPrice);
+    const quantity = dto.quantity;
+    const discount = dto.discount || 0;
+    const subtotal = unitPrice * quantity - discount;
+    const taxRate = 0.1; // 10% tax rate (adjust as needed)
+    const tax = subtotal * taxRate;
+    const total = subtotal + tax;
+
+    // Create the task billing item
+    const taskBillingItem = await this.prisma.taskBillingItem.create({
+      data: {
+        taskId: task.id,
+        billingItemId: billingItem.id,
+        quantity,
+        unitPrice,
+        discount,
+        subtotal,
+        tax,
+        total,
+        description: billingItem.description,
+        accountCode: billingItem.accountCode,
+        taxType: billingItem.taxType,
+      },
+    });
+
+    await this.createLog({
+      taskId: task.id,
+      action: 'billing_item_added',
+      performedBy: actor.userId,
+      changes: {
+        billingItemId: billingItem.id,
+        quantity,
+        total,
+      },
+    });
+
+    this.statsPulse(task.clientId);
+
+    return {
+      success: true,
+      message: 'Billing item added to task',
+      data: {
+        taskId: task.id,
+        billingItemId: billingItem.id,
+        quantity,
+        unitPrice,
+        discount,
+        subtotal,
+        tax,
+        total,
+        description: billingItem.description,
+        accountCode: billingItem.accountCode,
+        taxType: billingItem.taxType,
+        isBilled: false,
+        _id: taskBillingItem.id,
+        createdAt: taskBillingItem.createdAt,
+        updatedAt: taskBillingItem.updatedAt,
+        __v: 0,
+      },
+    };
+  }
+
+  async getTaskBillingItems(actor: AuthenticatedUser, taskId: string) {
+    const task = await this.getTaskForActor(actor, taskId);
+
+    const items = await this.prisma.taskBillingItem.findMany({
+      where: { taskId: task.id },
+      include: {
+        billingItem: true,
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    return {
+      success: true,
+      data: items,
+    };
   }
 }
