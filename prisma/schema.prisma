@@ -414,8 +414,6 @@ model User {
   verifimeConsentLogsCreated      VerifimeConsentLog[]        @relation("VerifimeConsentLogCreator")
   verifimeSettingsOwned           VerifimeSettings[]          @relation("VerifimeSettingsOwner")
   verifimeSchedulesCreated        VerifimeClientSchedule[]    @relation("VerifimeScheduleCreator")
-  createdAt                       DateTime                    @default(now())
-  updatedAt                       DateTime                    @updatedAt
   passkeys                        Passkey[]
   emailRulesCreated               EmailRule[]           @relation("EmailRuleCreator")
   sharedMailboxesCreated          SharedMailbox[]       @relation("SharedMailboxCreator")
