@@ -1006,6 +1006,8 @@ model Task {
   billingMode        String?           @default("time")
   billingRate        Decimal?          @db.Decimal(10, 2)
   taskBillingItems   TaskBillingItem[]
+  isBillingFinalized Boolean           @default(false)
+  billingFinalizedAt DateTime?
   createdAt          DateTime          @default(now())
   updatedAt          DateTime          @updatedAt
 
