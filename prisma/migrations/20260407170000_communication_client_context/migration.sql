@@ -1,26 +1,25 @@
--- AlterTable
-ALTER TABLE "CommunicationFile" ADD COLUMN     "crmEntityId" TEXT;
+-- CRM entity link on communication + portal calls. Idempotent for partial applies.
 
--- AlterTable
-ALTER TABLE "CommunicationFolder" ADD COLUMN     "crmEntityId" TEXT;
+ALTER TABLE "CommunicationFile" ADD COLUMN IF NOT EXISTS "crmEntityId" TEXT;
 
--- AlterTable
-ALTER TABLE "PortalCallLog" ADD COLUMN     "crmEntityId" TEXT;
+ALTER TABLE "CommunicationFolder" ADD COLUMN IF NOT EXISTS "crmEntityId" TEXT;
 
--- CreateIndex
-CREATE INDEX "CommunicationFile_clientId_crmEntityId_createdAt_idx" ON "CommunicationFile"("clientId", "crmEntityId", "createdAt");
+ALTER TABLE "PortalCallLog" ADD COLUMN IF NOT EXISTS "crmEntityId" TEXT;
 
--- CreateIndex
-CREATE INDEX "CommunicationFolder_clientId_crmEntityId_idx" ON "CommunicationFolder"("clientId", "crmEntityId");
+CREATE INDEX IF NOT EXISTS "CommunicationFile_clientId_crmEntityId_createdAt_idx" ON "CommunicationFile"("clientId", "crmEntityId", "createdAt");
 
--- CreateIndex
-CREATE INDEX "PortalCallLog_clientId_crmEntityId_startedAt_idx" ON "PortalCallLog"("clientId", "crmEntityId", "startedAt");
+CREATE INDEX IF NOT EXISTS "CommunicationFolder_clientId_crmEntityId_idx" ON "CommunicationFolder"("clientId", "crmEntityId");
 
--- AddForeignKey
-ALTER TABLE "CommunicationFolder" ADD CONSTRAINT "CommunicationFolder_crmEntityId_fkey" FOREIGN KEY ("crmEntityId") REFERENCES "CrmEntityV2"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+CREATE INDEX IF NOT EXISTS "PortalCallLog_clientId_crmEntityId_startedAt_idx" ON "PortalCallLog"("clientId", "crmEntityId", "startedAt");
 
--- AddForeignKey
-ALTER TABLE "CommunicationFile" ADD CONSTRAINT "CommunicationFile_crmEntityId_fkey" FOREIGN KEY ("crmEntityId") REFERENCES "CrmEntityV2"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+DO $$ BEGIN
+  ALTER TABLE "CommunicationFolder" ADD CONSTRAINT "CommunicationFolder_crmEntityId_fkey" FOREIGN KEY ("crmEntityId") REFERENCES "CrmEntityV2"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 
--- AddForeignKey
-ALTER TABLE "PortalCallLog" ADD CONSTRAINT "PortalCallLog_crmEntityId_fkey" FOREIGN KEY ("crmEntityId") REFERENCES "CrmEntityV2"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+DO $$ BEGIN
+  ALTER TABLE "CommunicationFile" ADD CONSTRAINT "CommunicationFile_crmEntityId_fkey" FOREIGN KEY ("crmEntityId") REFERENCES "CrmEntityV2"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+
+DO $$ BEGIN
+  ALTER TABLE "PortalCallLog" ADD CONSTRAINT "PortalCallLog_crmEntityId_fkey" FOREIGN KEY ("crmEntityId") REFERENCES "CrmEntityV2"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN NULL; END $$;

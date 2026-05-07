@@ -339,6 +339,19 @@ export class CrmV2Service {
       throw new BadRequestException('Individual entities may only have one linked contact');
     }
 
+    const parentIdRaw = dto.entity.parentEntityId?.trim();
+    if (parentIdRaw) {
+      const parentOk = await this.prisma.crmEntityV2.findFirst({
+        where: { id: parentIdRaw, clientId },
+        select: { id: true },
+      });
+      if (!parentOk) {
+        throw new BadRequestException(
+          'Parent entity not found or does not belong to this workspace',
+        );
+      }
+    }
+
     let contactsPayload = dto.contacts;
     if (resolvedEntityKind === 'INDIVIDUAL' && dto.contacts.length === 0) {
       const parts = dto.entity.entityName.trim().split(/\s+/).filter(Boolean);
@@ -447,7 +460,7 @@ export class CrmV2Service {
             dto.entity.paidUpValue !== undefined
               ? new Prisma.Decimal(dto.entity.paidUpValue)
               : new Prisma.Decimal(1),
-          parentEntityId: dto.entity.parentEntityId,
+          parentEntityId: parentIdRaw || undefined,
           tenantId: clientId,
         },
       });
@@ -696,15 +709,35 @@ export class CrmV2Service {
     const clientId = this.requireClient(actor);
     const entities = await this.prisma.crmEntityV2.findMany({
       where: { clientId },
-      select: { id: true, entityName: true, parentEntityId: true },
+      select: {
+        id: true,
+        entityName: true,
+        entityType: true,
+        status: true,
+        parentEntityId: true,
+        abn: true,
+        contacts: {
+          select: { id: true, firstName: true, lastName: true, isPrimaryContact: true, role: true },
+          take: 5,
+        },
+      },
       orderBy: { entityName: 'asc' },
     });
     const ownerships = await this.prisma.crmOwnershipV2.findMany({
       where: { clientId },
-      select: { entityId: true, ownerEntityId: true, ownerContactId: true, percentage: true },
+      select: {
+        id: true,
+        entityId: true,
+        ownerEntityId: true,
+        ownerContactId: true,
+        percentage: true,
+        shares: true,
+        ownerContact: { select: { id: true, firstName: true, lastName: true } },
+        ownerEntity: { select: { id: true, entityName: true } },
+      },
     });
     const entityMap = new Map(
-      entities.map((e) => [e.id, { id: e.id, entityName: e.entityName, parentEntityId: e.parentEntityId, children: [] as unknown[] }]),
+      entities.map((e) => [e.id, { ...e, children: [] as unknown[] }]),
     );
     const roots: Array<Record<string, unknown>> = [];
     for (const entity of entities) {
