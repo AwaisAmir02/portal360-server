@@ -207,6 +207,11 @@ export class EmailService {
 </html>`;
   }
 
+  async sendNotificationEmail(to: string, subject: string, body: string): Promise<void> {
+    const inner = `<p style="margin:0 0 16px;font-size:15px;line-height:1.6;color:#a8adbd;">${this.escapeHtml(body)}</p>`;
+    await this.sendEmail(to, subject, this.wrapBrandHtml(subject, inner));
+  }
+
   private async sendEmail(
     to: string,
     subject: string,

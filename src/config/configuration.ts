@@ -76,6 +76,15 @@ export default () => {
         useSandbox: process.env.QUICKBOOKS_USE_SANDBOX !== '0',
         scopes: process.env.QUICKBOOKS_SCOPES ?? '',
       },
+      xpm: {
+        clientId: process.env.XPM_CLIENT_ID?.trim() || process.env.XERO_CLIENT_ID?.trim() || '',
+        clientSecret: process.env.XPM_CLIENT_SECRET?.trim() || process.env.XERO_CLIENT_SECRET?.trim() || '',
+        redirectUri: process.env.XPM_REDIRECT_URI ?? '',
+        browserRedirectBase:
+          process.env.XPM_BROWSER_REDIRECT_BASE?.trim() ||
+          process.env.XERO_OAUTH_BROWSER_REDIRECT_BASE?.trim() ||
+          '',
+      },
       verifymy: {
         apiKey: process.env.VERIFYMY_API_KEY ?? '',
         clientId: process.env.VERIFYMY_CLIENT_ID ?? '',
