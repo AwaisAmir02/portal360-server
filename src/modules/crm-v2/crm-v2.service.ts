@@ -29,6 +29,7 @@ import { CreateCrmV2ContactDto } from './dto/create-crm-v2-contact.dto';
 import type { CreateCrmClientRecordDto } from './dto/create-crm-client-record.dto';
 import { ListCrmV2EntitiesDto } from './dto/list-crm-v2-entities.dto';
 import type { SendCrmClientRecordInviteDto } from './dto/send-crm-client-record-invite.dto';
+import type { SendCrmEntityInviteDto } from './dto/send-crm-entity-invite.dto';
 import { UpdateCrmV2ContactDto } from './dto/update-crm-v2-contact.dto';
 import type { UpdateCrmClientRecordDto } from './dto/update-crm-client-record.dto';
 import { UpdateCrmV2EntityDto } from './dto/update-crm-v2-entity.dto';
@@ -401,6 +402,131 @@ export class CrmV2Service {
     });
 
     return { record };
+  }
+
+  async sendEntityInvite(actor: AuthenticatedUser, dto: SendCrmEntityInviteDto) {
+    await assertNotClientPortal(actor, this.prisma);
+    const clientId = this.requireClient(actor);
+    const email = String(dto.email ?? '').trim().toLowerCase();
+    if (!email) throw new BadRequestException('Email is required');
+
+    if (dto.clientRecordId) {
+      const recordId = String(dto.clientRecordId ?? '').trim();
+      if (!recordId) throw new BadRequestException('Client record id is invalid');
+      const ok = await this.prisma.crmClientRecordV2.findFirst({
+        where: { id: recordId, clientId },
+        select: { id: true },
+      });
+      if (!ok) throw new BadRequestException('Client record not found');
+    }
+
+    if (dto.seedParentEntityId) {
+      const parentId = String(dto.seedParentEntityId ?? '').trim();
+      if (!parentId) throw new BadRequestException('Parent entity id is invalid');
+      const ok = await this.prisma.crmEntityV2.findFirst({
+        where: { id: parentId, clientId },
+        select: { id: true },
+      });
+      if (!ok) throw new BadRequestException('Parent entity not found');
+    }
+
+    const token = `crm_ent_inv_${crypto.randomUUID()}`;
+    const expiresAt = new Date(Date.now() + 1000 * 60 * 60 * 24 * 14);
+    await this.prisma.crmEntityInviteV2.create({
+      data: {
+        clientId,
+        email,
+        token,
+        expiresAt,
+        clientRecordId: dto.clientRecordId ?? null,
+        seedParentEntityId: dto.seedParentEntityId ?? null,
+        createdById: actor.userId,
+      },
+    });
+
+    await this.email.sendTemplateEmail({
+      to: email,
+      subject: 'Complete your entity details',
+      template: 'crm_entity_invite',
+      payload: { token, expiresAt: expiresAt.toISOString() },
+    });
+
+    return { sent: true, token, expiresAt: expiresAt.toISOString() };
+  }
+
+  async getEntityInvite(token: string) {
+    const trimmed = token.trim();
+    const invite = await this.prisma.crmEntityInviteV2.findFirst({
+      where: { token: trimmed },
+      select: {
+        id: true,
+        email: true,
+        expiresAt: true,
+        acceptedAt: true,
+        clientRecordId: true,
+        seedParentEntityId: true,
+        payload: true,
+      },
+    });
+    if (!invite) throw new NotFoundException('Invite not found');
+    if (invite.expiresAt.getTime() < Date.now()) throw new ForbiddenException('Invite expired');
+    return { invite };
+  }
+
+  async submitEntityInvite(token: string, dto: CreateAddClientWizardDto) {
+    const trimmed = token.trim();
+    const invite = await this.prisma.crmEntityInviteV2.findFirst({
+      where: { token: trimmed },
+      select: {
+        id: true,
+        clientId: true,
+        expiresAt: true,
+        acceptedAt: true,
+        email: true,
+        clientRecordId: true,
+        seedParentEntityId: true,
+      },
+    });
+    if (!invite) throw new NotFoundException('Invite not found');
+    if (invite.expiresAt.getTime() < Date.now()) throw new ForbiddenException('Invite expired');
+
+    const res = await this.prisma.$transaction(async (tx) => {
+      const owner = await tx.user.findFirst({
+        where: { clientId: invite.clientId, role: UserRole.USER },
+        select: { id: true },
+      });
+      if (!owner?.id) throw new ForbiddenException('Workspace owner not found');
+
+      const actor = { userId: owner.id, clientId: invite.clientId, role: UserRole.USER } as any as AuthenticatedUser;
+
+      // If the invite provided a parent entity seed, apply it only when the invitee didn't choose a parent.
+      const payload: CreateAddClientWizardDto = {
+        ...(dto as any),
+        entity: {
+          ...(dto.entity as any),
+          parentEntityId: (dto.entity.parentEntityId?.trim() || invite.seedParentEntityId || undefined) as any,
+        },
+      };
+
+      const created = await this.addClientWizard(actor, payload);
+
+      if (invite.clientRecordId) {
+        await tx.crmClientRecordEntityLinkV2.upsert({
+          where: { recordId_entityId: { recordId: invite.clientRecordId, entityId: created.entity.id } },
+          create: { clientId: invite.clientId, recordId: invite.clientRecordId, entityId: created.entity.id },
+          update: {},
+        });
+      }
+
+      await tx.crmEntityInviteV2.update({
+        where: { id: invite.id },
+        data: { acceptedAt: new Date() },
+      });
+
+      return created;
+    });
+
+    return { entity: res.entity };
   }
 
   private requireClient(actor: AuthenticatedUser): string {

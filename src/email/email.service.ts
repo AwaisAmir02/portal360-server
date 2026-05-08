@@ -156,6 +156,31 @@ export class EmailService {
       );
       return;
     }
+    if (params.template === 'crm_entity_invite') {
+      const token = String(params.payload.token ?? '');
+      const base = this.appPublicUrl.replace(/\/+$/, '');
+      const link = base
+        ? `${base}/crm/entity-invite?token=${encodeURIComponent(token)}`
+        : '';
+      const inner = link
+        ? `
+        <p style="margin:0 0 16px;font-size:15px;line-height:1.6;color:#a8adbd;">You’ve been invited to complete entity details in Portal360.</p>
+        <p style="margin:0 0 24px;">
+          <a href="${link}" style="display:inline-block;padding:12px 24px;border-radius:12px;background:linear-gradient(135deg,#6366f1,#4f46e5);color:#ffffff;text-decoration:none;font-weight:600;font-size:14px;">Open entity form</a>
+        </p>
+        <p style="margin:0;font-size:12px;color:#6b7280;">This link expires soon. If the button doesn’t work, paste this URL into your browser:<br/><span style="word-break:break-all;color:#9ca3af;">${this.escapeHtml(link)}</span></p>
+      `
+        : `
+        <p style="margin:0 0 12px;font-size:15px;color:#a8adbd;">Use this token to open the entity form:</p>
+        <p style="margin:0;font-size:13px;font-family:ui-monospace,Menlo,monospace;color:#e8e8ef;word-break:break-all;">${this.escapeHtml(token)}</p>
+      `;
+      await this.sendEmail(
+        params.to,
+        params.subject || 'Complete entity details',
+        this.wrapBrandHtml('Entity details', inner),
+      );
+      return;
+    }
     if (params.template === 'subscription_expiring_soon') {
       await this.sendEmail(
         params.to,

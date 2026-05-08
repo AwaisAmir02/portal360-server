@@ -259,6 +259,7 @@ model Client {
   leads                     CrmLead[]
   crmV2ClientRecords        CrmClientRecordV2[]
   crmV2ClientRecordInvites  CrmClientRecordInviteV2[]
+  crmV2EntityInvites        CrmEntityInviteV2[]
   crmV2ClientRecordEntityLinks  CrmClientRecordEntityLinkV2[]
   crmV2ClientRecordContactLinks CrmClientRecordContactLinkV2[]
   crmContacts               CrmContact[]
@@ -379,6 +380,7 @@ model User {
   crmV2ContactsCreated       CrmContactV2[]              @relation("CrmV2ContactCreator")
   crmV2ClientRecordsCreated  CrmClientRecordV2[]
   crmV2ClientRecordInvitesCreated CrmClientRecordInviteV2[]
+  crmV2EntityInvitesCreated  CrmEntityInviteV2[]
   crmV2ActivitiesCreated     CrmActivityV2[]             @relation("CrmV2ActivityCreator")
   crmV2FieldRevealAudits     CrmFieldRevealAuditV2[]
   portalCallLogs             PortalCallLog[]
@@ -1492,6 +1494,7 @@ model CrmEntityV2 {
   leadsConvertedHere    CrmLead[]               @relation("LeadConvertedToEntity")
   primaryForClientRecords CrmClientRecordV2[]
   clientRecordLinks       CrmClientRecordEntityLinkV2[]
+  seededInvites           CrmEntityInviteV2[]    @relation("CrmV2EntityInviteSeedParent")
   createdAt             DateTime                @default(now())
   updatedAt             DateTime                @updatedAt
 
@@ -2713,6 +2716,7 @@ model CrmClientRecordV2 {
   updatedAt          DateTime    @updatedAt
 
   invites            CrmClientRecordInviteV2[]
+  entityInvites      CrmEntityInviteV2[] @relation("CrmV2EntityInviteClientRecord")
   entityLinks        CrmClientRecordEntityLinkV2[]
   contactLinks       CrmClientRecordContactLinkV2[]
 
@@ -2763,6 +2767,40 @@ model CrmClientRecordInviteV2 {
   client      Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
   recordId    String?
   record      CrmClientRecordV2? @relation(fields: [recordId], references: [id], onDelete: Cascade)
+
+  email       String
+  token       String   @unique
+  expiresAt   DateTime
+  acceptedAt  DateTime?
+
+  /** Optional prefill payload for invitee form (safe subset only). */
+  payload     Json?
+
+  createdById String
+  createdBy   User     @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  createdAt   DateTime @default(now())
+
+  @@index([clientId, email])
+  @@index([clientId, expiresAt])
+  @@index([token])
+}
+
+model CrmEntityInviteV2 {
+  id          String   @id @default(cuid())
+  clientId    String
+  client      Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  /**
+   * Optional: auto-link the created entity to a client group (household) after submission.
+   */
+  clientRecordId String?
+  clientRecord   CrmClientRecordV2? @relation("CrmV2EntityInviteClientRecord", fields: [clientRecordId], references: [id], onDelete: Cascade)
+
+  /**
+   * Optional: prefill parent entity selection for the invitee form.
+   */
+  seedParentEntityId String?
+  seedParentEntity   CrmEntityV2? @relation("CrmV2EntityInviteSeedParent", fields: [seedParentEntityId], references: [id], onDelete: SetNull)
 
   email       String
   token       String   @unique

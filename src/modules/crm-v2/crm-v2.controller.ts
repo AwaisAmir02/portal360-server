@@ -11,6 +11,7 @@ import { CreateEntityFromXeroSyncedContactDto } from './dto/create-entity-from-x
 import { CreateCrmV2ContactDto } from './dto/create-crm-v2-contact.dto';
 import { ListCrmV2EntitiesDto } from './dto/list-crm-v2-entities.dto';
 import { SendCrmClientRecordInviteDto } from './dto/send-crm-client-record-invite.dto';
+import { SendCrmEntityInviteDto } from './dto/send-crm-entity-invite.dto';
 import { UpdateCrmV2ContactDto } from './dto/update-crm-v2-contact.dto';
 import { UpdateCrmClientRecordDto } from './dto/update-crm-client-record.dto';
 import { UpdateCrmV2EntityDto } from './dto/update-crm-v2-entity.dto';
@@ -107,6 +108,24 @@ export class CrmV2Controller {
   @Post('client-record-invites/:token/submit')
   submitClientRecordInvite(@Param('token') token: string, @Body() dto: CreateCrmClientRecordDto) {
     return this.crmV2Service.submitClientRecordInvite(token, dto);
+  }
+
+  @Roles(UserRole.USER)
+  @Post('entity-invites')
+  sendEntityInvite(@CurrentUser() user: AuthenticatedUser, @Body() dto: SendCrmEntityInviteDto) {
+    return this.crmV2Service.sendEntityInvite(user, dto);
+  }
+
+  @Public()
+  @Get('entity-invites/:token')
+  getEntityInvite(@Param('token') token: string) {
+    return this.crmV2Service.getEntityInvite(token);
+  }
+
+  @Public()
+  @Post('entity-invites/:token/submit')
+  submitEntityInvite(@Param('token') token: string, @Body() dto: CreateAddClientWizardDto) {
+    return this.crmV2Service.submitEntityInvite(token, dto);
   }
 
   @Roles(UserRole.USER, UserRole.CLIENT)
