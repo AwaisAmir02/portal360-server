@@ -16,7 +16,7 @@ ALTER TABLE "Worksheet" ADD COLUMN "deletedBy" TEXT;
 ALTER TABLE "Worksheet" ADD COLUMN "isDeleted" BOOLEAN NOT NULL DEFAULT false;
 
 -- CreateTable
-CREATE TABLE "TaskLog" (
+CREATE TABLE IF NOT EXISTS "TaskLog" (
     "id" TEXT NOT NULL,
     "taskId" TEXT NOT NULL,
     "action" TEXT NOT NULL,
@@ -30,7 +30,7 @@ CREATE TABLE "TaskLog" (
 );
 
 -- CreateTable
-CREATE TABLE "TaskTimeEntry" (
+CREATE TABLE IF NOT EXISTS "TaskTimeEntry" (
     "id" TEXT NOT NULL,
     "taskId" TEXT NOT NULL,
     "userId" TEXT NOT NULL,
@@ -46,16 +46,20 @@ CREATE TABLE "TaskTimeEntry" (
 );
 
 -- CreateIndex
-CREATE INDEX "TaskLog_taskId_createdAt_idx" ON "TaskLog"("taskId", "createdAt");
+CREATE INDEX IF NOT EXISTS "TaskLog_taskId_createdAt_idx" ON "TaskLog"("taskId", "createdAt");
 
 -- CreateIndex
-CREATE INDEX "TaskTimeEntry_taskId_startTime_idx" ON "TaskTimeEntry"("taskId", "startTime");
+CREATE INDEX IF NOT EXISTS "TaskTimeEntry_taskId_startTime_idx" ON "TaskTimeEntry"("taskId", "startTime");
 
 -- CreateIndex
-CREATE INDEX "TaskTimeEntry_userId_startTime_idx" ON "TaskTimeEntry"("userId", "startTime");
+CREATE INDEX IF NOT EXISTS "TaskTimeEntry_userId_startTime_idx" ON "TaskTimeEntry"("userId", "startTime");
 
 -- AddForeignKey
+DO $$ BEGIN
 ALTER TABLE "TaskLog" ADD CONSTRAINT "TaskLog_taskId_fkey" FOREIGN KEY ("taskId") REFERENCES "Task"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- AddForeignKey
+DO $$ BEGIN
 ALTER TABLE "TaskTimeEntry" ADD CONSTRAINT "TaskTimeEntry_taskId_fkey" FOREIGN KEY ("taskId") REFERENCES "Task"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;

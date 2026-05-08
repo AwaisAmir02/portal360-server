@@ -1,8 +1,12 @@
 -- CreateEnum
+DO $$ BEGIN
 CREATE TYPE "SharedMailboxType" AS ENUM ('INTERNAL', 'CLIENT');
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- CreateEnum
+DO $$ BEGIN
 CREATE TYPE "SharedMailboxTaskBillingType" AS ENUM ('TIME_BASED', 'VALUE_BASED');
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- AlterTable
 ALTER TABLE "CommunicationFolder" ADD COLUMN     "isSystemLocked" BOOLEAN NOT NULL DEFAULT false;
@@ -23,10 +27,12 @@ ADD COLUMN     "fileCenterFolderId" TEXT,
 ADD COLUMN     "fileCenterFolderLocked" BOOLEAN NOT NULL DEFAULT true;
 
 -- CreateIndex
-CREATE INDEX "SharedMailbox_clientId_mailboxType_idx" ON "SharedMailbox"("clientId", "mailboxType");
+CREATE INDEX IF NOT EXISTS "SharedMailbox_clientId_mailboxType_idx" ON "SharedMailbox"("clientId", "mailboxType");
 
 -- CreateIndex
-CREATE INDEX "SharedMailbox_clientId_crmEntityId_idx" ON "SharedMailbox"("clientId", "crmEntityId");
+CREATE INDEX IF NOT EXISTS "SharedMailbox_clientId_crmEntityId_idx" ON "SharedMailbox"("clientId", "crmEntityId");
 
 -- AddForeignKey
+DO $$ BEGIN
 ALTER TABLE "SharedMailbox" ADD CONSTRAINT "SharedMailbox_crmEntityId_fkey" FOREIGN KEY ("crmEntityId") REFERENCES "CrmEntityV2"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;

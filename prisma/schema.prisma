@@ -257,6 +257,10 @@ model Client {
   cmsContents               CmsContent[]
   usages                    Usage[]
   leads                     CrmLead[]
+  crmV2ClientRecords        CrmClientRecordV2[]
+  crmV2ClientRecordInvites  CrmClientRecordInviteV2[]
+  crmV2ClientRecordEntityLinks  CrmClientRecordEntityLinkV2[]
+  crmV2ClientRecordContactLinks CrmClientRecordContactLinkV2[]
   crmContacts               CrmContact[]
   worksheets                Worksheet[]
   tasks                     Task[]
@@ -373,6 +377,8 @@ model User {
   tenantChatMessages         TenantChatMessage[]
   crmV2EntitiesCreated       CrmEntityV2[]               @relation("CrmV2EntityCreator")
   crmV2ContactsCreated       CrmContactV2[]              @relation("CrmV2ContactCreator")
+  crmV2ClientRecordsCreated  CrmClientRecordV2[]
+  crmV2ClientRecordInvitesCreated CrmClientRecordInviteV2[]
   crmV2ActivitiesCreated     CrmActivityV2[]             @relation("CrmV2ActivityCreator")
   crmV2FieldRevealAudits     CrmFieldRevealAuditV2[]
   portalCallLogs             PortalCallLog[]
@@ -737,6 +743,7 @@ model CrmLead {
   /// CRM entity created when this lead was converted (idempotent re-convert returns this row).
   convertedToEntityId     String?
   convertedToEntity       CrmEntityV2?             @relation("LeadConvertedToEntity", fields: [convertedToEntityId], references: [id], onDelete: SetNull)
+  convertedToClientRecord CrmClientRecordV2[]
 
   @@index([clientId])
   @@index([email])
@@ -1483,6 +1490,8 @@ model CrmEntityV2 {
   xeroContactId         String?
   engagements           EngagementService[]
   leadsConvertedHere    CrmLead[]               @relation("LeadConvertedToEntity")
+  primaryForClientRecords CrmClientRecordV2[]
+  clientRecordLinks       CrmClientRecordEntityLinkV2[]
   createdAt             DateTime                @default(now())
   updatedAt             DateTime                @updatedAt
 
@@ -1501,6 +1510,9 @@ model CrmContactV2 {
   /// When null, this is a firm directory contact not tied to a CRM entity.
   entityId          String?
   entity            CrmEntityV2?            @relation(fields: [entityId], references: [id], onDelete: SetNull)
+  primaryForClientRecords   CrmClientRecordV2[] @relation("CrmV2ClientPrimaryContact")
+  secondaryForClientRecords CrmClientRecordV2[] @relation("CrmV2ClientSecondaryContact")
+  clientRecordLinks         CrmClientRecordContactLinkV2[]
 
   // ── Core Identity ─────────────────────────────────────────────────────────
   firstName         String
@@ -2543,6 +2555,7 @@ model ServicePackage {
   updatedAt     DateTime @updatedAt
 
   lines         ServicePackageLine[]
+  engagements   EngagementService[]
 
   @@index([clientId])
 }
@@ -2576,9 +2589,13 @@ model EngagementService {
   entityId        String?
   entity          CrmEntityV2? @relation(fields: [entityId], references: [id], onDelete: SetNull)
 
+  packageId       String?
+  package         ServicePackage? @relation(fields: [packageId], references: [id], onDelete: SetNull)
+
   status          String   @default("DRAFT")
   totalAgreedFee  Float?
   engagementDate  DateTime?
+  notes           String?
 
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
@@ -2588,6 +2605,7 @@ model EngagementService {
   @@index([clientId])
   @@index([crmLeadId])
   @@index([entityId])
+  @@index([packageId])
 }
 
 model EngagementServiceLine {
@@ -2651,4 +2669,114 @@ model TaskBillingItem {
 
   @@index([taskId])
   @@index([billingItemId])
+}
+
+// ── CRM client record (group/household) ───────────────────────────────────────
+// NOTE: This is NOT the tenant `Client` row. This models a firm-facing "client group"
+// that can link multiple CRM entities + contacts.
+model CrmClientRecordV2 {
+  id                 String      @id @default(cuid())
+  clientId           String
+  client             Client      @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  clientNumber       String?
+  clientName         String
+  clientType         String
+  clientStatus       String      @default("ACTIVE")
+  statusChangedAt    DateTime?
+  statusChangeReason String?
+  clientSinceDate    DateTime?
+  clientTier         String?
+  industry           String?
+  tags               Json?
+
+  primaryContactId   String?
+  primaryContact     CrmContactV2? @relation("CrmV2ClientPrimaryContact", fields: [primaryContactId], references: [id], onDelete: SetNull)
+  secondaryContactId String?
+  secondaryContact   CrmContactV2? @relation("CrmV2ClientSecondaryContact", fields: [secondaryContactId], references: [id], onDelete: SetNull)
+  primaryEntityId    String?
+  primaryEntity      CrmEntityV2? @relation(fields: [primaryEntityId], references: [id], onDelete: SetNull)
+
+  convertedFromLeadId String?
+  convertedFromLead   CrmLead?     @relation(fields: [convertedFromLeadId], references: [id], onDelete: SetNull)
+  conversionDate      DateTime?
+
+  /**
+   * Extra fields (AML, billing, comms prefs, internal notes, etc.) stored as JSON for now
+   * to keep migrations manageable; can be normalized later as the CRM stabilizes.
+   */
+  profile            Json?
+
+  createdById        String
+  createdBy          User        @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  createdAt          DateTime    @default(now())
+  updatedAt          DateTime    @updatedAt
+
+  invites            CrmClientRecordInviteV2[]
+  entityLinks        CrmClientRecordEntityLinkV2[]
+  contactLinks       CrmClientRecordContactLinkV2[]
+
+  @@index([clientId, clientName])
+  @@index([clientId, clientNumber])
+  @@index([clientId, clientStatus])
+}
+
+model CrmClientRecordEntityLinkV2 {
+  id        String           @id @default(cuid())
+  clientId  String
+  client    Client           @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  recordId  String
+  record    CrmClientRecordV2 @relation(fields: [recordId], references: [id], onDelete: Cascade)
+  entityId  String
+  entity    CrmEntityV2      @relation(fields: [entityId], references: [id], onDelete: Cascade)
+  createdAt DateTime         @default(now())
+
+  @@unique([recordId, entityId])
+  @@index([clientId, recordId])
+  @@index([clientId, entityId])
+}
+
+model CrmClientRecordContactLinkV2 {
+  id        String           @id @default(cuid())
+  clientId  String
+  client    Client           @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  recordId  String
+  record    CrmClientRecordV2 @relation(fields: [recordId], references: [id], onDelete: Cascade)
+  contactId String
+  contact   CrmContactV2     @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  createdAt DateTime         @default(now())
+
+  /**
+   * List of entity IDs this contact is allowed to access within this client record group.
+   * If empty/null, access might be restricted to just the contact's primary entity (legacy).
+   */
+  allowedEntityIds String[]
+
+  @@unique([recordId, contactId])
+  @@index([clientId, recordId])
+  @@index([clientId, contactId])
+}
+
+model CrmClientRecordInviteV2 {
+  id          String   @id @default(cuid())
+  clientId    String
+  client      Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  recordId    String?
+  record      CrmClientRecordV2? @relation(fields: [recordId], references: [id], onDelete: Cascade)
+
+  email       String
+  token       String   @unique
+  expiresAt   DateTime
+  acceptedAt  DateTime?
+
+  /** Optional prefill payload for invitee form (safe subset only). */
+  payload     Json?
+
+  createdById String
+  createdBy   User     @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  createdAt   DateTime @default(now())
+
+  @@index([clientId, email])
+  @@index([clientId, expiresAt])
+  @@index([token])
 }

@@ -3,15 +3,15 @@
 
 DO $$ BEGIN
   CREATE TYPE "PortalCallKind" AS ENUM ('audio', 'video');
-EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 DO $$ BEGIN
   CREATE TYPE "PortalCallDirection" AS ENUM ('outgoing', 'incoming');
-EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 DO $$ BEGIN
   CREATE TYPE "PortalCallOutcome" AS ENUM ('completed', 'missed', 'cancelled', 'failed');
-EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 CREATE TABLE IF NOT EXISTS "PortalCallLog" (
     "id" TEXT NOT NULL,
@@ -35,8 +35,8 @@ CREATE INDEX IF NOT EXISTS "PortalCallLog_roomId_idx" ON "PortalCallLog"("roomId
 
 DO $$ BEGIN
   ALTER TABLE "PortalCallLog" ADD CONSTRAINT "PortalCallLog_clientId_fkey" FOREIGN KEY ("clientId") REFERENCES "Client"("id") ON DELETE CASCADE ON UPDATE CASCADE;
-EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 DO $$ BEGIN
   ALTER TABLE "PortalCallLog" ADD CONSTRAINT "PortalCallLog_userId_fkey" FOREIGN KEY ("userId") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE;
-EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+EXCEPTION WHEN duplicate_object THEN null; END $$;

@@ -8,4 +8,4 @@ SET "code" = lower(regexp_replace("name", '[^a-zA-Z0-9]+', '_', 'g'))
 WHERE "code" IS NULL;
 
 ALTER TABLE "AddOn" ALTER COLUMN "code" SET NOT NULL;
-CREATE UNIQUE INDEX "AddOn_code_key" ON "AddOn"("code");
+CREATE UNIQUE INDEX IF NOT EXISTS "AddOn_code_key" ON "AddOn"("code");

@@ -1,29 +1,45 @@
 -- CreateEnum
+DO $$ BEGIN
 CREATE TYPE "CrmEntityTypeV2" AS ENUM ('COMPANY', 'INDIVIDUAL', 'TRUST');
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- CreateEnum
+DO $$ BEGIN
 CREATE TYPE "CrmEntityStatusV2" AS ENUM ('ACTIVE', 'INACTIVE');
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- CreateEnum
+DO $$ BEGIN
 CREATE TYPE "CrmBasFrequencyV2" AS ENUM ('MONTHLY', 'QUARTERLY', 'ANNUALLY');
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- CreateEnum
+DO $$ BEGIN
 CREATE TYPE "CrmOwnershipOwnerTypeV2" AS ENUM ('CONTACT', 'ENTITY');
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- CreateEnum
+DO $$ BEGIN
 CREATE TYPE "CrmActivityTypeV2" AS ENUM ('TASK', 'MEETING', 'NOTE', 'EMAIL_LOG');
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- CreateEnum
+DO $$ BEGIN
 CREATE TYPE "CrmActivityStatusV2" AS ENUM ('OPEN', 'COMPLETED', 'CANCELED');
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- CreateEnum
+DO $$ BEGIN
 CREATE TYPE "CrmCustomFieldAttachToV2" AS ENUM ('ENTITY', 'CONTACT');
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- CreateEnum
+DO $$ BEGIN
 CREATE TYPE "CrmCustomFieldTypeV2" AS ENUM ('TEXT', 'NUMBER', 'DROPDOWN', 'BOOLEAN');
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- CreateTable
-CREATE TABLE "CrmEntityV2" (
+CREATE TABLE IF NOT EXISTS "CrmEntityV2" (
     "id" TEXT NOT NULL,
     "clientId" TEXT NOT NULL,
     "entityName" TEXT NOT NULL,
@@ -82,7 +98,7 @@ CREATE TABLE "CrmEntityV2" (
 );
 
 -- CreateTable
-CREATE TABLE "CrmContactV2" (
+CREATE TABLE IF NOT EXISTS "CrmContactV2" (
     "id" TEXT NOT NULL,
     "clientId" TEXT NOT NULL,
     "entityId" TEXT NOT NULL,
@@ -104,7 +120,7 @@ CREATE TABLE "CrmContactV2" (
 );
 
 -- CreateTable
-CREATE TABLE "CrmOwnershipV2" (
+CREATE TABLE IF NOT EXISTS "CrmOwnershipV2" (
     "id" TEXT NOT NULL,
     "clientId" TEXT NOT NULL,
     "entityId" TEXT NOT NULL,
@@ -122,7 +138,7 @@ CREATE TABLE "CrmOwnershipV2" (
 );
 
 -- CreateTable
-CREATE TABLE "CrmActivityV2" (
+CREATE TABLE IF NOT EXISTS "CrmActivityV2" (
     "id" TEXT NOT NULL,
     "clientId" TEXT NOT NULL,
     "entityId" TEXT NOT NULL,
@@ -147,7 +163,7 @@ CREATE TABLE "CrmActivityV2" (
 );
 
 -- CreateTable
-CREATE TABLE "CrmCustomFieldV2" (
+CREATE TABLE IF NOT EXISTS "CrmCustomFieldV2" (
     "id" TEXT NOT NULL,
     "clientId" TEXT NOT NULL,
     "attachTo" "CrmCustomFieldAttachToV2" NOT NULL,
@@ -166,7 +182,7 @@ CREATE TABLE "CrmCustomFieldV2" (
 );
 
 -- CreateTable
-CREATE TABLE "CrmCustomFieldValueV2" (
+CREATE TABLE IF NOT EXISTS "CrmCustomFieldValueV2" (
     "id" TEXT NOT NULL,
     "clientId" TEXT NOT NULL,
     "fieldId" TEXT NOT NULL,
@@ -184,7 +200,7 @@ CREATE TABLE "CrmCustomFieldValueV2" (
 );
 
 -- CreateTable
-CREATE TABLE "CrmSavedFilterV2" (
+CREATE TABLE IF NOT EXISTS "CrmSavedFilterV2" (
     "id" TEXT NOT NULL,
     "clientId" TEXT NOT NULL,
     "name" TEXT NOT NULL,
@@ -198,7 +214,7 @@ CREATE TABLE "CrmSavedFilterV2" (
 );
 
 -- CreateTable
-CREATE TABLE "CrmFieldProtectionPolicyV2" (
+CREATE TABLE IF NOT EXISTS "CrmFieldProtectionPolicyV2" (
     "id" TEXT NOT NULL,
     "clientId" TEXT NOT NULL,
     "attachTo" "CrmCustomFieldAttachToV2" NOT NULL,
@@ -212,7 +228,7 @@ CREATE TABLE "CrmFieldProtectionPolicyV2" (
 );
 
 -- CreateTable
-CREATE TABLE "CrmFieldRevealAuditV2" (
+CREATE TABLE IF NOT EXISTS "CrmFieldRevealAuditV2" (
     "id" TEXT NOT NULL,
     "clientId" TEXT NOT NULL,
     "userId" TEXT NOT NULL,
@@ -227,143 +243,189 @@ CREATE TABLE "CrmFieldRevealAuditV2" (
 );
 
 -- CreateIndex
-CREATE INDEX "CrmEntityV2_clientId_status_updatedAt_idx" ON "CrmEntityV2"("clientId", "status", "updatedAt");
+CREATE INDEX IF NOT EXISTS "CrmEntityV2_clientId_status_updatedAt_idx" ON "CrmEntityV2"("clientId", "status", "updatedAt");
 
 -- CreateIndex
-CREATE INDEX "CrmEntityV2_clientId_entityName_idx" ON "CrmEntityV2"("clientId", "entityName");
+CREATE INDEX IF NOT EXISTS "CrmEntityV2_clientId_entityName_idx" ON "CrmEntityV2"("clientId", "entityName");
 
 -- CreateIndex
-CREATE INDEX "CrmEntityV2_clientId_parentEntityId_idx" ON "CrmEntityV2"("clientId", "parentEntityId");
+CREATE INDEX IF NOT EXISTS "CrmEntityV2_clientId_parentEntityId_idx" ON "CrmEntityV2"("clientId", "parentEntityId");
 
 -- CreateIndex
-CREATE INDEX "CrmEntityV2_abn_idx" ON "CrmEntityV2"("abn");
+CREATE INDEX IF NOT EXISTS "CrmEntityV2_abn_idx" ON "CrmEntityV2"("abn");
 
 -- CreateIndex
-CREATE INDEX "CrmEntityV2_acn_idx" ON "CrmEntityV2"("acn");
+CREATE INDEX IF NOT EXISTS "CrmEntityV2_acn_idx" ON "CrmEntityV2"("acn");
 
 -- CreateIndex
-CREATE INDEX "CrmContactV2_clientId_entityId_isPrimaryContact_idx" ON "CrmContactV2"("clientId", "entityId", "isPrimaryContact");
+CREATE INDEX IF NOT EXISTS "CrmContactV2_clientId_entityId_isPrimaryContact_idx" ON "CrmContactV2"("clientId", "entityId", "isPrimaryContact");
 
 -- CreateIndex
-CREATE INDEX "CrmContactV2_clientId_email_idx" ON "CrmContactV2"("clientId", "email");
+CREATE INDEX IF NOT EXISTS "CrmContactV2_clientId_email_idx" ON "CrmContactV2"("clientId", "email");
 
 -- CreateIndex
-CREATE INDEX "CrmOwnershipV2_clientId_entityId_idx" ON "CrmOwnershipV2"("clientId", "entityId");
+CREATE INDEX IF NOT EXISTS "CrmOwnershipV2_clientId_entityId_idx" ON "CrmOwnershipV2"("clientId", "entityId");
 
 -- CreateIndex
-CREATE INDEX "CrmOwnershipV2_clientId_ownerType_ownerContactId_idx" ON "CrmOwnershipV2"("clientId", "ownerType", "ownerContactId");
+CREATE INDEX IF NOT EXISTS "CrmOwnershipV2_clientId_ownerType_ownerContactId_idx" ON "CrmOwnershipV2"("clientId", "ownerType", "ownerContactId");
 
 -- CreateIndex
-CREATE INDEX "CrmOwnershipV2_clientId_ownerType_ownerEntityId_idx" ON "CrmOwnershipV2"("clientId", "ownerType", "ownerEntityId");
+CREATE INDEX IF NOT EXISTS "CrmOwnershipV2_clientId_ownerType_ownerEntityId_idx" ON "CrmOwnershipV2"("clientId", "ownerType", "ownerEntityId");
 
 -- CreateIndex
-CREATE INDEX "CrmActivityV2_clientId_entityId_happenedAt_idx" ON "CrmActivityV2"("clientId", "entityId", "happenedAt");
+CREATE INDEX IF NOT EXISTS "CrmActivityV2_clientId_entityId_happenedAt_idx" ON "CrmActivityV2"("clientId", "entityId", "happenedAt");
 
 -- CreateIndex
-CREATE INDEX "CrmActivityV2_clientId_entityId_type_idx" ON "CrmActivityV2"("clientId", "entityId", "type");
+CREATE INDEX IF NOT EXISTS "CrmActivityV2_clientId_entityId_type_idx" ON "CrmActivityV2"("clientId", "entityId", "type");
 
 -- CreateIndex
-CREATE INDEX "CrmActivityV2_clientId_contactId_idx" ON "CrmActivityV2"("clientId", "contactId");
+CREATE INDEX IF NOT EXISTS "CrmActivityV2_clientId_contactId_idx" ON "CrmActivityV2"("clientId", "contactId");
 
 -- CreateIndex
-CREATE INDEX "CrmCustomFieldV2_clientId_attachTo_isActive_idx" ON "CrmCustomFieldV2"("clientId", "attachTo", "isActive");
+CREATE INDEX IF NOT EXISTS "CrmCustomFieldV2_clientId_attachTo_isActive_idx" ON "CrmCustomFieldV2"("clientId", "attachTo", "isActive");
 
 -- CreateIndex
-CREATE UNIQUE INDEX "CrmCustomFieldV2_clientId_attachTo_name_key" ON "CrmCustomFieldV2"("clientId", "attachTo", "name");
+CREATE UNIQUE INDEX IF NOT EXISTS "CrmCustomFieldV2_clientId_attachTo_name_key" ON "CrmCustomFieldV2"("clientId", "attachTo", "name");
 
 -- CreateIndex
-CREATE INDEX "CrmCustomFieldValueV2_clientId_fieldId_idx" ON "CrmCustomFieldValueV2"("clientId", "fieldId");
+CREATE INDEX IF NOT EXISTS "CrmCustomFieldValueV2_clientId_fieldId_idx" ON "CrmCustomFieldValueV2"("clientId", "fieldId");
 
 -- CreateIndex
-CREATE INDEX "CrmCustomFieldValueV2_clientId_entityId_idx" ON "CrmCustomFieldValueV2"("clientId", "entityId");
+CREATE INDEX IF NOT EXISTS "CrmCustomFieldValueV2_clientId_entityId_idx" ON "CrmCustomFieldValueV2"("clientId", "entityId");
 
 -- CreateIndex
-CREATE INDEX "CrmCustomFieldValueV2_clientId_contactId_idx" ON "CrmCustomFieldValueV2"("clientId", "contactId");
+CREATE INDEX IF NOT EXISTS "CrmCustomFieldValueV2_clientId_contactId_idx" ON "CrmCustomFieldValueV2"("clientId", "contactId");
 
 -- CreateIndex
-CREATE INDEX "CrmSavedFilterV2_clientId_attachTo_idx" ON "CrmSavedFilterV2"("clientId", "attachTo");
+CREATE INDEX IF NOT EXISTS "CrmSavedFilterV2_clientId_attachTo_idx" ON "CrmSavedFilterV2"("clientId", "attachTo");
 
 -- CreateIndex
-CREATE UNIQUE INDEX "CrmSavedFilterV2_clientId_name_attachTo_key" ON "CrmSavedFilterV2"("clientId", "name", "attachTo");
+CREATE UNIQUE INDEX IF NOT EXISTS "CrmSavedFilterV2_clientId_name_attachTo_key" ON "CrmSavedFilterV2"("clientId", "name", "attachTo");
 
 -- CreateIndex
-CREATE INDEX "CrmFieldProtectionPolicyV2_clientId_attachTo_idx" ON "CrmFieldProtectionPolicyV2"("clientId", "attachTo");
+CREATE INDEX IF NOT EXISTS "CrmFieldProtectionPolicyV2_clientId_attachTo_idx" ON "CrmFieldProtectionPolicyV2"("clientId", "attachTo");
 
 -- CreateIndex
-CREATE UNIQUE INDEX "CrmFieldProtectionPolicyV2_clientId_attachTo_fieldKey_key" ON "CrmFieldProtectionPolicyV2"("clientId", "attachTo", "fieldKey");
+CREATE UNIQUE INDEX IF NOT EXISTS "CrmFieldProtectionPolicyV2_clientId_attachTo_fieldKey_key" ON "CrmFieldProtectionPolicyV2"("clientId", "attachTo", "fieldKey");
 
 -- CreateIndex
-CREATE INDEX "CrmFieldRevealAuditV2_clientId_userId_revealedAt_idx" ON "CrmFieldRevealAuditV2"("clientId", "userId", "revealedAt");
+CREATE INDEX IF NOT EXISTS "CrmFieldRevealAuditV2_clientId_userId_revealedAt_idx" ON "CrmFieldRevealAuditV2"("clientId", "userId", "revealedAt");
 
 -- CreateIndex
-CREATE INDEX "CrmFieldRevealAuditV2_clientId_attachTo_fieldKey_idx" ON "CrmFieldRevealAuditV2"("clientId", "attachTo", "fieldKey");
+CREATE INDEX IF NOT EXISTS "CrmFieldRevealAuditV2_clientId_attachTo_fieldKey_idx" ON "CrmFieldRevealAuditV2"("clientId", "attachTo", "fieldKey");
 
 -- AddForeignKey
+DO $$ BEGIN
 ALTER TABLE "CrmEntityV2" ADD CONSTRAINT "CrmEntityV2_clientId_fkey" FOREIGN KEY ("clientId") REFERENCES "Client"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- AddForeignKey
+DO $$ BEGIN
 ALTER TABLE "CrmEntityV2" ADD CONSTRAINT "CrmEntityV2_parentEntityId_fkey" FOREIGN KEY ("parentEntityId") REFERENCES "CrmEntityV2"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- AddForeignKey
+DO $$ BEGIN
 ALTER TABLE "CrmEntityV2" ADD CONSTRAINT "CrmEntityV2_createdById_fkey" FOREIGN KEY ("createdById") REFERENCES "User"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- AddForeignKey
+DO $$ BEGIN
 ALTER TABLE "CrmContactV2" ADD CONSTRAINT "CrmContactV2_clientId_fkey" FOREIGN KEY ("clientId") REFERENCES "Client"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- AddForeignKey
+DO $$ BEGIN
 ALTER TABLE "CrmContactV2" ADD CONSTRAINT "CrmContactV2_entityId_fkey" FOREIGN KEY ("entityId") REFERENCES "CrmEntityV2"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- AddForeignKey
+DO $$ BEGIN
 ALTER TABLE "CrmContactV2" ADD CONSTRAINT "CrmContactV2_createdById_fkey" FOREIGN KEY ("createdById") REFERENCES "User"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- AddForeignKey
+DO $$ BEGIN
 ALTER TABLE "CrmOwnershipV2" ADD CONSTRAINT "CrmOwnershipV2_clientId_fkey" FOREIGN KEY ("clientId") REFERENCES "Client"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- AddForeignKey
+DO $$ BEGIN
 ALTER TABLE "CrmOwnershipV2" ADD CONSTRAINT "CrmOwnershipV2_entityId_fkey" FOREIGN KEY ("entityId") REFERENCES "CrmEntityV2"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- AddForeignKey
+DO $$ BEGIN
 ALTER TABLE "CrmOwnershipV2" ADD CONSTRAINT "CrmOwnershipV2_ownerContactId_fkey" FOREIGN KEY ("ownerContactId") REFERENCES "CrmContactV2"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- AddForeignKey
+DO $$ BEGIN
 ALTER TABLE "CrmOwnershipV2" ADD CONSTRAINT "CrmOwnershipV2_ownerEntityId_fkey" FOREIGN KEY ("ownerEntityId") REFERENCES "CrmEntityV2"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- AddForeignKey
+DO $$ BEGIN
 ALTER TABLE "CrmActivityV2" ADD CONSTRAINT "CrmActivityV2_clientId_fkey" FOREIGN KEY ("clientId") REFERENCES "Client"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- AddForeignKey
+DO $$ BEGIN
 ALTER TABLE "CrmActivityV2" ADD CONSTRAINT "CrmActivityV2_entityId_fkey" FOREIGN KEY ("entityId") REFERENCES "CrmEntityV2"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- AddForeignKey
+DO $$ BEGIN
 ALTER TABLE "CrmActivityV2" ADD CONSTRAINT "CrmActivityV2_contactId_fkey" FOREIGN KEY ("contactId") REFERENCES "CrmContactV2"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- AddForeignKey
+DO $$ BEGIN
 ALTER TABLE "CrmActivityV2" ADD CONSTRAINT "CrmActivityV2_createdById_fkey" FOREIGN KEY ("createdById") REFERENCES "User"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- AddForeignKey
+DO $$ BEGIN
 ALTER TABLE "CrmCustomFieldV2" ADD CONSTRAINT "CrmCustomFieldV2_clientId_fkey" FOREIGN KEY ("clientId") REFERENCES "Client"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- AddForeignKey
+DO $$ BEGIN
 ALTER TABLE "CrmCustomFieldValueV2" ADD CONSTRAINT "CrmCustomFieldValueV2_clientId_fkey" FOREIGN KEY ("clientId") REFERENCES "Client"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- AddForeignKey
+DO $$ BEGIN
 ALTER TABLE "CrmCustomFieldValueV2" ADD CONSTRAINT "CrmCustomFieldValueV2_fieldId_fkey" FOREIGN KEY ("fieldId") REFERENCES "CrmCustomFieldV2"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- AddForeignKey
+DO $$ BEGIN
 ALTER TABLE "CrmCustomFieldValueV2" ADD CONSTRAINT "CrmCustomFieldValueV2_entityId_fkey" FOREIGN KEY ("entityId") REFERENCES "CrmEntityV2"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- AddForeignKey
+DO $$ BEGIN
 ALTER TABLE "CrmCustomFieldValueV2" ADD CONSTRAINT "CrmCustomFieldValueV2_contactId_fkey" FOREIGN KEY ("contactId") REFERENCES "CrmContactV2"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- AddForeignKey
+DO $$ BEGIN
 ALTER TABLE "CrmSavedFilterV2" ADD CONSTRAINT "CrmSavedFilterV2_clientId_fkey" FOREIGN KEY ("clientId") REFERENCES "Client"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- AddForeignKey
+DO $$ BEGIN
 ALTER TABLE "CrmFieldProtectionPolicyV2" ADD CONSTRAINT "CrmFieldProtectionPolicyV2_clientId_fkey" FOREIGN KEY ("clientId") REFERENCES "Client"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- AddForeignKey
+DO $$ BEGIN
 ALTER TABLE "CrmFieldRevealAuditV2" ADD CONSTRAINT "CrmFieldRevealAuditV2_clientId_fkey" FOREIGN KEY ("clientId") REFERENCES "Client"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- AddForeignKey
+DO $$ BEGIN
 ALTER TABLE "CrmFieldRevealAuditV2" ADD CONSTRAINT "CrmFieldRevealAuditV2_userId_fkey" FOREIGN KEY ("userId") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 

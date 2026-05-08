@@ -55,20 +55,88 @@ export class ServiceCatalogueService {
     const clientId = this.requireClient(actor);
     return this.prisma.engagementService.findMany({
       where: { clientId },
-      include: { lines: { include: { catalogueItem: true } } },
+      include: {
+        entity: { select: { id: true, entityName: true, entityType: true } },
+        crmLead: { select: { id: true, title: true } },
+        package: { select: { id: true, name: true } },
+        lines: { include: { catalogueItem: true } },
+      },
     });
   }
 
   async createEngagement(actor: AuthenticatedUser, dto: CreateEngagementServiceDto) {
     const clientId = this.requireClient(actor);
-    return this.prisma.engagementService.create({
-      data: {
-        clientId,
-        crmLeadId: dto.crmLeadId,
-        entityId: dto.entityId,
-        totalAgreedFee: dto.totalAgreedFee,
-        engagementDate: dto.engagementDate ? new Date(dto.engagementDate) : undefined,
-      },
+    if (!dto.entityId && !dto.crmLeadId) {
+      throw new NotFoundException('Provide entityId or crmLeadId');
+    }
+
+    const pkgId = dto.packageId?.trim() || null;
+    const itemIds = (dto.itemIds ?? []).map((x) => x.trim()).filter(Boolean);
+    if (pkgId && itemIds.length) {
+      throw new NotFoundException('Use either packageId or itemIds, not both');
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      let resolvedLines: Array<{ catalogueItemId: string; agreedFee?: number | null }> = [];
+
+      if (pkgId) {
+        const pkg = await tx.servicePackage.findFirst({
+          where: { id: pkgId, clientId, isActive: true },
+          include: { lines: true },
+        });
+        if (!pkg) throw new NotFoundException('Package not found');
+        const items = await tx.serviceCatalogueItem.findMany({
+          where: { clientId, id: { in: pkg.lines.map((l) => l.catalogueItemId) } },
+          select: { id: true, defaultFee: true },
+        });
+        const feeById = new Map(items.map((i) => [i.id, i.defaultFee ?? null]));
+        resolvedLines = pkg.lines.map((l) => ({
+          catalogueItemId: l.catalogueItemId,
+          agreedFee: (feeById.get(l.catalogueItemId) ?? null) as number | null,
+        }));
+      } else if (itemIds.length) {
+        const items = await tx.serviceCatalogueItem.findMany({
+          where: { clientId, id: { in: itemIds }, isActive: true },
+          select: { id: true, defaultFee: true },
+        });
+        const okIds = new Set(items.map((i) => i.id));
+        const missing = itemIds.filter((id) => !okIds.has(id));
+        if (missing.length) throw new NotFoundException('One or more items not found');
+        resolvedLines = items.map((i) => ({
+          catalogueItemId: i.id,
+          agreedFee: i.defaultFee ?? null,
+        }));
+      }
+
+      const engagement = await tx.engagementService.create({
+        data: {
+          clientId,
+          crmLeadId: dto.crmLeadId?.trim() || null,
+          entityId: dto.entityId?.trim() || null,
+          packageId: pkgId,
+          status: dto.status?.trim() || 'ACTIVE',
+          totalAgreedFee: dto.totalAgreedFee,
+          engagementDate: dto.engagementDate ? new Date(dto.engagementDate) : undefined,
+          notes: dto.notes?.trim() || null,
+          ...(resolvedLines.length
+            ? {
+                lines: {
+                  create: resolvedLines.map((l) => ({
+                    catalogueItemId: l.catalogueItemId,
+                    agreedFee: l.agreedFee ?? undefined,
+                  })),
+                },
+              }
+            : {}),
+        },
+        include: {
+          package: { select: { id: true, name: true } },
+          entity: { select: { id: true, entityName: true, entityType: true } },
+          lines: { include: { catalogueItem: true } },
+        },
+      });
+
+      return engagement;
     });
   }
 }

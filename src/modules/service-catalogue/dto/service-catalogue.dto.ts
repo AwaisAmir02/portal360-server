@@ -1,4 +1,5 @@
 import {
+  IsArray,
   IsBoolean,
   IsDateString,
   IsNotEmpty,
@@ -61,10 +62,27 @@ export class CreateEngagementServiceDto {
   entityId?: string;
 
   @IsOptional()
+  @IsString()
+  packageId?: string;
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  itemIds?: string[];
+
+  @IsOptional()
+  @IsString()
+  status?: string;
+
+  @IsOptional()
   @IsNumber()
   totalAgreedFee?: number;
 
   @IsOptional()
   @IsDateString()
   engagementDate?: string;
+
+  @IsOptional()
+  @IsString()
+  notes?: string;
 }

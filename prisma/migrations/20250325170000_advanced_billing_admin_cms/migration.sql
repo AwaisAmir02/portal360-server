@@ -1,5 +1,7 @@
 -- Enums
+DO $$ BEGIN
 CREATE TYPE "BillingCycle" AS ENUM ('MONTHLY', 'YEARLY');
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 ALTER TYPE "SubscriptionStatus" ADD VALUE IF NOT EXISTS 'EXPIRED';
 
 -- Alter subscription
@@ -11,13 +13,13 @@ ADD COLUMN "endDate" TIMESTAMP(3);
 UPDATE "Subscription" SET "startDate" = "currentPeriodStart", "endDate" = "currentPeriodEnd";
 ALTER TABLE "Subscription" ALTER COLUMN "endDate" SET NOT NULL;
 
-CREATE INDEX "Subscription_status_endDate_idx" ON "Subscription"("status", "endDate");
+CREATE INDEX IF NOT EXISTS "Subscription_status_endDate_idx" ON "Subscription"("status", "endDate");
 
 -- Alter add-on
 ALTER TABLE "AddOn" RENAME COLUMN "unit" TO "type";
 
 -- Subscription add-ons
-CREATE TABLE "SubscriptionAddOn" (
+CREATE TABLE IF NOT EXISTS "SubscriptionAddOn" (
   "id" TEXT NOT NULL,
   "subscriptionId" TEXT NOT NULL,
   "addOnId" TEXT NOT NULL,
@@ -26,14 +28,14 @@ CREATE TABLE "SubscriptionAddOn" (
   "updatedAt" TIMESTAMP(3) NOT NULL,
   CONSTRAINT "SubscriptionAddOn_pkey" PRIMARY KEY ("id")
 );
-CREATE UNIQUE INDEX "SubscriptionAddOn_subscriptionId_addOnId_key" ON "SubscriptionAddOn"("subscriptionId","addOnId");
+CREATE UNIQUE INDEX IF NOT EXISTS "SubscriptionAddOn_subscriptionId_addOnId_key" ON "SubscriptionAddOn"("subscriptionId","addOnId");
 ALTER TABLE "SubscriptionAddOn"
 ADD CONSTRAINT "SubscriptionAddOn_subscriptionId_fkey" FOREIGN KEY ("subscriptionId") REFERENCES "Subscription"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 ALTER TABLE "SubscriptionAddOn"
 ADD CONSTRAINT "SubscriptionAddOn_addOnId_fkey" FOREIGN KEY ("addOnId") REFERENCES "AddOn"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
 -- CMS content
-CREATE TABLE "CmsContent" (
+CREATE TABLE IF NOT EXISTS "CmsContent" (
   "id" TEXT NOT NULL,
   "clientId" TEXT,
   "key" TEXT NOT NULL,
@@ -44,6 +46,6 @@ CREATE TABLE "CmsContent" (
   "updatedAt" TIMESTAMP(3) NOT NULL,
   CONSTRAINT "CmsContent_pkey" PRIMARY KEY ("id")
 );
-CREATE UNIQUE INDEX "CmsContent_clientId_key_key" ON "CmsContent"("clientId","key");
+CREATE UNIQUE INDEX IF NOT EXISTS "CmsContent_clientId_key_key" ON "CmsContent"("clientId","key");
 ALTER TABLE "CmsContent"
 ADD CONSTRAINT "CmsContent_clientId_fkey" FOREIGN KEY ("clientId") REFERENCES "Client"("id") ON DELETE SET NULL ON UPDATE CASCADE;
