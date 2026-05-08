@@ -84,6 +84,11 @@ export class UpdateTaskDto {
   @IsBoolean()
   isLodgement?: boolean;
 
+  @ApiPropertyOptional({ example: 'lodgement123' })
+  @IsOptional()
+  @IsString()
+  lodgementId?: string;
+
   @ApiPropertyOptional()
   @IsOptional()
   @IsBoolean()

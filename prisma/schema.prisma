@@ -1010,6 +1010,8 @@ model Task {
   isBlocked          Boolean           @default(false)
   /// Tax / lodgement style task (legacy `isLodgement`).
   isLodgement        Boolean           @default(false)
+  /// Composite lodgement reference key (e.g. entityId-TYPE-PERIOD-YEAR).
+  lodgementId        String?
   /// When true, `recurrenceRule` may include `frequency`, `remaining`, `lastRecurredAt` (see `RecurringTasksJob`).
   isRecurring        Boolean           @default(false)
   recurrenceRule     Json?
@@ -1025,6 +1027,8 @@ model Task {
   billingMode        String?           @default("time")
   billingRate        Decimal?          @db.Decimal(10, 2)
   taskBillingItems   TaskBillingItem[]
+  isBillingFinalized Boolean           @default(false)
+  billingFinalizedAt DateTime?
   createdAt          DateTime          @default(now())
   updatedAt          DateTime          @updatedAt
 
