@@ -43,11 +43,28 @@ export class ServiceCatalogueService {
 
   async createPackage(actor: AuthenticatedUser, dto: CreateServicePackageDto) {
     const clientId = this.requireClient(actor);
+    const lines = Array.isArray((dto as any).lines) ? ((dto as any).lines as any[]) : [];
     return this.prisma.servicePackage.create({
       data: {
         clientId,
-        ...dto,
+        name: dto.name,
+        description: dto.description,
+        basePrice: dto.basePrice,
+        ...(lines.length
+          ? {
+              lines: {
+                create: lines
+                  .map((l) => ({
+                    catalogueItemId: String(l.catalogueItemId ?? '').trim(),
+                    isOptional: Boolean(l.isOptional),
+                    quantity: Number.isFinite(Number(l.quantity)) ? Number(l.quantity) : 1,
+                  }))
+                  .filter((l) => Boolean(l.catalogueItemId)),
+              },
+            }
+          : {}),
       },
+      include: { lines: { include: { catalogueItem: true } } },
     });
   }
 

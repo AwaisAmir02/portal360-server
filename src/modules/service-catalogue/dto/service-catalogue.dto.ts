@@ -50,6 +50,20 @@ export class CreateServicePackageDto {
   @IsOptional()
   @IsNumber()
   basePrice?: number;
+
+  /**
+   * Optional package lines: which catalogue items are included.
+   * Frontend may also send `customFee`, but we currently don't persist it
+   * (use catalogue item defaultFee at engagement time).
+   */
+  @IsOptional()
+  @IsArray()
+  lines?: Array<{
+    catalogueItemId: string;
+    isOptional?: boolean;
+    quantity?: number;
+    customFee?: number;
+  }>;
 }
 
 export class CreateEngagementServiceDto {
