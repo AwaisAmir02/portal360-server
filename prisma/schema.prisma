@@ -144,6 +144,7 @@ enum IntegrationProvider {
   QUICKBOOKS
   GMAIL
   OUTLOOK
+  XPM
 }
 
 enum StoredAssetResourceType {
@@ -310,8 +311,13 @@ model Client {
   verifimeConnection        VerifimeConnection?
   verifimeOrders            VerifimeOrder[]
   verifimeSuggestions       VerifimeSuggestion[]
+  verifimeAustracProgram    VerifimeAustracProgram?
+  verifimeConsentLogs       VerifimeConsentLog[]
+  verifimeSettings          VerifimeSettings?
+  verifimeRiskMapping       VerifimeRiskMapping?
+  verifimeSchedules         VerifimeClientSchedule[]
+  verifimeCheckResults      VerifimeCheckResult[]
   emailRuleExecutionLogs    EmailRuleExecutionLog[]
-  /// Tenant-wide CRM UI preferences (lead stage order/labels, column visibility, etc.).
   crmHubPreferences         Json?
   billingItems              BillingItem[]
   createdAt                 DateTime                     @default(now())
@@ -412,6 +418,10 @@ model User {
   /// Independent TOTP (Google Authenticator) MFA flag
   mfaTotpEnabled           Boolean               @default(false)
   /// Passkeys registered by this user
+  verifimeAustracProgramsCreated  VerifimeAustracProgram[]    @relation("VerifimeAustracProgramCreator")
+  verifimeConsentLogsCreated      VerifimeConsentLog[]        @relation("VerifimeConsentLogCreator")
+  verifimeSettingsOwned           VerifimeSettings[]          @relation("VerifimeSettingsOwner")
+  verifimeSchedulesCreated        VerifimeClientSchedule[]    @relation("VerifimeScheduleCreator")
   passkeys                        Passkey[]
   emailRulesCreated               EmailRule[]           @relation("EmailRuleCreator")
   sharedMailboxesCreated          SharedMailbox[]       @relation("SharedMailboxCreator")
@@ -2353,6 +2363,64 @@ model EmailRuleExecutionLog {
   @@index([clientId, status])
 }
 
+enum VerifimeOnboardingStatus {
+  INIT
+  PROGRAM_READY
+  CONSENT_GIVEN
+  PAYMENT_DONE
+  CONNECTED
+}
+
+enum VerifimeProgramType {
+  EXISTING
+  NEW
+}
+
+enum VerifimeAustracProgramStatus {
+  DRAFT
+  COMPLETE
+  PENDING_SUBMISSION
+}
+
+enum VerifimeConsentType {
+  VERIFICATION_CHECKS
+  AML_CTF_TERMS
+}
+
+enum VerifimeScheduleStatus {
+  ACTIVE
+  PENDING_CONFIRMATION
+  OVERDUE
+  ONE_TIME_DONE
+  PAUSED
+}
+
+enum VerifimeCheckOverallStatus {
+  PASS
+  FAIL
+  PARTIAL
+  PROCESSING
+  EXPIRED
+}
+
+enum VerifimeRiskRating {
+  LOW
+  MEDIUM
+  HIGH
+}
+
+enum VerifimeTriggerSource {
+  AUTO
+  MANUAL
+  CONFIRMED
+}
+
+enum VerifimeFrequency {
+  ONE_TIME
+  YEARLY
+  EVERY_2_YEARS
+}
+
 enum VerifimeStripePaymentStatus {
   PENDING
   SUCCEEDED
@@ -2381,19 +2449,23 @@ enum VerifimePricingCategory {
 }
 
 model VerifimeConnection {
-  id                    String   @id @default(cuid())
-  clientId              String   @unique
-  client                Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
-  connectedByUserId     String
-  connectedBy           User     @relation("VerifimeConnectionCreator", fields: [connectedByUserId], references: [id], onDelete: Restrict)
-  verifimeOrgCode       String?
-  verifimeWebhookSecret String?
-  isActive              Boolean  @default(true)
-  connectedAt           DateTime @default(now())
-  totalOrders           Int      @default(0)
-  totalSpent            Float    @default(0)
-  createdAt             DateTime @default(now())
-  updatedAt             DateTime @updatedAt
+  id                          String                      @id @default(cuid())
+  clientId                    String                      @unique
+  client                      Client                      @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  connectedByUserId           String
+  connectedBy                 User                        @relation("VerifimeConnectionCreator", fields: [connectedByUserId], references: [id], onDelete: Restrict)
+  onboardingStatus            VerifimeOnboardingStatus    @default(INIT)
+  austracProgramId            String?
+  austracProgram              VerifimeAustracProgram?     @relation(fields: [austracProgramId], references: [id])
+  onboardingPaymentIntentId   String?
+  onboardingPaymentStatus     VerifimeStripePaymentStatus @default(PENDING)
+  verifimeOrgCode             String?
+  isActive                    Boolean                     @default(false)
+  connectedAt                 DateTime?
+  totalOrders                 Int                         @default(0)
+  totalSpent                  Float                       @default(0)
+  createdAt                   DateTime                    @default(now())
+  updatedAt                   DateTime                    @updatedAt
 
   @@index([connectedByUserId])
 }
@@ -2428,6 +2500,9 @@ model VerifimeOrder {
   verifimeInviteId      String?
   verifimeStatus        VerifimeOrderStatus         @default(PENDING_INVITE)
   assessmentStatus      String?
+  customerName          String?
+  riskRating            VerifimeRiskRating?
+  triggeredBy           VerifimeTriggerSource       @default(MANUAL)
   verifimeResultData    Json?
   verificationReportUrl String?
   retryCount            Int                         @default(0)
@@ -2474,6 +2549,130 @@ model VerifimeWebhookEvent {
   updatedAt     DateTime              @updatedAt
 
   @@index([referenceData])
+}
+
+model VerifimeAustracProgram {
+  id                      String                       @id @default(cuid())
+  clientId                String                       @unique
+  client                  Client                       @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  userId                  String
+  user                    User                         @relation("VerifimeAustracProgramCreator", fields: [userId], references: [id], onDelete: Restrict)
+  programType             VerifimeProgramType          @default(EXISTING)
+  status                  VerifimeAustracProgramStatus @default(DRAFT)
+  documentBlobName        String?
+  documentName            String?
+  documentMimeType        String?
+  programData             Json?
+  riskFactors             Json?
+  mitigationFactors       Json?
+  customerTypes           String[]                     @default([])
+  aiSummary               String?
+  aiExtractedAt           DateTime?
+  currentStep             Int                          @default(1)
+  completedSteps          Int[]                        @default([])
+  submittedToAustrac      Boolean                      @default(false)
+  submittedToAustracAt    DateTime?
+  createdAt               DateTime                     @default(now())
+  updatedAt               DateTime                     @updatedAt
+
+  connection              VerifimeConnection[]
+
+  @@index([clientId])
+}
+
+model VerifimeConsentLog {
+  id              String             @id @default(cuid())
+  clientId        String
+  client          Client             @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  userId          String
+  user            User               @relation("VerifimeConsentLogCreator", fields: [userId], references: [id], onDelete: Restrict)
+  consentType     VerifimeConsentType
+  accepted        Boolean
+  version         String             @default("1.0")
+  ipAddress       String?
+  userAgent       String?
+  createdAt       DateTime           @default(now())
+
+  @@index([clientId, consentType])
+}
+
+model VerifimeSettings {
+  id                      String           @id @default(cuid())
+  clientId                String           @unique
+  client                  Client           @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  userId                  String
+  user                    User             @relation("VerifimeSettingsOwner", fields: [userId], references: [id], onDelete: Restrict)
+  verificationFrequency   VerifimeFrequency @default(YEARLY)
+  autoRunChecks           Boolean          @default(false)
+  defaultChecks           String[]         @default([])
+  favoriteChecks          String[]         @default([])
+  createdAt               DateTime         @default(now())
+  updatedAt               DateTime         @updatedAt
+}
+
+model VerifimeRiskMapping {
+  id               String   @id @default(cuid())
+  clientId         String   @unique
+  client           Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  austracProgramId String
+  mappings         Json     @default("[]")
+  recommendedChecks String[] @default([])
+  otherChecks      String[] @default([])
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+}
+
+model VerifimeClientSchedule {
+  id                        String               @id @default(cuid())
+  clientId                  String
+  client                    Client               @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  crmEntityId               String
+  createdByUserId           String
+  createdBy                 User                 @relation("VerifimeScheduleCreator", fields: [createdByUserId], references: [id], onDelete: Restrict)
+  clientEmail               String
+  clientName                String?
+  clientPhone               String?
+  firstVerificationDate     DateTime?
+  lastVerificationDate      DateTime?
+  nextDueDate               DateTime?
+  status                    VerifimeScheduleStatus @default(ACTIVE)
+  pendingConfirmationSince  DateTime?
+  selectedChecks            String[]             @default([])
+  favoriteChecks            String[]             @default([])
+  verificationHistory       Json                 @default("[]")
+  createdAt                 DateTime             @default(now())
+  updatedAt                 DateTime             @updatedAt
+
+  checkResults              VerifimeCheckResult[]
+
+  @@unique([clientId, crmEntityId])
+  @@index([nextDueDate, status])
+  @@index([clientId])
+}
+
+model VerifimeCheckResult {
+  id               String                  @id @default(cuid())
+  orderId          String                  @unique
+  clientId         String
+  client           Client                  @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  crmEntityId      String
+  scheduleId       String?
+  schedule         VerifimeClientSchedule? @relation(fields: [scheduleId], references: [id], onDelete: SetNull)
+  runDate          DateTime                @default(now())
+  completedAt      DateTime?
+  triggeredBy      VerifimeTriggerSource   @default(MANUAL)
+  overallStatus    VerifimeCheckOverallStatus @default(PROCESSING)
+  riskRating       VerifimeRiskRating?
+  assessmentStatus String?
+  reportUrl        String?
+  checkResults     Json                    @default("[]")
+  passedChecks     String[]                @default([])
+  failedChecks     String[]                @default([])
+  rawResultData    Json?
+  createdAt        DateTime                @default(now())
+  updatedAt        DateTime                @updatedAt
+
+  @@index([clientId, crmEntityId, createdAt])
 }
 
 model XeroCompanyConnection {

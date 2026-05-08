@@ -33,6 +33,13 @@ import { LegacyV2EmailOAuthController } from './email/legacy-v2-email-oauth.cont
 import { OutlookIntegrationController } from './email/outlook.controller';
 import { OutlookIntegrationService } from './email/outlook-integration.service';
 import { OutlookOAuthService } from './email/outlook-oauth.service';
+// XPM
+import { XpmController } from './xpm/xpm.controller';
+import { XpmIntegrationService } from './xpm/xpm-integration.service';
+import { XpmOAuthService } from './xpm/xpm-oauth.service';
+import { XpmRepository } from './xpm/xpm.repository';
+import { XpmSyncService } from './xpm/xpm-sync.service';
+import { XpmCronService } from './xpm/xpm-cron.service';
 // Xero
 import { XeroIntegrationController } from './xero/xero.controller';
 import { XeroOAuthRootController } from './xero/xero-oauth-root.controller';
@@ -63,6 +70,7 @@ import { XeroTokenGuard } from './xero/guards/xero-token.guard';
     EmailSendController,
     EmailInboxController,
     VerifymyController,
+    XpmController,
   ],
   providers: [
     IntegrationsRepository,
@@ -98,6 +106,12 @@ import { XeroTokenGuard } from './xero/guards/xero-token.guard';
     EmailSendService,
     EmailInboxService,
     ScheduledMessageDispatchJob,
+    // XPM
+    XpmIntegrationService,
+    XpmOAuthService,
+    XpmRepository,
+    XpmSyncService,
+    XpmCronService,
     // Other
     VerifymyService,
     IntegrationOAuthStateService,
