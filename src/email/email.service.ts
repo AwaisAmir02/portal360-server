@@ -23,16 +23,22 @@ export class EmailService {
       this.config.get<string>('auth.resetPasswordBaseUrl') ??
       process.env.RESET_PASSWORD_BASE_URL ??
       '';
-    this.appPublicUrl =
+    this.appPublicUrl = (
       this.config.get<string>('auth.appPublicUrl') ??
       process.env.APP_PUBLIC_URL ??
       process.env.NEXT_PUBLIC_APP_URL ??
-      '';
+      ''
+    ).replace(/\/+$/, '');
     this.isConfigured = apiKey.length > 0;
     if (this.isConfigured) {
       sgMail.setApiKey(apiKey);
     } else {
       this.logger.warn('SendGrid API key missing; email sending is disabled.');
+    }
+    if (this.isConfigured && !this.appPublicUrl.trim()) {
+      this.logger.warn(
+        'SENDGRID_API_KEY is set but APP_PUBLIC_URL / NEXT_PUBLIC_APP_URL is empty — CRM invite emails will not include full links (only token fallback). Set APP_PUBLIC_URL to your Next.js URL (no trailing slash), e.g. https://app.portal360.app',
+      );
     }
   }
 
