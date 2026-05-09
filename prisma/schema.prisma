@@ -6,6 +6,12 @@ generator client {
   provider = "prisma-client-js"
 }
 
+/// Same schema — client emitted into the admin API package when `prisma generate` runs (shared DB).
+generator adminClient {
+  provider = "prisma-client-js"
+  output   = "../../portal360-admin-backend/node_modules/.prisma/client"
+}
+
 datasource db {
   provider = "postgresql"
 }

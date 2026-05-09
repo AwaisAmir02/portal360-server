@@ -101,6 +101,21 @@ export class CrmV2Service {
         primaryEntityId: true,
         primaryContactId: true,
         updatedAt: true,
+        /** Needed for CRM table + hierarchy: match entities to groups without N+1 detail calls */
+        entityLinks: {
+          select: {
+            entity: {
+              select: {
+                id: true,
+                entityName: true,
+                entityType: true,
+                status: true,
+                parentEntityId: true,
+              },
+            },
+          },
+          orderBy: { createdAt: 'asc' },
+        },
       },
     });
     return { rows };
