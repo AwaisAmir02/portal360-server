@@ -34,7 +34,6 @@ type InviteBody = {
 type SignalBody = {
   roomId?: string;
   data?: unknown;
-  /** Other party’s user id — required for targeted 1:1 routing. */
   toUserId?: string;
 };
 
