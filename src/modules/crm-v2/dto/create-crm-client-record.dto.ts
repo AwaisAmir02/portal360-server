@@ -1,4 +1,12 @@
-import { IsArray, IsIn, IsNotEmpty, IsOptional, IsString, ValidateNested } from 'class-validator';
+import {
+  IsArray,
+  IsEmail,
+  IsIn,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+  ValidateNested,
+} from 'class-validator';
 import { Type } from 'class-transformer';
 
 export const CRM_CLIENT_TYPES = [
@@ -17,6 +25,7 @@ export const CRM_CLIENT_STATUSES = [
   'Archived',
 ] as const;
 
+/** Default tiers used by the UI; the actual allowed tiers are configurable per tenant. */
 export const CRM_CLIENT_TIERS = ['Standard', 'Premium', 'Strategic', 'Key'] as const;
 
 export const CRM_PREFERRED_CHANNELS = ['Email', 'Phone', 'Post', 'Portal'] as const;
@@ -41,8 +50,8 @@ export class ClientRecordIdentityDto {
   clientName!: string;
 
   @IsString()
-  @IsIn(CRM_CLIENT_TYPES as unknown as string[])
-  clientType!: (typeof CRM_CLIENT_TYPES)[number];
+  @IsNotEmpty()
+  clientType!: string;
 
   @IsOptional()
   @IsString()
@@ -55,8 +64,8 @@ export class ClientRecordIdentityDto {
 
   @IsOptional()
   @IsString()
-  @IsIn(CRM_CLIENT_TIERS as unknown as string[])
-  clientTier?: (typeof CRM_CLIENT_TIERS)[number];
+  @IsNotEmpty()
+  clientTier?: string;
 
   @IsOptional()
   @IsString()
@@ -66,6 +75,24 @@ export class ClientRecordIdentityDto {
   @IsArray()
   @IsString({ each: true })
   tags?: string[];
+}
+
+/** Public client-invite submit: creates directory contact server-side when unauthenticated. */
+export class InviteSubmittedPrimaryContactDto {
+  @IsString()
+  @IsNotEmpty()
+  firstName!: string;
+
+  @IsString()
+  @IsNotEmpty()
+  lastName!: string;
+
+  @IsEmail()
+  email!: string;
+
+  @IsOptional()
+  @IsString()
+  phone?: string;
 }
 
 export class ClientRecordRelationshipsDto {
@@ -187,5 +214,14 @@ export class CreateCrmClientRecordDto {
   @ValidateNested()
   @Type(() => ClientRecordInternalNotesDto)
   internal?: ClientRecordInternalNotesDto;
+
+  /**
+   * Optional: when the client completes the invite form without an existing contact id,
+   * the server creates a CrmContactV2 from these fields (public invite submit only).
+   */
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => InviteSubmittedPrimaryContactDto)
+  invitePrimaryContact?: InviteSubmittedPrimaryContactDto;
 }
 

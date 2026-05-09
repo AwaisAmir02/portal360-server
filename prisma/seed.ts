@@ -261,7 +261,19 @@ async function main() {
       firstName: 'Platform',
       lastName: 'Admin',
     },
-    update: {},
+    update: {
+      passwordHash,
+      role: UserRole.ADMIN,
+      clientId: null,
+      isActive: true,
+      firstName: 'Platform',
+      lastName: 'Admin',
+      mfaEnabled: false,
+      mfaEmailEnabled: false,
+      mfaSmsEnabled: false,
+      mfaTotpEnabled: false,
+      mfaMethod: null,
+    },
   });
 
   await seedPlanSandboxUsers();
