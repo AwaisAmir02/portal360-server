@@ -278,7 +278,6 @@ async function main() {
 
   await seedPlanSandboxUsers();
   await ensureTenantDeployments();
-
   console.log(
     'Seed complete: free + CMS catalog plans, platform admin, per-plan demo users (demo1, demo2, …), tenant deployments.',
   );

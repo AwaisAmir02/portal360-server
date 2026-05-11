@@ -666,6 +666,47 @@ export class CrmV2Service {
     return '*'.repeat(Math.min(8, Math.max(4, value.length)));
   }
 
+  /** Shape custom field values for API detail responses (mask when the field is sensitive). */
+  private serializeCustomFieldValueForDetail(
+    v: {
+      id: string;
+      fieldId: string;
+      valueString?: string | null;
+      valueNumber?: number | null;
+      valueBoolean?: boolean | null;
+      value?: string | null;
+      valueJson?: unknown;
+      field: { id: string; label: string; type: string; isMasked: boolean };
+    },
+  ) {
+    const f = v.field;
+    let raw = '';
+    if (v.valueBoolean !== null && v.valueBoolean !== undefined) {
+      raw = v.valueBoolean ? 'Yes' : 'No';
+    } else if (v.valueNumber !== null && v.valueNumber !== undefined && !Number.isNaN(v.valueNumber)) {
+      raw = String(v.valueNumber);
+    } else if (v.valueString != null && String(v.valueString).trim()) {
+      raw = String(v.valueString).trim();
+    } else if (v.value != null && String(v.value).trim()) {
+      raw = String(v.value).trim();
+    } else if (v.valueJson !== null && v.valueJson !== undefined) {
+      try {
+        raw = JSON.stringify(v.valueJson);
+      } catch {
+        raw = '';
+      }
+    }
+    const display = raw && f.isMasked ? (this.applyMask(raw) as string) : raw;
+    return {
+      id: v.id,
+      fieldId: f.id,
+      label: f.label,
+      type: f.type,
+      isMasked: f.isMasked,
+      value: display || null,
+    };
+  }
+
   private normalizeAuState(state?: string | null) {
     if (!state) return undefined;
     const value = state.trim().toUpperCase();
@@ -1411,7 +1452,12 @@ export class CrmV2Service {
     const entity = await this.prisma.crmEntityV2.findFirst({
       where: { id, clientId },
       include: {
-        contacts: true,
+        customFieldValues: { include: { field: true } },
+        contacts: {
+          include: {
+            customFieldValues: { include: { field: true } },
+          },
+        },
         ownerships: {
           include: {
             ownerContact: true,
@@ -1423,8 +1469,16 @@ export class CrmV2Service {
     if (!entity) throw new NotFoundException('Entity not found');
     const protectedEntityFields = await this.getProtectedFieldSet(clientId, 'ENTITY');
     const protectedContactFields = await this.getProtectedFieldSet(clientId, 'CONTACT');
+
+    const {
+      customFieldValues: entityCustomRaw,
+      contacts: rawContacts,
+      ...entityRest
+    } = entity;
+
     return {
-      ...entity,
+      ...entityRest,
+      customFieldValues: (entityCustomRaw ?? []).map((v) => this.serializeCustomFieldValueForDetail(v)),
       tfn: protectedEntityFields.has('tfn') ? this.applyMask(entity.tfn) : entity.tfn,
       accountNumber: protectedEntityFields.has('accountNumber')
         ? this.applyMask(entity.accountNumber)
@@ -1434,11 +1488,17 @@ export class CrmV2Service {
         entityKeys: Array.from(protectedEntityFields),
         contactKeys: Array.from(protectedContactFields),
       },
-      contacts: entity.contacts.map((c) => ({
-        ...c,
-        tfn: protectedContactFields.has('tfn') ? this.applyMask(c.tfn) : c.tfn,
-        din: protectedContactFields.has('din') ? this.applyMask(c.din) : c.din,
-      })),
+      contacts: rawContacts.map((c) => {
+        const { customFieldValues: contactCustomRaw, ...cRest } = c;
+        return {
+          ...cRest,
+          tfn: protectedContactFields.has('tfn') ? this.applyMask(c.tfn) : c.tfn,
+          din: protectedContactFields.has('din') ? this.applyMask(c.din) : c.din,
+          customFieldValues: (contactCustomRaw ?? []).map((v) =>
+            this.serializeCustomFieldValueForDetail(v),
+          ),
+        };
+      }),
     };
   }
 
@@ -2029,6 +2089,32 @@ export class CrmV2Service {
       });
       if (!lead) throw new NotFoundException('Lead not found');
 
+      const existingClientRecord = await tx.crmClientRecordV2.findFirst({
+        where: { clientId, convertedFromLeadId: leadId },
+        select: {
+          id: true,
+          clientName: true,
+          clientType: true,
+          clientStatus: true,
+          createdAt: true,
+        },
+      });
+      if (existingClientRecord) {
+        if (lead.status !== 'CLOSED_WON') {
+          await tx.crmLead.update({
+            where: { id: leadId },
+            data: { status: 'CLOSED_WON' },
+          });
+        }
+        return {
+          ok: true as const,
+          clientRecord: existingClientRecord,
+          entity: null,
+          idempotent: true as const,
+        };
+      }
+
+      /** Legacy: lead was converted before client records — keep returning the linked entity only. */
       if (lead.convertedToEntityId) {
         const linked = await tx.crmEntityV2.findFirst({
           where: { id: lead.convertedToEntityId, clientId },
@@ -2040,47 +2126,24 @@ export class CrmV2Service {
               data: { status: 'CLOSED_WON' },
             });
           }
-          return { ok: true, entity: linked, idempotent: true as const };
+          return { ok: true as const, entity: linked, clientRecord: null, idempotent: true as const };
         }
       }
 
-      const entityName =
-        lead.companyName?.trim() || `${lead.firstName ?? ''} ${lead.lastName ?? ''}`.trim() || lead.title;
-      const entityType = lead.companyName?.trim() ? 'COMPANY' : 'INDIVIDUAL';
+      const clientName =
+        lead.companyName?.trim() ||
+        `${lead.firstName ?? ''} ${lead.lastName ?? ''}`.trim() ||
+        lead.title;
+      const clientType = lead.companyName?.trim() ? 'Business Group' : 'Individual / Couple';
 
-      const existingByName = await tx.crmEntityV2.findFirst({
-        where: { clientId, entityName },
-      });
-      if (existingByName) {
-        await tx.crmLead.update({
-          where: { id: leadId },
-          data: { status: 'CLOSED_WON', convertedToEntityId: existingByName.id },
-        });
-        return { ok: true, entity: existingByName, idempotent: true as const };
-      }
-
-      const created = await tx.crmEntityV2.create({
-        data: {
-          clientId,
-          createdById: actor.userId,
-          entityName,
-          entityType,
-          companyCategory: 'General',
-          email: lead.email ?? '',
-          phone: lead.phone ?? '',
-          status: 'ACTIVE',
-          notes: lead.notes ?? undefined,
-          tenantId: clientId,
-        },
-      });
-
-      if (lead.firstName?.trim()) {
-        await tx.crmContactV2.create({
+      let primaryContactId: string | null = null;
+      if (lead.firstName?.trim() || lead.lastName?.trim() || lead.email?.trim()) {
+        const createdContact = await tx.crmContactV2.create({
           data: {
             clientId,
-            entityId: created.id,
+            entityId: null,
             createdById: actor.userId,
-            firstName: lead.firstName?.trim() ?? '',
+            firstName: (lead.firstName?.trim() || 'Lead').slice(0, 200),
             lastName: lead.lastName?.trim() ?? '',
             email: lead.email?.trim() ?? '',
             phone: lead.phone?.trim() ?? '',
@@ -2089,14 +2152,50 @@ export class CrmV2Service {
             hasPortalAccess: false,
           },
         });
+        primaryContactId = createdContact.id;
       }
+
+      const profile: Prisma.InputJsonValue = {
+        internal: {
+          source: 'lead_conversion',
+          leadId,
+          notes: lead.notes ?? undefined,
+        },
+      };
+
+      const record = await tx.crmClientRecordV2.create({
+        data: {
+          clientId,
+          createdById: actor.userId,
+          clientName,
+          clientType,
+          clientStatus: 'Active',
+          industry: lead.industry?.trim() || null,
+          primaryContactId,
+          convertedFromLeadId: leadId,
+          conversionDate: new Date(),
+          profile,
+        },
+        select: {
+          id: true,
+          clientName: true,
+          clientType: true,
+          clientStatus: true,
+          createdAt: true,
+        },
+      });
 
       await tx.crmLead.update({
         where: { id: leadId },
-        data: { status: 'CLOSED_WON', convertedToEntityId: created.id },
+        data: { status: 'CLOSED_WON' },
       });
 
-      return { ok: true, entity: created, idempotent: false as const };
+      return {
+        ok: true as const,
+        clientRecord: record,
+        entity: null,
+        idempotent: false as const,
+      };
     });
   }
 

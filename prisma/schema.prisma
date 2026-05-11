@@ -134,6 +134,8 @@ enum CrmActivityStatusV2 {
 enum CrmCustomFieldAttachToV2 {
   ENTITY
   CONTACT
+  LEAD
+  CLIENT_RECORD
 }
 
 enum CrmCustomFieldTypeV2 {

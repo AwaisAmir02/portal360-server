@@ -44,6 +44,12 @@ export default () => {
       apiKey: process.env.SENDGRID_API_KEY ?? '',
       fromEmail: process.env.SENDGRID_FROM_EMAIL ?? 'no-reply@portal360.local',
     },
+    /** PNG logo for email headers (SVG is unreliable in many clients). Override with PORTAL360_EMAIL_LOGO_URL. */
+    email: {
+      portalLogoUrl:
+        process.env.PORTAL360_EMAIL_LOGO_URL?.trim() ||
+        'https://res.cloudinary.com/dpz0exww7/image/upload/v1778464172/b3n4jj4hrzycpv915e4e.png',
+    },
     /** Optional: forward feedback to external SaaS admin (legacy parity). */
     saasAdmin: {
       url: process.env.SAAS_ADMIN_URL ?? '',

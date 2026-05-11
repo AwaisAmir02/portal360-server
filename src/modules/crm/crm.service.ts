@@ -132,6 +132,7 @@ export class CrmService {
       },
       include: {
         parentLead: { select: { id: true, title: true } },
+        convertedToClientRecord: { select: { id: true, clientName: true } },
         customFieldValues: {
           include: {
             field: {
@@ -316,6 +317,7 @@ export class CrmService {
       where: { id, clientId },
       include: {
         parentLead: { select: { id: true, title: true } },
+        convertedToClientRecord: { select: { id: true, clientName: true } },
         customFieldValues: {
           include: {
             field: {
