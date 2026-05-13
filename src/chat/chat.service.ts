@@ -81,6 +81,14 @@ export class ChatService {
       actor.userId,
       { id: row.id, roomKey, body: row.body },
     );
+
+    const fileAttachments = (dto.attachments ?? []).filter(
+      (a) => a.fileUrl?.trim() && a.fileName?.trim(),
+    );
+    if (fileAttachments.length > 0) {
+      void this.saveChatFilesToFileCenter(actor.userId, fileAttachments);
+    }
+
     return row;
   }
 
@@ -129,6 +137,41 @@ export class ChatService {
       body: row.body,
     });
     return row;
+  }
+
+  private async getOrCreateChatSharedFolder(userId: string): Promise<string> {
+    const existing = await this.prisma.userPersonalFolder.findFirst({
+      where: { userId, name: 'Chat Shared Files' },
+      select: { id: true },
+    });
+    if (existing) return existing.id;
+    const created = await this.prisma.userPersonalFolder.create({
+      data: { userId, name: 'Chat Shared Files', colorKey: 'violet' },
+    });
+    return created.id;
+  }
+
+  private async saveChatFilesToFileCenter(
+    userId: string,
+    attachments: Array<{ fileName: string; fileUrl: string; mimeType?: string; sizeBytes?: number }>,
+  ): Promise<void> {
+    try {
+      const folderId = await this.getOrCreateChatSharedFolder(userId);
+      for (const a of attachments) {
+        await this.prisma.userPersonalFile.create({
+          data: {
+            userId,
+            folderId,
+            fileName: a.fileName.trim(),
+            fileUrl: a.fileUrl.trim(),
+            mimeType: a.mimeType?.trim() ?? null,
+            sizeBytes: typeof a.sizeBytes === 'number' ? a.sizeBytes : null,
+          },
+        });
+      }
+    } catch {
+      // Non-fatal: file center save must not block chat
+    }
   }
 
   private async broadcastMessage(

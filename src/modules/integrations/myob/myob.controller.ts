@@ -7,7 +7,9 @@ import {
   Param,
   Post,
   Query,
+  Res,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import {
   ApiBearerAuth,
   ApiBody,
@@ -32,11 +34,18 @@ import {
 } from './dto/myob-contact-action.dto';
 import { MyobIgnoreTenantDto, MyobRestoreTenantDto } from './dto/myob-ignore-tenant.dto';
 import { MyobIntegrationService } from './myob-integration.service';
+import { MyobPushService } from './myob-push.service';
+import { IntegrationSyncLogService } from '../integration-sync-log.service';
+import { handleOAuthBrowserCallback } from '../oauth-browser-redirect.handler';
 
 @ApiTags('Integrations — MYOB')
 @Controller('integrations/myob')
 export class MyobIntegrationController {
-  constructor(private readonly myob: MyobIntegrationService) {}
+  constructor(
+    private readonly myob: MyobIntegrationService,
+    private readonly push: MyobPushService,
+    private readonly syncLog: IntegrationSyncLogService,
+  ) { }
 
   // ═══════════════════════════════════════════════════════════════
   // OAuth flow
@@ -70,16 +79,19 @@ export class MyobIntegrationController {
   @ApiQuery({ name: 'code', required: true, description: 'Authorization code from MYOB' })
   @ApiQuery({ name: 'state', required: true, description: 'Opaque state returned from /authorize' })
   @ApiQuery({ name: 'businessId', required: false, description: 'Business ID from MYOB Business accounts' })
-  @ApiResponse({ status: 200, description: 'Connection stored; returns company files list' })
+  @ApiResponse({ status: 302, description: 'Redirects to frontend marketplace with connect_result params' })
   callbackGet(
+    @Res({ passthrough: false }) res: Response,
     @Query('code') code?: string,
     @Query('state') state?: string,
     @Query('businessId') businessId?: string,
   ) {
-    if (!code?.trim() || !state?.trim()) {
-      throw new BadRequestException('Missing code or state');
-    }
-    return this.myob.completeOAuth(code.trim(), state.trim(), businessId?.trim());
+    return handleOAuthBrowserCallback(
+      res,
+      'MYOB',
+      { code, state },
+      () => this.myob.completeOAuth(code!.trim(), state!.trim(), businessId?.trim()),
+    );
   }
 
   /**
@@ -409,5 +421,43 @@ export class MyobIntegrationController {
     @Body() dto: MyobMapContactDto,
   ) {
     return this.myob.mapContactFromMyob(actor, dto);
+  }
+
+  @Post('push/contact')
+  @ApiBearerAuth('access-token') @Roles(UserRole.USER)
+  @ApiOperation({ summary: 'Push contact to MYOB' })
+  pushContact(@CurrentUser() actor: AuthenticatedUser, @Body() body: {
+    portalId: string; firstName: string; lastName: string;
+    email?: string; phone?: string; companyName?: string; abn?: string;
+  }) {
+    if (!body.portalId || !body.firstName || !body.lastName)
+      throw new BadRequestException('portalId, firstName, lastName required');
+    return this.push.pushContact(actor.clientId!, body);
+  }
+
+  @Post('push/invoice')
+  @ApiBearerAuth('access-token') @Roles(UserRole.USER)
+  @ApiOperation({ summary: 'Push invoice to MYOB' })
+  pushInvoice(@CurrentUser() actor: AuthenticatedUser, @Body() body: {
+    portalId: string; customerUid: string;
+    lineItems: Array<{ description: string; unitPrice: number; quantity: number }>;
+    date?: string; invoiceNumber?: string;
+  }) {
+    if (!body.portalId || !body.customerUid || !body.lineItems?.length)
+      throw new BadRequestException('portalId, customerUid, lineItems required');
+    return this.push.pushInvoice(actor.clientId!, body);
+  }
+
+  @Get('sync-logs')
+  @ApiBearerAuth('access-token') @Roles(UserRole.USER)
+  @ApiOperation({ summary: 'MYOB sync logs' })
+  getSyncLogs(@CurrentUser() actor: AuthenticatedUser,
+    @Query('entityType') entityType?: string, @Query('status') status?: string,
+    @Query('take') take?: string, @Query('skip') skip?: string,
+  ) {
+    return this.syncLog.findLogs({
+      clientId: actor.clientId!, provider: 'MYOB',
+      entityType, status, take: take ? +take : 50, skip: skip ? +skip : 0
+    });
   }
 }

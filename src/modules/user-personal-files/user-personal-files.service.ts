@@ -664,4 +664,20 @@ export class UserPersonalFilesService {
     await this.prisma.userPersonalFile.delete({ where: { id: fileId } });
     return { ok: true };
   }
+
+  async listFiles(actor: AuthenticatedUser, search?: string) {
+    return this.prisma.userPersonalFile.findMany({
+      where: {
+        userId: actor.userId,
+        ...(search?.trim()
+          ? { fileName: { contains: search.trim(), mode: 'insensitive' } }
+          : {}),
+      },
+      include: {
+        folder: { select: { id: true, name: true } },
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 200,
+    });
+  }
 }

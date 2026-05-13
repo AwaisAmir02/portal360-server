@@ -5,12 +5,15 @@ import { IntegrationSyncOrchestratorService } from './integration-sync-orchestra
 import { IntegrationTokenService } from './integration-token.service';
 import { IntegrationsController } from './integrations.controller';
 import { IntegrationsRepository } from './integrations.repository';
+import { IntegrationSyncLogService } from './integration-sync-log.service';
+import { IntegrationEntityMappingService } from './integration-entity-mapping.service';
 import { IntegrationsService } from './integrations.service';
 import { MyobIntegrationController } from './myob/myob.controller';
 import { MyobIntegrationService } from './myob/myob-integration.service';
 import { MyobOAuthService } from './myob/myob-oauth.service';
 import { MyobRepository } from './myob/myob.repository';
 import { MyobSyncService } from './myob/myob-sync.service';
+import { MyobPushService } from './myob/myob-push.service';
 import { QuickbooksIntegrationController } from './quickbooks/quickbooks.controller';
 import { QuickbooksWebhookController } from './quickbooks/quickbooks-webhook.controller';
 import { QuickbooksIntegrationService } from './quickbooks/quickbooks-integration.service';
@@ -19,6 +22,7 @@ import { QuickbooksRepository } from './quickbooks/quickbooks.repository';
 import { QuickbooksSyncService } from './quickbooks/quickbooks-sync.service';
 import { QuickbooksCronService } from './quickbooks/quickbooks-cron.service';
 import { QuickbooksWebhookService } from './quickbooks/quickbooks-webhook.service';
+import { QuickBooksPushService } from './quickbooks/quickbooks-push.service';
 import { VerifymyController } from './verifymy/verifymy.controller';
 import { VerifymyService } from './verifymy/verifymy.service';
 import { EmailInboxController } from './email/email-inbox.controller';
@@ -40,6 +44,8 @@ import { XpmOAuthService } from './xpm/xpm-oauth.service';
 import { XpmRepository } from './xpm/xpm.repository';
 import { XpmSyncService } from './xpm/xpm-sync.service';
 import { XpmCronService } from './xpm/xpm-cron.service';
+import { XpmPushService } from './xpm/xpm-push.service';
+import { XpmGroupsService } from './xpm/xpm-groups.service';
 // Xero
 import { XeroIntegrationController } from './xero/xero.controller';
 import { XeroOAuthRootController } from './xero/xero-oauth-root.controller';
@@ -54,6 +60,7 @@ import { XeroCronService } from './xero/xero-cron.service';
 import { XeroLoggerService } from './xero/xero-logger.service';
 import { XeroWebhookService } from './xero/xero-webhook.service';
 import { XeroTokenGuard } from './xero/guards/xero-token.guard';
+import { XeroPushService } from './xero/xero-push.service';
 
 @Module({
   controllers: [
@@ -75,6 +82,8 @@ import { XeroTokenGuard } from './xero/guards/xero-token.guard';
   providers: [
     IntegrationsRepository,
     IntegrationsService,
+    IntegrationSyncLogService,
+    IntegrationEntityMappingService,
     // Xero
     XeroIntegrationService,
     XeroOAuthService,
@@ -86,11 +95,13 @@ import { XeroTokenGuard } from './xero/guards/xero-token.guard';
     XeroLoggerService,
     XeroWebhookService,
     XeroTokenGuard,
+    XeroPushService,
     // MYOB
     MyobIntegrationService,
     MyobOAuthService,
     MyobRepository,
     MyobSyncService,
+    MyobPushService,
     // QuickBooks
     QuickbooksIntegrationService,
     QuickbooksOAuthService,
@@ -98,6 +109,7 @@ import { XeroTokenGuard } from './xero/guards/xero-token.guard';
     QuickbooksSyncService,
     QuickbooksCronService,
     QuickbooksWebhookService,
+    QuickBooksPushService,
     // Email
     GmailOAuthService,
     GmailIntegrationService,
@@ -112,6 +124,8 @@ import { XeroTokenGuard } from './xero/guards/xero-token.guard';
     XpmRepository,
     XpmSyncService,
     XpmCronService,
+    XpmPushService,
+    XpmGroupsService,
     // Other
     VerifymyService,
     IntegrationOAuthStateService,
@@ -131,6 +145,8 @@ import { XeroTokenGuard } from './xero/guards/xero-token.guard';
     OutlookIntegrationService,
     XeroTokenGuard,
     XeroLoggerService,
+    IntegrationSyncLogService,
+    IntegrationEntityMappingService,
   ],
 })
-export class IntegrationsModule {}
+export class IntegrationsModule { }

@@ -330,6 +330,13 @@ export class EmailSyncService {
     });
     if (!account) throw new Error('Email account not found');
 
+    if (dto.attachmentUrls?.length) {
+      const fetched = await this.fetchAttachmentUrls(dto.attachmentUrls);
+      if (fetched.length) {
+        dto.attachmentFiles = [...(dto.attachmentFiles ?? []), ...fetched];
+      }
+    }
+
     const accessToken = this.decryptToken(account.accessTokenEnc);
 
     if (account.provider === EmailAccountProvider.GMAIL) {
@@ -338,6 +345,36 @@ export class EmailSyncService {
       return this.sendViaOutlook(accessToken, dto);
     }
     throw new Error('Unsupported provider for sending');
+  }
+
+  private async fetchAttachmentUrls(
+    urls: string[],
+  ): Promise<Array<{ name: string; contentType?: string; contentBase64: string }>> {
+    const results: Array<{ name: string; contentType?: string; contentBase64: string }> = [];
+    for (const url of urls.slice(0, 10)) {
+      try {
+        if (url.startsWith('data:')) {
+          const match = url.match(/^data:([^;,]+);base64,(.+)$/s);
+          if (match) {
+            const [, contentType, contentBase64] = match;
+            results.push({ name: 'attachment', contentType, contentBase64 });
+          }
+          continue;
+        }
+        if (!url.startsWith('http://') && !url.startsWith('https://')) continue;
+        const res = await fetch(url);
+        if (!res.ok) continue;
+        const buf = Buffer.from(await res.arrayBuffer());
+        if (buf.length > 25_000_000) continue;
+        const contentType = res.headers.get('content-type')?.split(';')[0].trim() ?? 'application/octet-stream';
+        const rawName = url.split('/').pop()?.split('?')[0] ?? 'attachment';
+        const name = decodeURIComponent(rawName) || 'attachment';
+        results.push({ name, contentType, contentBase64: buf.toString('base64') });
+      } catch {
+        // skip failed downloads — don't block the send
+      }
+    }
+    return results;
   }
 
   private async sendViaGmail(

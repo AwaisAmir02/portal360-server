@@ -6,6 +6,7 @@ import { IntegrationsRepository } from './integrations.repository';
 import { MyobSyncService } from './myob/myob-sync.service';
 import { QuickbooksSyncService } from './quickbooks/quickbooks-sync.service';
 import { XeroSyncService } from './xero/xero-sync.service';
+import { XpmSyncService } from './xpm/xpm-sync.service';
 
 const SYNC_LOCK_TTL_SEC = 30 * 60;
 
@@ -18,6 +19,7 @@ export class IntegrationSyncOrchestratorService {
     private readonly xeroSync: XeroSyncService,
     private readonly myobSync: MyobSyncService,
     private readonly quickbooksSync: QuickbooksSyncService,
+    private readonly xpmSync: XpmSyncService,
     private readonly locks: DistributedLockService,
   ) {}
 
@@ -58,6 +60,9 @@ export class IntegrationSyncOrchestratorService {
       } else if (provider === 'QUICKBOOKS') {
         const summary = await this.quickbooksSync.syncFull(clientId);
         this.logger.log({ msg: 'quickbooks_sync_ok', clientId, ...summary });
+      } else if (provider === 'XPM') {
+        await this.xpmSync.syncAll(clientId);
+        this.logger.log({ msg: 'xpm_sync_ok', clientId });
       }
       await this.integrations.updateManyLastSync(clientId, provider, {
         lastSyncAt: new Date(),

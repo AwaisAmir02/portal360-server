@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { Cron } from '@nestjs/schedule';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { XpmSyncService } from './xpm-sync.service';
+import { XpmGroupsService } from './xpm-groups.service';
 
 @Injectable()
 export class XpmCronService {
@@ -10,9 +11,10 @@ export class XpmCronService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly syncService: XpmSyncService,
+    private readonly groupsService: XpmGroupsService,
   ) {}
 
-  /** Every 6 hours — pull fresh Jobs, Clients, Staff, Tasks and last-365-day Time entries. */
+  /** Every 6 hours — pull fresh Jobs, Clients, Staff, Tasks, Time entries, and Groups. */
   @Cron('0 */6 * * *', { timeZone: 'Asia/Kolkata', name: 'xpm_6h' })
   async run6h(): Promise<void> {
     await this.runForAllClients();
@@ -41,6 +43,16 @@ export class XpmCronService {
     for (const { clientId } of connections) {
       try {
         await this.syncService.syncAll(clientId);
+
+        // Also sync groups on each run (non-fatal if it fails)
+        await this.groupsService.fetchAllGroups(clientId).catch((err) => {
+          this.logger.warn({
+            msg: 'xpm_cron_groups_failed',
+            clientId,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        });
+
         success++;
       } catch (err) {
         failed++;

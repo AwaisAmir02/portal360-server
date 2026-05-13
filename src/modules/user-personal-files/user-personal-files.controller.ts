@@ -6,6 +6,7 @@ import {
   Param,
   Patch,
   Post,
+  Query,
   UploadedFile,
   UseInterceptors,
 } from '@nestjs/common';
@@ -188,5 +189,15 @@ export class UserPersonalFilesController {
   @ApiOperation({ summary: 'Email a 6-digit code for delete confirmation' })
   sendDeleteOtp(@CurrentUser() actor: AuthenticatedUser) {
     return this.svc.sendDeleteOtp(actor);
+  }
+
+  @Roles(UserRole.USER, UserRole.CLIENT, UserRole.ADMIN)
+  @Get('files')
+  @ApiOperation({ summary: 'Flat list of all personal files (for attachment picker); optional ?q= search' })
+  listFiles(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Query('q') q?: string,
+  ) {
+    return this.svc.listFiles(actor, q);
   }
 }
