@@ -73,6 +73,10 @@ export class AddClientWizardEntityDto {
   @IsNotEmpty()
   companyCategory!: string;
 
+  @IsOptional()
+  @IsString()
+  imageUrl?: string;
+
   @IsEmail()
   email!: string;
 

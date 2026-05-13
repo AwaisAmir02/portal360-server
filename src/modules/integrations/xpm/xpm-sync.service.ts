@@ -2,6 +2,8 @@ import { Injectable, Logger } from '@nestjs/common';
 import { XMLParser } from 'fast-xml-parser';
 import { Prisma } from '@prisma/client';
 import { IntegrationTokenService } from '../integration-token.service';
+import { IntegrationSyncLogService } from '../integration-sync-log.service';
+import { IntegrationEntityMappingService } from '../integration-entity-mapping.service';
 import { XpmRepository } from './xpm.repository';
 
 const PM_BASE = 'https://api.xero.com/practicemanager/3.1';
@@ -80,6 +82,8 @@ export class XpmSyncService {
   constructor(
     private readonly tokens: IntegrationTokenService,
     private readonly repo: XpmRepository,
+    private readonly syncLog: IntegrationSyncLogService,
+    private readonly entityMapping: IntegrationEntityMappingService,
   ) {}
 
   async syncAll(clientId: string): Promise<{
@@ -147,7 +151,16 @@ export class XpmSyncService {
       },
     ];
 
+    // entityType → portalEntityType for mapping
+    const entityTypeMap: Record<string, string> = {
+      [XPM_RESOURCE.Jobs]: 'Task',
+      [XPM_RESOURCE.Clients]: 'Client',
+      [XPM_RESOURCE.Staff]: 'Staff',
+      [XPM_RESOURCE.Tasks]: 'TaskType',
+    };
+
     for (const spec of specs) {
+      const resourceStart = Date.now();
       try {
         let xml: string;
         try {
@@ -169,6 +182,28 @@ export class XpmSyncService {
           ? await this.repo.upsertSyncedRows(clientId, spec.resourceType, normalized)
           : 0;
         upsertsByType[spec.resourceType] = n;
+
+        // Build entity mappings for inbound records so outbound push can find them
+        const portalType = entityTypeMap[spec.resourceType] ?? spec.resourceType;
+        for (const row of normalized) {
+          await this.entityMapping.upsertMapping({
+            clientId, provider: 'XPM',
+            portalEntityType: portalType,
+            portalEntityId: row.externalId,   // xpm ID doubles as the reference key during inbound
+            externalEntityType: spec.resourceType,
+            externalId: row.externalId,
+            syncDirection: 'inbound',
+            syncStatus: 'synced',
+          }).catch(() => {/* non-fatal */});
+        }
+
+        await this.syncLog.log({
+          clientId, provider: 'XPM', syncDirection: 'inbound',
+          entityType: spec.resourceType, operation: 'SYNC', status: 'success',
+          triggeredBy: 'cron',
+          responsePayload: { count: n },
+          durationMs: Date.now() - resourceStart,
+        });
       } catch (e) {
         anyError = true;
         const msg = e instanceof Error ? e.message : String(e);
@@ -179,10 +214,17 @@ export class XpmSyncService {
           resourceType: spec.resourceType,
           error: msg,
         });
+        await this.syncLog.log({
+          clientId, provider: 'XPM', syncDirection: 'inbound',
+          entityType: spec.resourceType, operation: 'SYNC', status: 'error',
+          errorMessage: lastErr, triggeredBy: 'cron',
+          durationMs: Date.now() - resourceStart,
+        });
       }
     }
 
     // Time entries: rolling last 365 days (XPM API max range)
+    const timeStart = Date.now();
     try {
       const to = new Date();
       const from = new Date(Date.now() - 365 * 24 * 60 * 60 * 1000);
@@ -200,11 +242,24 @@ export class XpmSyncService {
         ? await this.repo.upsertSyncedRows(clientId, XPM_RESOURCE.Time, normalized)
         : 0;
       upsertsByType[XPM_RESOURCE.Time] = n;
+
+      await this.syncLog.log({
+        clientId, provider: 'XPM', syncDirection: 'inbound',
+        entityType: XPM_RESOURCE.Time, operation: 'SYNC', status: 'success',
+        triggeredBy: 'cron', responsePayload: { count: n },
+        durationMs: Date.now() - timeStart,
+      });
     } catch (e) {
       anyError = true;
       const msg = e instanceof Error ? e.message : String(e);
       lastErr = msg.slice(0, 500);
       this.logger.warn({ msg: 'xpm_time_sync_failed', clientId, error: msg });
+      await this.syncLog.log({
+        clientId, provider: 'XPM', syncDirection: 'inbound',
+        entityType: XPM_RESOURCE.Time, operation: 'SYNC', status: 'error',
+        errorMessage: lastErr, triggeredBy: 'cron',
+        durationMs: Date.now() - timeStart,
+      });
     }
 
     await this.repo.setLastSync(clientId, anyError ? lastErr : null);

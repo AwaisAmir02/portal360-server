@@ -59,16 +59,9 @@ export class PlanLimitsService {
   }
 
   /** Max worksheets: numeric cap, or (N per workspace) × workspace slots from plan. */
-  private worksheetCapFromLimits(limits: PlanLimits): number | null {
-    const raw = limits['worksheets'] ?? limits['maxWorksheets'];
+  private workspaceCapFromLimits(limits: PlanLimits): number | null {
+    const raw = limits['workspaces'] ?? limits['maxWorkspaces'];
     if (raw == null) return null;
-    const slots = this.parseNumericPlanLimit(limits['workspaces']) ?? 1;
-    const safeSlots = Math.max(1, slots);
-    if (typeof raw === 'string' && /per/i.test(raw)) {
-      const per = this.parseNumericPlanLimit(raw);
-      if (per == null) return null;
-      return per * safeSlots;
-    }
     return this.parseNumericPlanLimit(raw);
   }
 
@@ -177,14 +170,14 @@ export class PlanLimitsService {
     const [
       usedBytes,
       userUsed,
-      wsUsed,
+      workspaceUsed,
       contactUsed,
       leadUsed,
       taskUsed,
     ] = await Promise.all([
       this.sumTenantPersonalFileBytes(clientId),
       this.prisma.user.count({ where: { clientId, isActive: true } }),
-      this.prisma.worksheet.count({ where: { clientId, isDeleted: false } }),
+      this.prisma.crmClientRecordV2.count({ where: { clientId } }),
       this.prisma.crmContact.count({ where: { clientId } }),
       this.prisma.crmLead.count({ where: { clientId } }),
       this.prisma.task.count({ where: { clientId, isDeleted: false } }),
@@ -197,7 +190,7 @@ export class PlanLimitsService {
 
     const emptyMeters = {
       users: { used: userUsed, limit: null, percentUsed: null },
-      worksheets: { used: wsUsed, limit: null, percentUsed: null },
+      worksheets: { used: workspaceUsed, limit: null, percentUsed: null },
       contacts: { used: contactUsed, limit: null, percentUsed: null },
       crmEntities: { used: leadUsed, limit: null, percentUsed: null },
       tasks: { used: taskUsed, limit: null, percentUsed: null },
@@ -232,7 +225,7 @@ export class PlanLimitsService {
     const userLimit = this.parseNumericPlanLimit(
       limits['users'] ?? limits['maxUsers'],
     );
-    const wsLimit = this.worksheetCapFromLimits(limits);
+    const workspaceLimit = this.workspaceCapFromLimits(limits);
     const contactLimit = this.parseNumericPlanLimit(limits['contacts']);
     const clientsLimit = this.parseNumericPlanLimit(
       limits['clients'] ?? limits['maxClients'],
@@ -257,9 +250,9 @@ export class PlanLimitsService {
         percentUsed: this.meterPct(userUsed, userLimit),
       },
       worksheets: {
-        used: wsUsed,
-        limit: wsLimit,
-        percentUsed: this.meterPct(wsUsed, wsLimit),
+        used: workspaceUsed,
+        limit: workspaceLimit,
+        percentUsed: this.meterPct(workspaceUsed, workspaceLimit),
       },
       contacts: {
         used: contactUsed,
@@ -343,16 +336,14 @@ export class PlanLimitsService {
     }
   }
 
-  async assertCanCreateWorksheet(clientId: string): Promise<void> {
+  async assertCanCreateWorkspace(clientId: string): Promise<void> {
     const limits = await this.getPlanLimits(clientId);
-    const max = this.worksheetCapFromLimits(limits);
+    const max = this.workspaceCapFromLimits(limits);
     if (max == null) return;
-    const current = await this.prisma.worksheet.count({
-      where: { clientId, isDeleted: false },
-    });
+    const current = await this.prisma.crmClientRecordV2.count({ where: { clientId } });
     if (current >= max) {
       throw new ForbiddenException(
-        `Plan limit exceeded: max worksheets is ${max}`,
+        `Plan limit exceeded: max workspaces is ${max}`,
       );
     }
   }

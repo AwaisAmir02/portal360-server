@@ -71,6 +71,11 @@ export class MyobRepository {
     return this.integrations.findSyncedRecordsAll(clientId, 'MYOB', resourceType);
   }
 
+  async findSyncedPage(clientId: string, resourceType: string, skip: number, take: number) {
+    const [rows] = await this.integrations.findSyncedRecordsPage(clientId, 'MYOB', resourceType, skip, take);
+    return rows;
+  }
+
   // ─── ExternalContactMapping ───────────────────────────────────────────────
 
   findContactMappings(

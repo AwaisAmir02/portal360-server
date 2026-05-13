@@ -278,6 +278,8 @@ model Client {
   integrationConnections    IntegrationConnection[]
   syncedExternalRecords     SyncedExternalRecord[]
   externalContactMappings   ExternalContactMapping[]
+  integrationEntityMappings IntegrationEntityMapping[]
+  integrationSyncLogs       IntegrationSyncLog[]
   xeroCompanyConnections    XeroCompanyConnection[]
   communicationFolders      CommunicationFolder[]
   communicationFiles        CommunicationFile[]
@@ -566,6 +568,61 @@ model ExternalContactMapping {
   updatedAt       DateTime              @updatedAt
 
   @@unique([clientId, provider, resourceType, externalId])
+  @@index([clientId, provider, status])
+}
+
+/// Bidirectional entity ID mapping between Portal360 and external integrations.
+/// Prevents duplicate creation and enables safe re-sync + conflict detection.
+model IntegrationEntityMapping {
+  id                 String              @id @default(cuid())
+  clientId           String
+  client             Client              @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  provider           IntegrationProvider
+  portalEntityType   String
+  portalEntityId     String
+  externalEntityType String
+  externalId         String
+  /// "inbound" | "outbound" | "bidirectional"
+  syncDirection      String              @default("bidirectional")
+  /// "synced" | "pending" | "error" | "conflict"
+  syncStatus         String              @default("synced")
+  lastSyncedAt       DateTime?
+  metadata           Json?
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @updatedAt
+
+  @@unique([clientId, provider, portalEntityType, portalEntityId])
+  @@unique([clientId, provider, externalEntityType, externalId])
+  @@index([clientId, provider, portalEntityType])
+  @@index([clientId, provider, externalEntityType])
+  @@index([clientId, provider, syncStatus])
+}
+
+/// Detailed log of every sync operation (inbound and outbound) across all integrations.
+model IntegrationSyncLog {
+  id              String              @id @default(cuid())
+  clientId        String
+  client          Client              @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  provider        IntegrationProvider
+  /// "inbound" | "outbound"
+  syncDirection   String
+  entityType      String
+  entityId        String?
+  /// "CREATE" | "UPDATE" | "DELETE" | "SYNC" | "WEBHOOK"
+  operation       String
+  /// "success" | "error" | "skipped" | "conflict"
+  status          String
+  requestPayload  Json?
+  responsePayload Json?
+  errorMessage    String?
+  retryCount      Int                 @default(0)
+  /// "webhook" | "cron" | "manual" | "queue"
+  triggeredBy     String?
+  durationMs      Int?
+  createdAt       DateTime            @default(now())
+
+  @@index([clientId, provider, createdAt])
+  @@index([clientId, provider, entityType])
   @@index([clientId, provider, status])
 }
 
@@ -1377,6 +1434,7 @@ model CrmEntityV2 {
   tradingName           String?
   entityType            CrmEntityTypeV2
   companyCategory       String?
+  imageUrl              String?
   email                 String?
   phone                 String?
   currency              String                  @default("AUD")
@@ -1545,6 +1603,7 @@ model CrmContactV2 {
   lastName          String
   preferredName     String?
   formerName        String?
+  imageUrl          String?
   title             String?                 // Mr, Mrs, Ms, Dr, Prof
   suffix            String?                 // Jr, Sr, II
   dateOfBirth       DateTime?

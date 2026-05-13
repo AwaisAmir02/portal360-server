@@ -22,6 +22,7 @@ import { BatchDeleteFilesDto } from './dto/batch-delete-files.dto';
 import { CreatePersonalFileDto } from './dto/create-personal-file.dto';
 import { MovePersonalFolderDto } from './dto/move-personal-folder.dto';
 import { SensitiveDeleteDto } from './dto/sensitive-delete.dto';
+import { UpdatePersonalFileDto } from './dto/update-personal-file.dto';
 import { UpdatePersonalFolderDto } from './dto/update-personal-folder.dto';
 import { CreateShareLinkDto } from './dto/create-share-link.dto';
 
@@ -650,6 +651,38 @@ export class UserPersonalFilesService {
     return { ok: true, deleted: unique.length };
   }
 
+  async updateFile(
+    actor: AuthenticatedUser,
+    fileId: string,
+    dto: UpdatePersonalFileDto,
+  ) {
+    const row = await this.prisma.userPersonalFile.findFirst({
+      where: { id: fileId, userId: actor.userId },
+    });
+    if (!row) throw new NotFoundException('File not found');
+
+    const nextFolderId = dto.folderId?.trim();
+    if (nextFolderId && nextFolderId !== row.folderId) {
+      const folder = await this.prisma.userPersonalFolder.findFirst({
+        where: { id: nextFolderId, userId: actor.userId },
+      });
+      if (!folder) throw new NotFoundException('Target folder not found');
+    }
+
+    const fileName = dto.fileName?.trim();
+    if (dto.fileName != null && !fileName) {
+      throw new BadRequestException('File name is required');
+    }
+
+    return this.prisma.userPersonalFile.update({
+      where: { id: fileId },
+      data: {
+        ...(fileName ? { fileName } : {}),
+        ...(nextFolderId ? { folderId: nextFolderId } : {}),
+      },
+    });
+  }
+
   async deleteFile(
     actor: AuthenticatedUser,
     fileId: string,
@@ -663,5 +696,21 @@ export class UserPersonalFilesService {
     await this.storage.deactivateAssetByUrl(row.fileUrl);
     await this.prisma.userPersonalFile.delete({ where: { id: fileId } });
     return { ok: true };
+  }
+
+  async listFiles(actor: AuthenticatedUser, search?: string) {
+    return this.prisma.userPersonalFile.findMany({
+      where: {
+        userId: actor.userId,
+        ...(search?.trim()
+          ? { fileName: { contains: search.trim(), mode: 'insensitive' } }
+          : {}),
+      },
+      include: {
+        folder: { select: { id: true, name: true } },
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 200,
+    });
   }
 }

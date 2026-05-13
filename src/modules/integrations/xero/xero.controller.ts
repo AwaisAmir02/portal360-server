@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -30,12 +31,18 @@ import { UpdateXeroOnboardingDto } from './dto/xero-onboarding.dto';
 import { handleXeroOAuthBrowserCallback } from './xero-browser-callback.handler';
 import { XeroIntegrationService } from './xero-integration.service';
 import { XeroExceptionFilter } from './filters/xero-exception.filter';
+import { XeroPushService } from './xero-push.service';
+import { IntegrationSyncLogService } from '../integration-sync-log.service';
 
 @ApiTags('Integrations — Xero')
 @Controller('integrations/xero')
 @UseFilters(XeroExceptionFilter)
 export class XeroIntegrationController {
-  constructor(private readonly xero: XeroIntegrationService) {}
+  constructor(
+    private readonly xero: XeroIntegrationService,
+    private readonly push: XeroPushService,
+    private readonly syncLog: IntegrationSyncLogService,
+  ) { }
 
   // ─── OAuth / Connection ────────────────────────────────────────────────────
 
@@ -436,6 +443,108 @@ export class XeroIntegrationController {
     @Body() dto: XeroTenantActionDto,
   ) {
     return { mapped: true, tenantId: dto.tenantId, clientId: actor.clientId };
+  }
+
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.USER)
+  @Post('push/contact')
+  @ApiOperation({ summary: 'Push a Portal360 contact to Xero (create or update)' })
+  pushContact(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Body() body: {
+      portalId: string;
+      name: string;
+      email?: string;
+      phone?: string;
+      firstName?: string;
+      lastName?: string;
+      accountNumber?: string;
+      taxNumber?: string;
+      isSupplier?: boolean;
+      isCustomer?: boolean;
+      addressLine1?: string;
+      city?: string;
+      country?: string;
+    },
+  ) {
+    if (!body.portalId || !body.name) throw new BadRequestException('portalId and name are required');
+    return this.push.pushContact(actor.clientId!, body);
+  }
+
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.USER)
+  @Post('push/invoice')
+  @ApiOperation({ summary: 'Push an invoice to Xero (create or update)' })
+  pushInvoice(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Body() body: {
+      portalId: string;
+      type: 'ACCREC' | 'ACCPAY';
+      contactXeroId: string;
+      lineItems: Array<{
+        description: string;
+        quantity: number;
+        unitAmount: number;
+        accountCode?: string;
+        taxType?: string;
+      }>;
+      date?: string;
+      dueDate?: string;
+      reference?: string;
+      currencyCode?: string;
+      status?: 'DRAFT' | 'SUBMITTED' | 'AUTHORISED';
+    },
+  ) {
+    if (!body.portalId || !body.contactXeroId || !body.lineItems?.length) {
+      throw new BadRequestException('portalId, contactXeroId, and lineItems are required');
+    }
+    return this.push.pushInvoice(actor.clientId!, body);
+  }
+
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.USER)
+  @Post('push/payment')
+  @ApiOperation({ summary: 'Record a payment against a Xero invoice' })
+  recordPayment(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Body() body: {
+      portalId: string;
+      invoiceXeroId: string;
+      accountXeroId: string;
+      amount: number;
+      date: string;
+      reference?: string;
+    },
+  ) {
+    if (!body.portalId || !body.invoiceXeroId || !body.accountXeroId || !body.amount || !body.date) {
+      throw new BadRequestException('portalId, invoiceXeroId, accountXeroId, amount, date are required');
+    }
+    return this.push.recordPayment(actor.clientId!, body);
+  }
+
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.USER)
+  @Get('sync-logs')
+  @ApiOperation({ summary: 'Get Xero sync logs' })
+  @ApiQuery({ name: 'entityType', required: false })
+  @ApiQuery({ name: 'status', required: false })
+  @ApiQuery({ name: 'take', required: false, type: Number })
+  @ApiQuery({ name: 'skip', required: false, type: Number })
+  getSyncLogs(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Query('entityType') entityType?: string,
+    @Query('status') status?: string,
+    @Query('take') take?: string,
+    @Query('skip') skip?: string,
+  ) {
+    return this.syncLog.findLogs({
+      clientId: actor.clientId!,
+      provider: 'XERO',
+      entityType,
+      status,
+      take: take ? +take : 50,
+      skip: skip ? +skip : 0,
+    });
   }
 
   // ─── Private helpers ───────────────────────────────────────────────────────

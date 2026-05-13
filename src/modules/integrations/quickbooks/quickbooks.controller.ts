@@ -7,7 +7,9 @@ import {
   Param,
   Post,
   Query,
+  Res,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import {
   ApiBearerAuth,
   ApiBody,
@@ -25,11 +27,18 @@ import { QuickbooksCallbackDto } from './dto/quickbooks-callback.dto';
 import { UpdateQuickbooksOnboardingDto } from './dto/quickbooks-onboarding.dto';
 import { CreateQuickbooksInvoiceDto } from './dto/quickbooks-invoice.dto';
 import { QuickbooksIntegrationService } from './quickbooks-integration.service';
+import { QuickBooksPushService } from './quickbooks-push.service';
+import { IntegrationSyncLogService } from '../integration-sync-log.service';
+import { handleOAuthBrowserCallback } from '../oauth-browser-redirect.handler';
 
 @ApiTags('Integrations — QuickBooks')
 @Controller('integrations/quickbooks')
 export class QuickbooksIntegrationController {
-  constructor(private readonly quickbooks: QuickbooksIntegrationService) {}
+  constructor(
+    private readonly quickbooks: QuickbooksIntegrationService,
+    private readonly push: QuickBooksPushService,
+    private readonly syncLog: IntegrationSyncLogService,
+  ) { }
 
   // ─── OAuth / Connection ────────────────────────────────────────────────────
 
@@ -49,14 +58,17 @@ export class QuickbooksIntegrationController {
   @ApiQuery({ name: 'state', required: true })
   @ApiQuery({ name: 'realmId', required: true, description: 'Intuit company realm id' })
   callbackGet(
+    @Res({ passthrough: false }) res: Response,
     @Query('code') code?: string,
     @Query('state') state?: string,
     @Query('realmId') realmId?: string,
   ) {
-    if (!code?.trim() || !state?.trim()) {
-      throw new BadRequestException('Missing code or state');
-    }
-    return this.quickbooks.completeOAuth(code.trim(), state.trim(), realmId?.trim());
+    return handleOAuthBrowserCallback(
+      res,
+      'QUICKBOOKS',
+      { code, state },
+      () => this.quickbooks.completeOAuth(code!.trim(), state!.trim(), realmId?.trim()),
+    );
   }
 
   @Public()
@@ -328,6 +340,47 @@ export class QuickbooksIntegrationController {
     @Body() dto: UpdateQuickbooksOnboardingDto,
   ) {
     return this.quickbooks.updateOnboardingStatus(actor, dto);
+  }
+
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.USER)
+  @Post('push/customer')
+  @ApiOperation({ summary: 'Push contact as customer to QuickBooks' })
+  pushCustomer(@CurrentUser() actor: AuthenticatedUser, @Body() body: {
+    portalId: string; displayName: string; firstName?: string;
+    lastName?: string; email?: string; phone?: string; companyName?: string;
+  }) {
+    if (!body.portalId || !body.displayName) throw new BadRequestException('portalId and displayName required');
+    return this.push.pushCustomer(actor.clientId!, body);
+  }
+
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.USER)
+  @Post('push/invoice')
+  @ApiOperation({ summary: 'Push invoice to QuickBooks' })
+  pushInvoice(@CurrentUser() actor: AuthenticatedUser, @Body() body: {
+    portalId: string; customerQbId: string;
+    lineItems: Array<{ description: string; amount: number; quantity?: number; unitPrice?: number }>;
+    txnDate?: string; dueDate?: string; docNumber?: string;
+  }) {
+    if (!body.portalId || !body.customerQbId || !body.lineItems?.length) {
+      throw new BadRequestException('portalId, customerQbId, lineItems required');
+    }
+    return this.push.pushInvoice(actor.clientId!, body);
+  }
+
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.USER)
+  @Get('sync-logs')
+  @ApiOperation({ summary: 'QuickBooks sync logs' })
+  getSyncLogs(@CurrentUser() actor: AuthenticatedUser,
+    @Query('entityType') entityType?: string, @Query('status') status?: string,
+    @Query('take') take?: string, @Query('skip') skip?: string,
+  ) {
+    return this.syncLog.findLogs({
+      clientId: actor.clientId!, provider: 'QUICKBOOKS',
+      entityType, status, take: take ? +take : 50, skip: skip ? +skip : 0
+    });
   }
 
   // ─── Private helpers ───────────────────────────────────────────────────────

@@ -6,6 +6,7 @@ import {
   Param,
   Patch,
   Post,
+  Query,
   UploadedFile,
   UseInterceptors,
 } from '@nestjs/common';
@@ -22,6 +23,7 @@ import { CreateShareLinkDto } from './dto/create-share-link.dto';
 import { CreatePersonalFolderDto } from './dto/create-personal-folder.dto';
 import { MovePersonalFolderDto } from './dto/move-personal-folder.dto';
 import { SensitiveDeleteDto } from './dto/sensitive-delete.dto';
+import { UpdatePersonalFileDto } from './dto/update-personal-file.dto';
 import { UpdatePersonalFolderDto } from './dto/update-personal-folder.dto';
 import { UserPersonalFilesService } from './user-personal-files.service';
 
@@ -173,6 +175,17 @@ export class UserPersonalFilesController {
   }
 
   @Roles(UserRole.USER, UserRole.CLIENT, UserRole.ADMIN)
+  @Patch('files/:fileId')
+  @ApiOperation({ summary: 'Rename a file or move it to another folder' })
+  updateFile(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('fileId') fileId: string,
+    @Body() dto: UpdatePersonalFileDto,
+  ) {
+    return this.svc.updateFile(actor, fileId, dto);
+  }
+
+  @Roles(UserRole.USER, UserRole.CLIENT, UserRole.ADMIN)
   @Delete('files/:fileId')
   @ApiOperation({ summary: 'Delete file row (requires password or OTP)' })
   deleteFile(
@@ -188,5 +201,15 @@ export class UserPersonalFilesController {
   @ApiOperation({ summary: 'Email a 6-digit code for delete confirmation' })
   sendDeleteOtp(@CurrentUser() actor: AuthenticatedUser) {
     return this.svc.sendDeleteOtp(actor);
+  }
+
+  @Roles(UserRole.USER, UserRole.CLIENT, UserRole.ADMIN)
+  @Get('files')
+  @ApiOperation({ summary: 'Flat list of all personal files (for attachment picker); optional ?q= search' })
+  listFiles(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Query('q') q?: string,
+  ) {
+    return this.svc.listFiles(actor, q);
   }
 }

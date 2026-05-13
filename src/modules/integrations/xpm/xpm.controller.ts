@@ -4,13 +4,17 @@ import {
   Controller,
   Delete,
   Get,
+  Param,
   Post,
   Query,
+  Res,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import {
   ApiBearerAuth,
   ApiBody,
   ApiOperation,
+  ApiParam,
   ApiQuery,
   ApiResponse,
   ApiTags,
@@ -25,6 +29,10 @@ import { UpdateXpmOnboardingDto } from './dto/xpm-onboarding.dto';
 import { XpmIntegrationService } from './xpm-integration.service';
 import { XpmRepository } from './xpm.repository';
 import { XPM_RESOURCE } from './xpm-sync.service';
+import { XpmPushService } from './xpm-push.service';
+import { XpmGroupsService } from './xpm-groups.service';
+import { IntegrationSyncLogService } from '../integration-sync-log.service';
+import { handleOAuthBrowserCallback } from '../oauth-browser-redirect.handler';
 
 @ApiTags('Integrations — XPM')
 @Controller('integrations/xpm')
@@ -32,6 +40,9 @@ export class XpmController {
   constructor(
     private readonly xpm: XpmIntegrationService,
     private readonly repo: XpmRepository,
+    private readonly push: XpmPushService,
+    private readonly groups: XpmGroupsService,
+    private readonly syncLogSvc: IntegrationSyncLogService,
   ) {}
 
   // ─── OAuth / Connection ───────────────────────────────────────────────────
@@ -47,17 +58,20 @@ export class XpmController {
 
   @Public()
   @Get('callback')
-  @ApiOperation({ summary: 'OAuth redirect from Xero (browser GET)' })
+  @ApiOperation({ summary: 'OAuth redirect from Xero/XPM (browser GET)' })
   @ApiQuery({ name: 'code', required: true })
   @ApiQuery({ name: 'state', required: true })
   callbackGet(
+    @Res({ passthrough: false }) res: Response,
     @Query('code') code?: string,
     @Query('state') state?: string,
   ) {
-    if (!code?.trim() || !state?.trim()) {
-      throw new BadRequestException('Missing code or state');
-    }
-    return this.xpm.completeOAuth(code.trim(), state.trim());
+    return handleOAuthBrowserCallback(
+      res,
+      'XPM',
+      { code, state },
+      () => this.xpm.completeOAuth(code!.trim(), state!.trim()),
+    );
   }
 
   @Public()
@@ -235,5 +249,224 @@ export class XpmController {
     @Body() dto: UpdateXpmOnboardingDto,
   ) {
     return this.xpm.updateOnboardingStatus(actor, dto);
+  }
+
+  // ─── Push: Client (Portal360 → XPM) ─────────────────────────────────────────
+
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.USER)
+  @Post('push/client')
+  @ApiOperation({ summary: 'Push a Portal360 client record to XPM (create or update)' })
+  @ApiResponse({ status: 200, description: '{ xpmId: string }' })
+  pushClient(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Body() body: {
+      portalId: string;
+      name: string;
+      email?: string;
+      phone?: string;
+      address?: string;
+      city?: string;
+      country?: string;
+      taxNumber?: string;
+      groupId?: string;
+    },
+  ) {
+    if (!body.portalId || !body.name) throw new BadRequestException('portalId and name are required');
+    return this.push.pushClient(actor.clientId!, body);
+  }
+
+  // ─── Push: Job (Portal360 → XPM) ─────────────────────────────────────────────
+
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.USER)
+  @Post('push/job')
+  @ApiOperation({ summary: 'Push a Portal360 task/job to XPM (create or update)' })
+  pushJob(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Body() body: {
+      portalId: string;
+      name: string;
+      description?: string;
+      clientXpmId?: string;
+      managerXpmId?: string;
+      partnerXpmId?: string;
+      startDate?: string;
+      dueDate?: string;
+      status?: string;
+      budget?: number;
+    },
+  ) {
+    if (!body.portalId || !body.name) throw new BadRequestException('portalId and name are required');
+    return this.push.pushJob(actor.clientId!, body);
+  }
+
+  // ─── Push: Staff (Portal360 → XPM) ───────────────────────────────────────────
+
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.USER)
+  @Post('push/staff')
+  @ApiOperation({ summary: 'Push a Portal360 staff member to XPM (create or update)' })
+  pushStaff(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Body() body: {
+      portalId: string;
+      firstName: string;
+      lastName: string;
+      email?: string;
+      phone?: string;
+      isPartner?: boolean;
+      isManager?: boolean;
+    },
+  ) {
+    if (!body.portalId || !body.firstName || !body.lastName) {
+      throw new BadRequestException('portalId, firstName and lastName are required');
+    }
+    return this.push.pushStaff(actor.clientId!, body);
+  }
+
+  // ─── Push: Task type (Portal360 → XPM) ───────────────────────────────────────
+
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.USER)
+  @Post('push/task')
+  @ApiOperation({ summary: 'Push a Portal360 task type to XPM (create or update)' })
+  pushTask(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Body() body: {
+      portalId: string;
+      name: string;
+      description?: string;
+      chargeableRate?: number;
+    },
+  ) {
+    if (!body.portalId || !body.name) throw new BadRequestException('portalId and name are required');
+    return this.push.pushTask(actor.clientId!, body);
+  }
+
+  // ─── Push: Timesheet (Portal360 → XPM) ───────────────────────────────────────
+
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.USER)
+  @Post('push/timesheet')
+  @ApiOperation({ summary: 'Push a timesheet entry to XPM' })
+  pushTimesheet(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Body() body: {
+      portalId: string;
+      jobXpmId: string;
+      staffXpmId: string;
+      taskXpmId?: string;
+      date: string;
+      units: number;
+      description?: string;
+    },
+  ) {
+    if (!body.portalId || !body.jobXpmId || !body.staffXpmId || !body.date || body.units == null) {
+      throw new BadRequestException('portalId, jobXpmId, staffXpmId, date and units are required');
+    }
+    return this.push.pushTimesheet(actor.clientId!, body);
+  }
+
+  // ─── Groups: Fetch (XPM → Portal360) ─────────────────────────────────────────
+
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.USER)
+  @Post('groups/sync')
+  @ApiOperation({ summary: 'Fetch all groups from XPM and store in Portal360 (inbound)' })
+  syncGroups(@CurrentUser() actor: AuthenticatedUser) {
+    return this.groups.fetchAllGroups(actor.clientId!);
+  }
+
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.USER)
+  @Get('groups/:type')
+  @ApiOperation({ summary: 'List cached XPM groups (Client | Staff | Job)' })
+  @ApiParam({ name: 'type', enum: ['Client', 'Staff', 'Job'] })
+  @ApiQuery({ name: 'page', required: false, type: Number })
+  @ApiQuery({ name: 'pageSize', required: false, type: Number })
+  getGroups(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('type') type: string,
+    @Query('page') page = '1',
+    @Query('pageSize') pageSize = '50',
+  ) {
+    const validTypes = ['Client', 'Staff', 'Job'];
+    if (!validTypes.includes(type)) throw new BadRequestException('type must be Client, Staff or Job');
+    return this.repo.findSyncedPage(actor.clientId!, `${type}Groups`, +page, +pageSize);
+  }
+
+  // ─── Groups: Push (Portal360 → XPM) ──────────────────────────────────────────
+
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.USER)
+  @Post('groups')
+  @ApiOperation({ summary: 'Create a group in XPM (outbound)' })
+  createGroup(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Body() body: { name: string; type: 'Client' | 'Staff' | 'Job' },
+  ) {
+    if (!body.name || !body.type) throw new BadRequestException('name and type are required');
+    return this.groups.pushGroup(actor.clientId!, body);
+  }
+
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.USER)
+  @Post('groups/:xpmGroupId')
+  @ApiOperation({ summary: 'Update a group in XPM (outbound)' })
+  @ApiParam({ name: 'xpmGroupId', description: 'XPM group UUID' })
+  updateGroup(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('xpmGroupId') xpmGroupId: string,
+    @Body() body: { name: string; type: 'Client' | 'Staff' | 'Job' },
+  ) {
+    if (!body.name || !body.type) throw new BadRequestException('name and type are required');
+    return this.groups.updateGroup(actor.clientId!, xpmGroupId, body);
+  }
+
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.USER)
+  @Delete('groups/:type/:xpmGroupId')
+  @ApiOperation({ summary: 'Delete a group from XPM (outbound)' })
+  @ApiParam({ name: 'type', enum: ['Client', 'Staff', 'Job'] })
+  @ApiParam({ name: 'xpmGroupId', description: 'XPM group UUID' })
+  deleteGroup(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('type') type: string,
+    @Param('xpmGroupId') xpmGroupId: string,
+  ) {
+    const validTypes = ['Client', 'Staff', 'Job'];
+    if (!validTypes.includes(type)) throw new BadRequestException('type must be Client, Staff or Job');
+    return this.groups.deleteGroup(actor.clientId!, xpmGroupId, type as 'Client' | 'Staff' | 'Job');
+  }
+
+  // ─── Sync Logs ────────────────────────────────────────────────────────────────
+
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.USER)
+  @Get('sync-logs')
+  @ApiOperation({ summary: 'Get XPM sync logs for the current client' })
+  @ApiQuery({ name: 'entityType', required: false })
+  @ApiQuery({ name: 'status', required: false })
+  @ApiQuery({ name: 'syncDirection', required: false })
+  @ApiQuery({ name: 'take', required: false, type: Number })
+  @ApiQuery({ name: 'skip', required: false, type: Number })
+  getSyncLogs(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Query('entityType') entityType?: string,
+    @Query('status') status?: string,
+    @Query('syncDirection') syncDirection?: string,
+    @Query('take') take?: string,
+    @Query('skip') skip?: string,
+  ) {
+    return this.syncLogSvc.findLogs({
+      clientId: actor.clientId!,
+      provider: 'XPM',
+      entityType,
+      status,
+      syncDirection,
+      take: take ? +take : 50,
+      skip: skip ? +skip : 0,
+    });
   }
 }

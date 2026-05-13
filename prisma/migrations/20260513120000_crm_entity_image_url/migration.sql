@@ -1,0 +1,2 @@
+ALTER TABLE "CrmEntityV2"
+ADD COLUMN IF NOT EXISTS "imageUrl" TEXT;

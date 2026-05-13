@@ -1,5 +1,17 @@
-import { Body, Controller, Delete, Get, Param, Patch, Post, Query } from '@nestjs/common';
-import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Param,
+  Patch,
+  Post,
+  Query,
+  UploadedFile,
+  UseInterceptors,
+} from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { ApiBearerAuth, ApiConsumes, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { UserRole } from '@prisma/client';
 import { Public } from '../../common/decorators/public.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
@@ -218,6 +230,21 @@ export class CrmV2Controller {
     @Param('id') id: string,
   ) {
     return this.crmV2Service.syncPortalLoginFromContact(user, id);
+  }
+
+  @Roles(UserRole.USER)
+  @Post('entities/:id/image/upload')
+  @UseInterceptors(
+    FileInterceptor('file', { limits: { fileSize: 20_000_000 } }),
+  )
+  @ApiConsumes('multipart/form-data')
+  @ApiOperation({ summary: 'Upload entity image to secure storage' })
+  uploadEntityImage(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @UploadedFile() file: Express.Multer.File,
+  ) {
+    return this.crmV2Service.uploadEntityImage(user, id, file);
   }
 
   @Roles(UserRole.USER)

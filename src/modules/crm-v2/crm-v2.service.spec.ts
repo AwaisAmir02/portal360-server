@@ -7,7 +7,10 @@ describe('CrmV2Service', () => {
       crmFieldProtectionPolicyV2: { findMany: jest.fn().mockResolvedValue([]) },
     } as any;
     const workflowAutomation = { handleClientAdded: jest.fn() } as any;
-    const service = new CrmV2Service(prisma, workflowAutomation);
+    const email = { sendMail: jest.fn() } as any;
+    const storage = {} as any;
+    const planLimits = { assertCanCreateWorkspace: jest.fn() } as any;
+    const service = new CrmV2Service(prisma, workflowAutomation, email, storage, planLimits);
     await expect(
       service.addClientWizard(
         { userId: 'u1', clientId: 'c1', role: 'USER' as any, email: 'a@a.com' },
