@@ -11,6 +11,7 @@ import { OutlookOAuthService } from './email/outlook-oauth.service';
 import { MyobOAuthService } from './myob/myob-oauth.service';
 import { QuickbooksOAuthService } from './quickbooks/quickbooks-oauth.service';
 import { XeroOAuthService } from './xero/xero-oauth.service';
+import { XpmOAuthService } from './xpm/xpm-oauth.service';
 
 const SKEW_MS = 5 * 60 * 1000;
 
@@ -26,6 +27,7 @@ export class IntegrationTokenService {
     private readonly quickbooksOAuth: QuickbooksOAuthService,
     private readonly gmailOAuth: GmailOAuthService,
     private readonly outlookOAuth: OutlookOAuthService,
+    private readonly xpmOAuth: XpmOAuthService,
   ) {}
 
   private encryptionKey(): string {
@@ -179,6 +181,39 @@ export class IntegrationTokenService {
       tokenExpiresAt: expiresAt,
     });
     this.logger.log({ msg: 'outlook_token_refreshed', connectionId: conn.id });
+    return access;
+  }
+
+  async ensureXpmAccessToken(conn: IntegrationConnection): Promise<string> {
+    const key = this.encryptionKey();
+    let access = decryptIntegrationSecret(conn.accessTokenEnc, key);
+    const expires = conn.tokenExpiresAt ? conn.tokenExpiresAt.getTime() : 0;
+    if (expires > Date.now() + SKEW_MS) {
+      return access;
+    }
+    if (!conn.refreshTokenEnc) {
+      throw new Error('XPM refresh token missing; reconnect XPM.');
+    }
+    const refreshPlain = decryptIntegrationSecret(conn.refreshTokenEnc, key);
+    let t: Awaited<ReturnType<XpmOAuthService['refreshAccessToken']>>;
+    try {
+      t = await this.xpmOAuth.refreshAccessToken(refreshPlain);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      throw new Error(`xpm_reconnect_required:${message}`);
+    }
+    access = t.access_token;
+    const refreshEnc = t.refresh_token
+      ? encryptIntegrationSecret(t.refresh_token, key)
+      : conn.refreshTokenEnc;
+    const accessEnc = encryptIntegrationSecret(access, key);
+    const expiresAt = new Date(Date.now() + (t.expires_in ?? 1800) * 1000);
+    await this.integrations.updateConnectionTokens(conn.id, {
+      accessTokenEnc: accessEnc,
+      refreshTokenEnc: refreshEnc,
+      tokenExpiresAt: expiresAt,
+    });
+    this.logger.log({ msg: 'xpm_token_refreshed', connectionId: conn.id });
     return access;
   }
 }

@@ -7,9 +7,46 @@ import { IntegrationTokenService } from '../integration-token.service';
 import { IntegrationsRepository } from '../integrations.repository';
 import { QuickbooksRepository } from './quickbooks.repository';
 
+const QB_MINOR_VERSION = 73;
+
 type QbMetadata = { useSandbox?: boolean };
 
-type QbQueryEntity = 'Customer' | 'Invoice';
+export type QbSyncFrequency = 'MIN_30' | 'DAILY' | 'WEEKLY';
+
+export const QB_ALL_RESOURCES = [
+  'Customer',
+  'Vendor',
+  'Invoice',
+  'Bill',
+  'Item',
+  'Account',
+  'Payment',
+  'CreditMemo',
+  'Purchase',
+  'PurchaseOrder',
+  'JournalEntry',
+  'Department',
+  'Class',
+  'TaxCode',
+  'TaxRate',
+  'BillPayment',
+  'Employee',
+] as const;
+
+const FREQUENCY_RESOURCES: Record<QbSyncFrequency, readonly string[]> = {
+  MIN_30: ['Customer', 'Invoice', 'Vendor'],
+  DAILY: [
+    'Bill',
+    'Item',
+    'Account',
+    'Payment',
+    'CreditMemo',
+    'Purchase',
+    'PurchaseOrder',
+    'JournalEntry',
+  ],
+  WEEKLY: ['Department', 'Class', 'TaxCode', 'TaxRate', 'BillPayment', 'Employee'],
+};
 
 @Injectable()
 export class QuickbooksSyncService {
@@ -24,12 +61,8 @@ export class QuickbooksSyncService {
 
   private resolveUseSandbox(conn: IntegrationConnection | null): boolean {
     const meta = (conn?.metadata ?? {}) as QbMetadata;
-    if (typeof meta.useSandbox === 'boolean') {
-      return meta.useSandbox;
-    }
-    return (
-      this.config.get<boolean>('integrations.quickbooks.useSandbox') !== false
-    );
+    if (typeof meta.useSandbox === 'boolean') return meta.useSandbox;
+    return this.config.get<boolean>('integrations.quickbooks.useSandbox') !== false;
   }
 
   private apiBaseUrl(useSandbox: boolean): string {
@@ -38,58 +71,114 @@ export class QuickbooksSyncService {
       : 'https://quickbooks.api.intuit.com';
   }
 
-  async syncFull(
-    clientId: string,
-  ): Promise<{ resourceTypes: string[]; totalUpserts: number }> {
+  // ─── Full Sync ─────────────────────────────────────────────────────────────
+
+  async syncFull(clientId: string): Promise<{ resourceTypes: string[]; totalUpserts: number }> {
     const conn = await this.qbRepo.findConnection(clientId);
-    if (!conn?.externalOrgId) {
-      throw new Error('QuickBooks connection or realm id missing');
-    }
+    if (!conn?.externalOrgId) throw new Error('QuickBooks connection or realm id missing');
+
     const access = await this.tokens.ensureQuickbooksAccessToken(conn);
     const realmId = conn.externalOrgId;
     const base = this.apiBaseUrl(this.resolveUseSandbox(conn));
     const resourceTypes: string[] = [];
     let totalUpserts = 0;
 
-    const companyN = await this.syncCompanyInfo(
-      clientId,
-      base,
-      realmId,
-      access,
-    );
-    totalUpserts += companyN;
-    resourceTypes.push('CompanyInfo');
+    // CompanyInfo first so we can cache the company name
+    try {
+      const n = await this.syncCompanyInfo(clientId, base, realmId, access);
+      totalUpserts += n;
+      resourceTypes.push('CompanyInfo');
 
-    const customerN = await this.syncQueryPaged(
-      clientId,
-      base,
-      realmId,
-      access,
-      'Customer',
-      'Customer',
-    );
-    totalUpserts += customerN;
-    resourceTypes.push('Customer');
+      // Cache company name in connection metadata
+      const [companyRecords] = await this.integrations.findSyncedRecordsPage(
+        clientId,
+        'QUICKBOOKS',
+        'CompanyInfo',
+        0,
+        1,
+      );
+      const info = companyRecords[0]?.payload as Record<string, unknown> | undefined;
+      if (info?.CompanyName) {
+        await this.integrations.patchConnectionMetadata(clientId, 'QUICKBOOKS', {
+          companyName: String(info.CompanyName),
+        });
+      }
+    } catch (err) {
+      this.logger.warn({
+        msg: 'quickbooks_sync_companyinfo_failed',
+        clientId,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
 
-    const invoiceN = await this.syncQueryPaged(
-      clientId,
-      base,
-      realmId,
-      access,
-      'Invoice',
-      'Invoice',
-    );
-    totalUpserts += invoiceN;
-    resourceTypes.push('Invoice');
+    for (const resource of QB_ALL_RESOURCES) {
+      try {
+        const n = await this.syncQueryPaged(clientId, base, realmId, access, resource, resource);
+        totalUpserts += n;
+        resourceTypes.push(resource);
+      } catch (err) {
+        this.logger.warn({
+          msg: 'quickbooks_sync_resource_failed',
+          clientId,
+          resource,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
 
-    this.logger.log({
-      msg: 'quickbooks_sync_full_done',
-      clientId,
-      totalUpserts,
-      resourceTypes,
+    await this.integrations.updateManyLastSync(clientId, 'QUICKBOOKS', {
+      lastSyncAt: new Date(),
+      lastSyncError: null,
     });
+
+    this.logger.log({ msg: 'quickbooks_sync_full_done', clientId, totalUpserts, resourceTypes });
     return { resourceTypes, totalUpserts };
   }
+
+  // ─── Frequency-based Sync ──────────────────────────────────────────────────
+
+  async syncByFrequency(clientId: string, frequency: QbSyncFrequency): Promise<void> {
+    const conn = await this.qbRepo.findConnection(clientId);
+    if (!conn?.externalOrgId) throw new Error('QuickBooks connection or realm id missing');
+
+    const access = await this.tokens.ensureQuickbooksAccessToken(conn);
+    const realmId = conn.externalOrgId;
+    const base = this.apiBaseUrl(this.resolveUseSandbox(conn));
+    const resources = FREQUENCY_RESOURCES[frequency];
+
+    for (const resource of resources) {
+      try {
+        await this.syncQueryPaged(clientId, base, realmId, access, resource, resource);
+      } catch (err) {
+        this.logger.warn({
+          msg: `quickbooks_sync_${frequency.toLowerCase()}_resource_failed`,
+          clientId,
+          resource,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+
+    await this.integrations.updateManyLastSync(clientId, 'QUICKBOOKS', { lastSyncAt: new Date() });
+  }
+
+  // ─── Single Resource Sync (used by webhook) ────────────────────────────────
+
+  async syncSingleResource(
+    clientId: string,
+    resourceType: string,
+    queryOverride?: string,
+  ): Promise<number> {
+    const conn = await this.qbRepo.findConnection(clientId);
+    if (!conn?.externalOrgId) throw new Error('QuickBooks connection or realm id missing');
+
+    const access = await this.tokens.ensureQuickbooksAccessToken(conn);
+    const realmId = conn.externalOrgId;
+    const base = this.apiBaseUrl(this.resolveUseSandbox(conn));
+    return this.syncQueryPaged(clientId, base, realmId, access, resourceType, resourceType, queryOverride);
+  }
+
+  // ─── Private helpers ───────────────────────────────────────────────────────
 
   private async syncCompanyInfo(
     clientId: string,
@@ -97,12 +186,9 @@ export class QuickbooksSyncService {
     realmId: string,
     access: string,
   ): Promise<number> {
-    const url = `${base}/v3/company/${realmId}/companyinfo/${realmId}?minorversion=65`;
+    const url = `${base}/v3/company/${realmId}/companyinfo/${realmId}?minorversion=${QB_MINOR_VERSION}`;
     const res = await fetch(url, {
-      headers: {
-        Authorization: `Bearer ${access}`,
-        Accept: 'application/json',
-      },
+      headers: { Authorization: `Bearer ${access}`, Accept: 'application/json' },
     });
     if (!res.ok) {
       const text = await res.text();
@@ -113,46 +199,42 @@ export class QuickbooksSyncService {
       });
       throw new Error(`QuickBooks CompanyInfo request failed (${res.status})`);
     }
-    const json = (await res.json()) as {
-      CompanyInfo?: Record<string, unknown>;
-    };
+    const json = (await res.json()) as { CompanyInfo?: Record<string, unknown> };
     const companyInfo = json.CompanyInfo;
     if (!companyInfo || typeof companyInfo !== 'object') {
       throw new Error('QuickBooks CompanyInfo missing in API response');
     }
-    return this.integrations.upsertSyncedRows(
-      clientId,
-      'QUICKBOOKS',
-      'CompanyInfo',
-      [{ externalId: realmId, payload: companyInfo as Prisma.InputJsonValue }],
-    );
+    return this.integrations.upsertSyncedRows(clientId, 'QUICKBOOKS', 'CompanyInfo', [
+      { externalId: realmId, payload: companyInfo as Prisma.InputJsonValue },
+    ]);
   }
 
-  /**
-   * Paginated SQL query against QBO (max 1000 rows per request per Intuit docs).
-   */
+  /** Paginated SQL query against QBO (max 1000 rows per request per Intuit docs). */
   private async syncQueryPaged(
     clientId: string,
     base: string,
     realmId: string,
     access: string,
-    entityName: QbQueryEntity,
+    entityName: string,
     resourceType: string,
+    queryOverride?: string,
   ): Promise<number> {
     const maxResults = 1000;
     let start = 1;
     let upserts = 0;
     let guard = 0;
+
     while (guard < 500) {
       guard += 1;
-      const query = `select * from ${entityName} startposition ${start} maxresults ${maxResults}`;
-      const url = `${base}/v3/company/${realmId}/query?query=${encodeURIComponent(query)}&minorversion=65`;
+      const query =
+        queryOverride ??
+        `select * from ${entityName} startposition ${start} maxresults ${maxResults}`;
+      const url = `${base}/v3/company/${realmId}/query?query=${encodeURIComponent(query)}&minorversion=${QB_MINOR_VERSION}`;
+
       const res = await fetch(url, {
-        headers: {
-          Authorization: `Bearer ${access}`,
-          Accept: 'application/json',
-        },
+        headers: { Authorization: `Bearer ${access}`, Accept: 'application/json' },
       });
+
       if (!res.ok) {
         const text = await res.text();
         this.logger.warn({
@@ -164,28 +246,23 @@ export class QuickbooksSyncService {
         });
         break;
       }
-      const json = (await res.json()) as {
-        QueryResponse?: Record<string, unknown>;
-      };
+
+      const json = (await res.json()) as { QueryResponse?: Record<string, unknown> };
       const qr = json.QueryResponse;
-      if (!qr || !isRecord(qr)) {
-        break;
-      }
+      if (!qr || !isRecord(qr)) break;
+
       const raw = qr[entityName];
       const rows = asArray<Record<string, unknown>>(raw).filter(isRecord);
-      if (rows.length === 0) {
-        break;
-      }
-      const batch: Array<{
-        externalId: string;
-        payload: Prisma.InputJsonValue;
-      }> = [];
+      if (rows.length === 0) break;
+
+      const batch: Array<{ externalId: string; payload: Prisma.InputJsonValue }> = [];
       for (const row of rows) {
         const idRaw = row.Id;
         const id = idRaw != null && String(idRaw).trim() ? String(idRaw) : null;
         if (!id) continue;
         batch.push({ externalId: id, payload: row as Prisma.InputJsonValue });
       }
+
       if (batch.length) {
         upserts += await this.integrations.upsertSyncedRows(
           clientId,
@@ -194,11 +271,12 @@ export class QuickbooksSyncService {
           batch,
         );
       }
-      if (rows.length < maxResults) {
-        break;
-      }
+
+      // If a queryOverride is provided it's a targeted single-record query — stop after first page
+      if (rows.length < maxResults || queryOverride) break;
       start += rows.length;
     }
+
     return upserts;
   }
 }

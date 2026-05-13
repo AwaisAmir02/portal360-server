@@ -13,6 +13,7 @@ export const PI_CONTACT_RESOURCE_TYPES: Record<IntegrationProvider, string[]> =
     QUICKBOOKS: ['Customer'],
     GMAIL: [],
     OUTLOOK: [],
+    XPM: ['Clients'],
   };
 
 @Injectable()

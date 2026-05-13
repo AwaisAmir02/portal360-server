@@ -45,9 +45,11 @@ import { UserPersonalFilesModule } from './modules/user-personal-files/user-pers
 import { IntegrationsModule } from './modules/integrations/integrations.module';
 import { PiIntelligenceModule } from './modules/pi-intelligence/pi-intelligence.module';
 import { ReportsModule } from './modules/reports/reports.module';
+import { ESignModule } from './modules/signature/esign.module'
 import { CrmV2Module } from './modules/crm-v2/crm-v2.module';
 import { CrmActivitiesV2Module } from './modules/crm-activities-v2/crm-activities-v2.module';
 import { CrmSettingsV2Module } from './modules/crm-settings-v2/crm-settings-v2.module';
+import { ApprovalsModule } from './modules/approvals/approvals.module';
 import { ChecklistTemplatesModule } from './modules/checklist-templates/checklist-templates.module';
 import { TaskTemplatesModule } from './modules/task-templates/task-templates.module';
 import { RemindersModule } from './modules/reminders/reminders.module';
@@ -55,7 +57,10 @@ import { MeetingsModule } from './modules/meetings/meetings.module';
 import { StorageModule } from './storage/storage.module';
 import { AiAssistantModule } from './modules/ai-assistant/ai-assistant.module';
 import { WorkflowAutomationModule } from './modules/workflow-automation/workflow-automation.module';
+import { ImportModule } from './modules/import/import.module';
+import { VerifimeModule } from './modules/verifime/verifime.module';
 import { ServiceCatalogueModule } from './modules/service-catalogue/service-catalogue.module';
+import { LodgementsModule } from './modules/lodgements/lodgements.module';
 
 const queuesDisabled = isQueuesDisabled();
 
@@ -153,12 +158,17 @@ const queueSupportImports: (Type<unknown> | DynamicModule)[] = queuesDisabled
     DashboardModule,
     ReportsModule,
     FeedbackModule,
+    ESignModule,
+    ApprovalsModule,
     ExternalAccountModule,
     UserPersonalFilesModule,
     RemindersModule,
     MeetingsModule,
     WorkflowAutomationModule,
+    VerifimeModule,
     ServiceCatalogueModule,
+    LodgementsModule,
+    ImportModule,
   ],
   controllers: [AppController],
   providers: [

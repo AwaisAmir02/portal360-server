@@ -25,6 +25,9 @@ import { UpdateChecklistItemDto } from './dto/update-checklist-item.dto';
 import { UpdateTaskDto } from './dto/update-task.dto';
 import { CreateSubtaskDto } from './dto/create-subtask.dto';
 import { UpdateSubtaskDto } from './dto/update-subtask.dto';
+import { ChangeBillingModeDto } from './dto/change-billing-mode.dto';
+import { AddTaskBillingItemDto } from './dto/add-task-billing-item.dto';
+import { CreateBillingItemDto } from './dto/create-billing-item.dto';
 import { TasksService } from './tasks.service';
 
 @ApiTags('Tasks')
@@ -38,6 +41,23 @@ export class TasksController {
   @ApiOperation({ summary: 'Create task' })
   create(@CurrentUser() actor: AuthenticatedUser, @Body() dto: CreateTaskDto) {
     return this.tasksService.create(actor, dto);
+  }
+
+  @Roles(UserRole.USER)
+  @Get('billing-items')
+  @ApiOperation({ summary: 'List billing items for the tenant' })
+  listBillingItems(@CurrentUser() actor: AuthenticatedUser) {
+    return this.tasksService.listBillingItems(actor);
+  }
+
+  @Roles(UserRole.USER)
+  @Post('billing-items')
+  @ApiOperation({ summary: 'Create a new billing item' })
+  createBillingItem(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Body() dto: CreateBillingItemDto,
+  ) {
+    return this.tasksService.createBillingItem(actor, dto);
   }
 
   @Roles(UserRole.USER, UserRole.CLIENT)
@@ -78,6 +98,17 @@ export class TasksController {
   @ApiOperation({ summary: 'Get task activity logs' })
   logs(@CurrentUser() actor: AuthenticatedUser, @Param('id') id: string) {
     return this.tasksService.logs(actor, id);
+  }
+
+  @Roles(UserRole.USER, UserRole.CLIENT)
+  @Patch(':id/billing-mode')
+  @ApiOperation({ summary: 'Change task billing mode' })
+  changeBillingMode(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() dto: ChangeBillingModeDto,
+  ) {
+    return this.tasksService.changeBillingMode(actor, id, dto);
   }
 
   @Roles(UserRole.USER, UserRole.CLIENT)
@@ -173,6 +204,17 @@ export class TasksController {
     return this.tasksService.updateChecklistItem(actor, taskId, itemId, dto);
   }
 
+  @Roles(UserRole.USER, UserRole.CLIENT)
+  @Delete(':taskId/checklist/:itemId')
+  @ApiOperation({ summary: 'Delete checklist item' })
+  deleteChecklist(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('taskId') taskId: string,
+    @Param('itemId') itemId: string,
+  ) {
+    return this.tasksService.deleteChecklistItem(actor, taskId, itemId);
+  }
+
   @Roles(UserRole.USER)
   @Post(':taskId/subtasks')
   @ApiOperation({
@@ -209,5 +251,26 @@ export class TasksController {
     @Param('subtaskId') subtaskId: string,
   ) {
     return this.tasksService.removeSubtask(actor, taskId, subtaskId);
+  }
+
+  @Roles(UserRole.USER, UserRole.CLIENT)
+  @Get(':id/billing-items')
+  @ApiOperation({ summary: 'Get billing items for a task' })
+  getTaskBillingItems(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('id') id: string,
+  ) {
+    return this.tasksService.getTaskBillingItems(actor, id);
+  }
+
+  @Roles(UserRole.USER, UserRole.CLIENT)
+  @Post(':id/billing-items')
+  @ApiOperation({ summary: 'Add billing item to task' })
+  addTaskBillingItem(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() dto: AddTaskBillingItemDto,
+  ) {
+    return this.tasksService.addTaskBillingItem(actor, id, dto);
   }
 }

@@ -6,6 +6,12 @@ generator client {
   provider = "prisma-client-js"
 }
 
+/// Same schema — client emitted into the admin API package when `prisma generate` runs (shared DB).
+generator adminClient {
+  provider = "prisma-client-js"
+  output   = "../../portal360-admin-backend/node_modules/.prisma/client"
+}
+
 datasource db {
   provider = "postgresql"
 }
@@ -128,6 +134,8 @@ enum CrmActivityStatusV2 {
 enum CrmCustomFieldAttachToV2 {
   ENTITY
   CONTACT
+  LEAD
+  CLIENT_RECORD
 }
 
 enum CrmCustomFieldTypeV2 {
@@ -144,6 +152,7 @@ enum IntegrationProvider {
   QUICKBOOKS
   GMAIL
   OUTLOOK
+  XPM
 }
 
 enum StoredAssetResourceType {
@@ -194,7 +203,46 @@ enum ExternalMappingStatus {
   IGNORED
 }
 
-/// Hybrid multi-tenant: shared PostgreSQL vs dedicated DB per large tenant.
+enum ESignDocumentStatus {
+  DRAFT
+  SENT
+  IN_PROGRESS
+  COMPLETED
+  DECLINED
+  EXPIRED
+  VOIDED
+}
+
+enum ESignFieldType {
+  SIGNATURE
+  INITIALS
+  DATE
+  TEXT
+  CHECKBOX
+}
+
+enum ESignSignerStatus {
+  PENDING
+  VIEWED
+  SIGNED
+  DECLINED
+  EXPIRED
+}
+
+enum ESignAuditAction {
+  DOCUMENT_CREATED
+  DOCUMENT_SENT
+  DOCUMENT_VIEWED
+  FIELD_SIGNED
+  DOCUMENT_SIGNED
+  DOCUMENT_DECLINED
+  DOCUMENT_COMPLETED
+  DOCUMENT_EXPIRED
+  REMINDER_SENT
+  DOCUMENT_VOIDED
+  NEXT_SIGNER_INVITED
+}
+
 enum TenantRoutingMode {
   SHARED
   DEDICATED
@@ -218,6 +266,11 @@ model Client {
   cmsContents               CmsContent[]
   usages                    Usage[]
   leads                     CrmLead[]
+  crmV2ClientRecords        CrmClientRecordV2[]
+  crmV2ClientRecordInvites  CrmClientRecordInviteV2[]
+  crmV2EntityInvites        CrmEntityInviteV2[]
+  crmV2ClientRecordEntityLinks  CrmClientRecordEntityLinkV2[]
+  crmV2ClientRecordContactLinks CrmClientRecordContactLinkV2[]
   crmContacts               CrmContact[]
   worksheets                Worksheet[]
   tasks                     Task[]
@@ -225,10 +278,12 @@ model Client {
   integrationConnections    IntegrationConnection[]
   syncedExternalRecords     SyncedExternalRecord[]
   externalContactMappings   ExternalContactMapping[]
+  xeroCompanyConnections    XeroCompanyConnection[]
   communicationFolders      CommunicationFolder[]
   communicationFiles        CommunicationFile[]
   feedbacks                 Feedback[]
   tenantChatMessages        TenantChatMessage[]
+  eSignDocuments            ESignDocument[]
   crmCustomFieldDefinitions CrmCustomFieldDefinition[]
   crmCustomFieldValues      CrmCustomFieldValue[]
   crmV2Entities             CrmEntityV2[]
@@ -261,9 +316,18 @@ model Client {
   emailDrafts               EmailDraft[]
   emailTemplates            EmailTemplate[]
   emailRules                EmailRule[]
+  verifimeConnection        VerifimeConnection?
+  verifimeOrders            VerifimeOrder[]
+  verifimeSuggestions       VerifimeSuggestion[]
+  verifimeAustracProgram    VerifimeAustracProgram?
+  verifimeConsentLogs       VerifimeConsentLog[]
+  verifimeSettings          VerifimeSettings?
+  verifimeRiskMapping       VerifimeRiskMapping?
+  verifimeSchedules         VerifimeClientSchedule[]
+  verifimeCheckResults      VerifimeCheckResult[]
   emailRuleExecutionLogs    EmailRuleExecutionLog[]
-  /// Tenant-wide CRM UI preferences (lead stage order/labels, column visibility, etc.).
   crmHubPreferences         Json?
+  billingItems              BillingItem[]
   createdAt                 DateTime                     @default(now())
   updatedAt                 DateTime                     @updatedAt
 }
@@ -322,10 +386,15 @@ model User {
   foldersCreated             CommunicationFolder[]       @relation("FolderCreator")
   folderMemberships          CommunicationFolderMember[] @relation("FolderMemberUser")
   communicationFiles         CommunicationFile[]         @relation("CommunicationFileUploader")
+  eSignDocumentsCreated      ESignDocument[]             @relation("ESignCreatedBy")
+  eSignDocumentsVoided       ESignDocument[]             @relation("ESignVoidedBy")
   feedbacks                  Feedback[]
   tenantChatMessages         TenantChatMessage[]
   crmV2EntitiesCreated       CrmEntityV2[]               @relation("CrmV2EntityCreator")
   crmV2ContactsCreated       CrmContactV2[]              @relation("CrmV2ContactCreator")
+  crmV2ClientRecordsCreated  CrmClientRecordV2[]
+  crmV2ClientRecordInvitesCreated CrmClientRecordInviteV2[]
+  crmV2EntityInvitesCreated  CrmEntityInviteV2[]
   crmV2ActivitiesCreated     CrmActivityV2[]             @relation("CrmV2ActivityCreator")
   crmV2FieldRevealAudits     CrmFieldRevealAuditV2[]
   portalCallLogs             PortalCallLog[]
@@ -345,24 +414,31 @@ model User {
   emailTemplatesCreated      EmailTemplate[]             @relation("EmailTemplateCreator")
 
   /// MFA settings
-  mfaEnabled                 Boolean                     @default(false)
+  mfaEnabled               Boolean               @default(false)
   /// "email" | "sms" | null
-  mfaMethod                  String?
+  mfaMethod                String?
   /// Phone number used for SMS MFA
-  mfaPhone                   String?
+  mfaPhone                 String?
   /// Independent email MFA flag
-  mfaEmailEnabled            Boolean                     @default(false)
+  mfaEmailEnabled          Boolean               @default(false)
   /// Independent SMS MFA flag
-  mfaSmsEnabled              Boolean                     @default(false)
+  mfaSmsEnabled            Boolean               @default(false)
   /// Independent TOTP (Google Authenticator) MFA flag
-  mfaTotpEnabled             Boolean                     @default(false)
+  mfaTotpEnabled           Boolean               @default(false)
   /// Passkeys registered by this user
-  passkeys                   Passkey[]
-  emailRulesCreated          EmailRule[]                 @relation("EmailRuleCreator")
-  sharedMailboxesCreated     SharedMailbox[]             @relation("SharedMailboxCreator")
-  sharedMailboxMemberships   SharedMailboxMember[]       @relation("SharedMailboxMembership")
-  createdAt                  DateTime                    @default(now())
-  updatedAt                  DateTime                    @updatedAt
+  verifimeAustracProgramsCreated  VerifimeAustracProgram[]    @relation("VerifimeAustracProgramCreator")
+  verifimeConsentLogsCreated      VerifimeConsentLog[]        @relation("VerifimeConsentLogCreator")
+  verifimeSettingsOwned           VerifimeSettings[]          @relation("VerifimeSettingsOwner")
+  verifimeSchedulesCreated        VerifimeClientSchedule[]    @relation("VerifimeScheduleCreator")
+  passkeys                        Passkey[]
+  emailRulesCreated               EmailRule[]           @relation("EmailRuleCreator")
+  sharedMailboxesCreated          SharedMailbox[]       @relation("SharedMailboxCreator")
+  sharedMailboxMemberships        SharedMailboxMember[] @relation("SharedMailboxMembership")
+  verifimeConnectionsCreated      VerifimeConnection[]  @relation("VerifimeConnectionCreator")
+  verifimeOrdersCreated           VerifimeOrder[]       @relation("VerifimeOrderCreator")
+  verifimeSuggestionsCreated      VerifimeSuggestion[]  @relation("VerifimeSuggestionCreator")
+  createdAt                       DateTime              @default(now())
+  updatedAt                       DateTime              @updatedAt
 
   @@index([clientId])
   @@index([email])
@@ -687,6 +763,7 @@ model CrmLead {
   /// CRM entity created when this lead was converted (idempotent re-convert returns this row).
   convertedToEntityId     String?
   convertedToEntity       CrmEntityV2?             @relation("LeadConvertedToEntity", fields: [convertedToEntityId], references: [id], onDelete: SetNull)
+  convertedToClientRecord CrmClientRecordV2[]
 
   @@index([clientId])
   @@index([email])
@@ -767,21 +844,21 @@ model CrmCustomFieldValue {
 
 /// Shared workspace folder (communication center — legacy “folder share”).
 model CommunicationFolder {
-  id          String                      @id @default(cuid())
-  clientId    String
-  client      Client                      @relation(fields: [clientId], references: [id], onDelete: Cascade)
-  crmEntityId String?
-  crmEntity   CrmEntityV2?                @relation(fields: [crmEntityId], references: [id], onDelete: SetNull)
-  name        String
-  description String?
-  createdById String
-  creator     User                        @relation("FolderCreator", fields: [createdById], references: [id], onDelete: Cascade)
-  isActive    Boolean                     @default(true)
-  isSystemLocked Boolean                  @default(false)
-  members     CommunicationFolderMember[]
-  files       CommunicationFile[]
-  createdAt   DateTime                    @default(now())
-  updatedAt   DateTime                    @updatedAt
+  id             String                      @id @default(cuid())
+  clientId       String
+  client         Client                      @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  crmEntityId    String?
+  crmEntity      CrmEntityV2?                @relation(fields: [crmEntityId], references: [id], onDelete: SetNull)
+  name           String
+  description    String?
+  createdById    String
+  creator        User                        @relation("FolderCreator", fields: [createdById], references: [id], onDelete: Cascade)
+  isActive       Boolean                     @default(true)
+  isSystemLocked Boolean                     @default(false)
+  members        CommunicationFolderMember[]
+  files          CommunicationFile[]
+  createdAt      DateTime                    @default(now())
+  updatedAt      DateTime                    @updatedAt
 
   @@index([clientId])
   @@index([clientId, crmEntityId])
@@ -862,21 +939,21 @@ model TwoFactorSecret {
 
 /// WebAuthn / Passkey credential stored per user
 model Passkey {
-  id                   String   @id @default(cuid())
-  userId               String
-  user                 User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id           String    @id @default(cuid())
+  userId       String
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   /// Base64URL-encoded credential ID from WebAuthn
-  credentialId         String   @unique
+  credentialId String    @unique
   /// CBOR-encoded public key (base64url)
-  publicKey            String
+  publicKey    String
   /// Signature counter — incremented on each use
-  counter              BigInt   @default(0)
+  counter      BigInt    @default(0)
   /// Friendly name set by user
-  name                 String   @default("My Passkey")
+  name         String    @default("My Passkey")
   /// Authenticator transports (json array: ["internal","hybrid",…])
-  transports           Json?
-  createdAt            DateTime @default(now())
-  lastUsedAt           DateTime?
+  transports   Json?
+  createdAt    DateTime  @default(now())
+  lastUsedAt   DateTime?
 
   @@index([userId])
 }
@@ -915,36 +992,38 @@ model Worksheet {
 }
 
 model Task {
-  id                 String          @id @default(cuid())
+  id                 String            @id @default(cuid())
   title              String
   description        String?
-  status             TaskStatus      @default(TODO)
-  priority           TaskPriority    @default(MEDIUM)
+  status             TaskStatus        @default(TODO)
+  priority           TaskPriority      @default(MEDIUM)
   dueDate            DateTime?
   startDate          DateTime?
   endDate            DateTime?
   assignedTo         String?
   assignedBy         String?
-  assignee           User?           @relation("TaskAssignee", fields: [assignedTo], references: [id], onDelete: SetNull)
+  assignee           User?             @relation("TaskAssignee", fields: [assignedTo], references: [id], onDelete: SetNull)
   assignees          TaskAssignee[]
   worksheetId        String
-  worksheet          Worksheet       @relation(fields: [worksheetId], references: [id], onDelete: Cascade)
+  worksheet          Worksheet         @relation(fields: [worksheetId], references: [id], onDelete: Cascade)
   createdBy          String
-  creator            User            @relation("TaskCreator", fields: [createdBy], references: [id], onDelete: Cascade)
+  creator            User              @relation("TaskCreator", fields: [createdBy], references: [id], onDelete: Cascade)
   clientId           String
-  client             Client          @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  client             Client            @relation(fields: [clientId], references: [id], onDelete: Cascade)
   internalApproval   Boolean?
   clientApproval     Boolean?
-  timeTrackedSeconds Int             @default(0)
+  timeTrackedSeconds Int               @default(0)
   timerStartedAt     DateTime?
   timerStartedBy     String?
-  isBlocked          Boolean         @default(false)
+  isBlocked          Boolean           @default(false)
   /// Tax / lodgement style task (legacy `isLodgement`).
-  isLodgement        Boolean         @default(false)
+  isLodgement        Boolean           @default(false)
+  /// Composite lodgement reference key (e.g. entityId-TYPE-PERIOD-YEAR).
+  lodgementId        String?
   /// When true, `recurrenceRule` may include `frequency`, `remaining`, `lastRecurredAt` (see `RecurringTasksJob`).
-  isRecurring        Boolean         @default(false)
+  isRecurring        Boolean           @default(false)
   recurrenceRule     Json?
-  isDeleted          Boolean         @default(false)
+  isDeleted          Boolean           @default(false)
   deletedAt          DateTime?
   deletedBy          String?
   subtasks           TaskSubtask[]
@@ -953,12 +1032,18 @@ model Task {
   checklistItems     ChecklistItem[]
   logs               TaskLog[]
   timeEntries        TaskTimeEntry[]
-  createdAt          DateTime        @default(now())
-  updatedAt          DateTime        @updatedAt
+  billingMode        String?           @default("time")
+  billingRate        Decimal?          @db.Decimal(10, 2)
+  taskBillingItems   TaskBillingItem[]
+  isBillingFinalized Boolean           @default(false)
+  billingFinalizedAt DateTime?
+  createdAt          DateTime          @default(now())
+  updatedAt          DateTime          @updatedAt
 
   @@index([clientId, status])
   @@index([worksheetId])
   @@index([assignedTo])
+  @@index([billingMode])
 }
 
 model TaskAssignee {
@@ -1160,6 +1245,130 @@ model TenantChatMessage {
   @@index([clientId, roomKey, createdAt])
 }
 
+model ESignDocument {
+  id                    String                @id @default(cuid())
+  documentId            String                @unique @default(cuid())
+  title                 String
+  description           String?               @default("")
+  status                ESignDocumentStatus   @default(DRAFT)
+
+  createdById           String
+  createdBy             User                  @relation("ESignCreatedBy", fields: [createdById], references: [id], onDelete: Cascade)
+  clientId              String
+  client                Client                @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  originalPdfBlobName   String?
+  originalPdfSize       Int?
+  signedPdfBlobName     String?
+  signedPdfGeneratedAt  DateTime?
+
+  signingOrder          Boolean               @default(false)
+  expiresAt             DateTime?
+  reminderDays          Int                   @default(3)
+  lastReminderSent      DateTime?
+  completedAt           DateTime?
+  voidedAt              DateTime?
+  voidedById            String?
+  voidedBy              User?                 @relation("ESignVoidedBy", fields: [voidedById], references: [id], onDelete: SetNull)
+  voidReason            String?
+
+  isDeleted             Boolean               @default(false)
+  deletedAt             DateTime?
+
+  fields                ESignField[]
+  signers               ESignSigner[]
+  auditTrail            ESignAuditEvent[]
+
+  createdAt             DateTime              @default(now())
+  updatedAt             DateTime              @updatedAt
+
+  @@index([createdById, status])
+  @@index([clientId])
+}
+
+model ESignField {
+  id          String          @id @default(cuid())
+  fieldId     String          @unique @default(cuid())
+  label       String
+  type        ESignFieldType  @default(SIGNATURE)
+  required    Boolean         @default(true)
+  assignedTo  String?         // signer email
+
+  // position
+  page        Int             @default(1)
+  x           Float?
+  y           Float?
+  width       Float?
+  height      Float?
+
+  documentId  String
+  document    ESignDocument   @relation(fields: [documentId], references: [id], onDelete: Cascade)
+
+  @@index([documentId])
+}
+
+model ESignSigner {
+  id            String            @id @default(cuid())
+  name          String
+  email         String
+  role          String            @default("signer")
+  order         Int               @default(1)
+  status        ESignSignerStatus @default(PENDING)
+  token         String            @unique @default(cuid())
+  tokenExpiry   DateTime?
+
+  signedAt      DateTime?
+  viewedAt      DateTime?
+  declinedAt    DateTime?
+  declineReason String?
+  ipAddress     String?
+  userAgent     String?
+
+  documentId    String
+  document      ESignDocument     @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  completedFields ESignCompletedField[]
+
+  createdAt     DateTime          @default(now())
+  updatedAt     DateTime          @updatedAt
+
+  @@index([documentId])
+  @@index([token])
+  @@index([email])
+}
+
+model ESignCompletedField {
+  id                String      @id @default(cuid())
+  fieldId           String
+  type              String
+  value             String?     @default("")
+  signatureDataUrl  String?     @default("")
+  page              Int?
+  x                 Float?
+  y                 Float?
+  width             Float?
+  height            Float?
+  appliedAt         DateTime    @default(now())
+
+  signerId          String
+  signer            ESignSigner @relation(fields: [signerId], references: [id], onDelete: Cascade)
+
+  @@index([signerId])
+}
+
+model ESignAuditEvent {
+  id         String           @id @default(cuid())
+  action     ESignAuditAction
+  actor      String?
+  actorIp    String?
+  details    String?
+  timestamp  DateTime         @default(now())
+
+  documentId String
+  document   ESignDocument    @relation(fields: [documentId], references: [id], onDelete: Cascade)
+
+  @@index([documentId, timestamp])
+}
+
 model CrmEntityV2 {
   id                    String                  @id @default(cuid())
   clientId              String
@@ -1305,6 +1514,9 @@ model CrmEntityV2 {
   xeroContactId         String?
   engagements           EngagementService[]
   leadsConvertedHere    CrmLead[]               @relation("LeadConvertedToEntity")
+  primaryForClientRecords CrmClientRecordV2[]
+  clientRecordLinks       CrmClientRecordEntityLinkV2[]
+  seededInvites           CrmEntityInviteV2[]    @relation("CrmV2EntityInviteSeedParent")
   createdAt             DateTime                @default(now())
   updatedAt             DateTime                @updatedAt
 
@@ -1323,6 +1535,9 @@ model CrmContactV2 {
   /// When null, this is a firm directory contact not tied to a CRM entity.
   entityId          String?
   entity            CrmEntityV2?            @relation(fields: [entityId], references: [id], onDelete: SetNull)
+  primaryForClientRecords   CrmClientRecordV2[] @relation("CrmV2ClientPrimaryContact")
+  secondaryForClientRecords CrmClientRecordV2[] @relation("CrmV2ClientSecondaryContact")
+  clientRecordLinks         CrmClientRecordContactLinkV2[]
 
   // ── Core Identity ─────────────────────────────────────────────────────────
   firstName         String
@@ -2160,15 +2375,368 @@ model EmailRuleExecutionLog {
   @@index([clientId, status])
 }
 
-// ==========================================
-// PILLAR 4: SERVICE CATALOGUE & ENGAGEMENT
-// ==========================================
+enum VerifimeOnboardingStatus {
+  INIT
+  PROGRAM_READY
+  CONSENT_GIVEN
+  PAYMENT_DONE
+  CONNECTED
+}
+
+enum VerifimeProgramType {
+  EXISTING
+  NEW
+}
+
+enum VerifimeAustracProgramStatus {
+  DRAFT
+  COMPLETE
+  PENDING_SUBMISSION
+}
+
+enum VerifimeConsentType {
+  VERIFICATION_CHECKS
+  AML_CTF_TERMS
+}
+
+enum VerifimeScheduleStatus {
+  ACTIVE
+  PENDING_CONFIRMATION
+  OVERDUE
+  ONE_TIME_DONE
+  PAUSED
+}
+
+enum VerifimeCheckOverallStatus {
+  PASS
+  FAIL
+  PARTIAL
+  PROCESSING
+  EXPIRED
+}
+
+enum VerifimeRiskRating {
+  LOW
+  MEDIUM
+  HIGH
+}
+
+enum VerifimeTriggerSource {
+  AUTO
+  MANUAL
+  CONFIRMED
+}
+
+enum VerifimeFrequency {
+  ONE_TIME
+  YEARLY
+  EVERY_2_YEARS
+}
+
+enum VerifimeStripePaymentStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
+}
+
+enum VerifimeOrderStatus {
+  PENDING_INVITE
+  INVITE_SENT
+  PROCESSING
+  COMPLETED
+  FAILED
+  EXPIRED
+}
+
+enum VerifimeWebhookStatus {
+  PENDING
+  PROCESSED
+  FAILED
+}
+
+enum VerifimePricingCategory {
+  INDIVIDUAL
+  ORGANISATION
+  ADDITIONAL
+}
+
+model VerifimeConnection {
+  id                          String                      @id @default(cuid())
+  clientId                    String                      @unique
+  client                      Client                      @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  connectedByUserId           String
+  connectedBy                 User                        @relation("VerifimeConnectionCreator", fields: [connectedByUserId], references: [id], onDelete: Restrict)
+  onboardingStatus            VerifimeOnboardingStatus    @default(INIT)
+  austracProgramId            String?
+  austracProgram              VerifimeAustracProgram?     @relation(fields: [austracProgramId], references: [id])
+  onboardingPaymentIntentId   String?
+  onboardingPaymentStatus     VerifimeStripePaymentStatus @default(PENDING)
+  verifimeOrgCode             String?
+  isActive                    Boolean                     @default(false)
+  connectedAt                 DateTime?
+  totalOrders                 Int                         @default(0)
+  totalSpent                  Float                       @default(0)
+  createdAt                   DateTime                    @default(now())
+  updatedAt                   DateTime                    @updatedAt
+
+  @@index([connectedByUserId])
+}
+
+model VerifimePricing {
+  id          String                  @id @default(cuid())
+  type        String                  @unique
+  label       String
+  description String?
+  price       Float?
+  isPOA       Boolean                 @default(false)
+  category    VerifimePricingCategory
+  createdAt   DateTime                @default(now())
+  updatedAt   DateTime                @updatedAt
+}
+
+model VerifimeOrder {
+  id                    String                      @id @default(cuid())
+  clientId              String
+  client                Client                      @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  crmEntityId           String
+  createdByUserId       String
+  createdBy             User                        @relation("VerifimeOrderCreator", fields: [createdByUserId], references: [id], onDelete: Restrict)
+  endClientEmail        String
+  endClientName         String?
+  endClientPhone        String?
+  verificationItems     Json                        @default("[]")
+  totalAmount           Float
+  stripePaymentIntentId String?
+  stripePaymentStatus   VerifimeStripePaymentStatus @default(PENDING)
+  verifimeReferenceId   String?                     @unique
+  verifimeInviteId      String?
+  verifimeStatus        VerifimeOrderStatus         @default(PENDING_INVITE)
+  assessmentStatus      String?
+  customerName          String?
+  riskRating            VerifimeRiskRating?
+  triggeredBy           VerifimeTriggerSource       @default(MANUAL)
+  verifimeResultData    Json?
+  verificationReportUrl String?
+  retryCount            Int                         @default(0)
+  lastRetryAt           DateTime?
+  inviteSentAt          DateTime?
+  completedAt           DateTime?
+  expiredAt             DateTime?
+  createdAt             DateTime                    @default(now())
+  updatedAt             DateTime                    @updatedAt
+
+  @@index([clientId, verifimeStatus])
+  @@index([clientId, crmEntityId])
+  @@index([verifimeReferenceId])
+  @@index([createdByUserId])
+}
+
+model VerifimeSuggestion {
+  id                     String   @id @default(cuid())
+  clientId               String
+  client                 Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  crmEntityId            String
+  createdByUserId        String?
+  createdBy              User?    @relation("VerifimeSuggestionCreator", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  documentName           String?
+  suggestedVerifications String[] @default([])
+  selectedVerifications  String[] @default([])
+  totalAmount            Float    @default(0)
+  aiSummary              String?
+  createdAt              DateTime @default(now())
+  updatedAt              DateTime @updatedAt
+
+  @@index([clientId, crmEntityId])
+  @@index([createdByUserId])
+}
+
+model VerifimeWebhookEvent {
+  id            String                @id @default(cuid())
+  eventId       String                @unique
+  referenceData String
+  status        VerifimeWebhookStatus @default(PENDING)
+  payload       Json?
+  error         String?
+  createdAt     DateTime              @default(now())
+  updatedAt     DateTime              @updatedAt
+
+  @@index([referenceData])
+}
+
+model VerifimeAustracProgram {
+  id                      String                       @id @default(cuid())
+  clientId                String                       @unique
+  client                  Client                       @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  userId                  String
+  user                    User                         @relation("VerifimeAustracProgramCreator", fields: [userId], references: [id], onDelete: Restrict)
+  programType             VerifimeProgramType          @default(EXISTING)
+  status                  VerifimeAustracProgramStatus @default(DRAFT)
+  documentBlobName        String?
+  documentName            String?
+  documentMimeType        String?
+  programData             Json?
+  riskFactors             Json?
+  mitigationFactors       Json?
+  customerTypes           String[]                     @default([])
+  aiSummary               String?
+  aiExtractedAt           DateTime?
+  currentStep             Int                          @default(1)
+  completedSteps          Int[]                        @default([])
+  submittedToAustrac      Boolean                      @default(false)
+  submittedToAustracAt    DateTime?
+  createdAt               DateTime                     @default(now())
+  updatedAt               DateTime                     @updatedAt
+
+  connection              VerifimeConnection[]
+
+  @@index([clientId])
+}
+
+model VerifimeConsentLog {
+  id              String             @id @default(cuid())
+  clientId        String
+  client          Client             @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  userId          String
+  user            User               @relation("VerifimeConsentLogCreator", fields: [userId], references: [id], onDelete: Restrict)
+  consentType     VerifimeConsentType
+  accepted        Boolean
+  version         String             @default("1.0")
+  ipAddress       String?
+  userAgent       String?
+  createdAt       DateTime           @default(now())
+
+  @@index([clientId, consentType])
+}
+
+model VerifimeSettings {
+  id                      String           @id @default(cuid())
+  clientId                String           @unique
+  client                  Client           @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  userId                  String
+  user                    User             @relation("VerifimeSettingsOwner", fields: [userId], references: [id], onDelete: Restrict)
+  verificationFrequency   VerifimeFrequency @default(YEARLY)
+  autoRunChecks           Boolean          @default(false)
+  defaultChecks           String[]         @default([])
+  favoriteChecks          String[]         @default([])
+  createdAt               DateTime         @default(now())
+  updatedAt               DateTime         @updatedAt
+}
+
+model VerifimeRiskMapping {
+  id               String   @id @default(cuid())
+  clientId         String   @unique
+  client           Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  austracProgramId String
+  mappings         Json     @default("[]")
+  recommendedChecks String[] @default([])
+  otherChecks      String[] @default([])
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+}
+
+model VerifimeClientSchedule {
+  id                        String               @id @default(cuid())
+  clientId                  String
+  client                    Client               @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  crmEntityId               String
+  createdByUserId           String
+  createdBy                 User                 @relation("VerifimeScheduleCreator", fields: [createdByUserId], references: [id], onDelete: Restrict)
+  clientEmail               String
+  clientName                String?
+  clientPhone               String?
+  firstVerificationDate     DateTime?
+  lastVerificationDate      DateTime?
+  nextDueDate               DateTime?
+  status                    VerifimeScheduleStatus @default(ACTIVE)
+  pendingConfirmationSince  DateTime?
+  selectedChecks            String[]             @default([])
+  favoriteChecks            String[]             @default([])
+  verificationHistory       Json                 @default("[]")
+  createdAt                 DateTime             @default(now())
+  updatedAt                 DateTime             @updatedAt
+
+  checkResults              VerifimeCheckResult[]
+
+  @@unique([clientId, crmEntityId])
+  @@index([nextDueDate, status])
+  @@index([clientId])
+}
+
+model VerifimeCheckResult {
+  id               String                  @id @default(cuid())
+  orderId          String                  @unique
+  clientId         String
+  client           Client                  @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  crmEntityId      String
+  scheduleId       String?
+  schedule         VerifimeClientSchedule? @relation(fields: [scheduleId], references: [id], onDelete: SetNull)
+  runDate          DateTime                @default(now())
+  completedAt      DateTime?
+  triggeredBy      VerifimeTriggerSource   @default(MANUAL)
+  overallStatus    VerifimeCheckOverallStatus @default(PROCESSING)
+  riskRating       VerifimeRiskRating?
+  assessmentStatus String?
+  reportUrl        String?
+  checkResults     Json                    @default("[]")
+  passedChecks     String[]                @default([])
+  failedChecks     String[]                @default([])
+  rawResultData    Json?
+  createdAt        DateTime                @default(now())
+  updatedAt        DateTime                @updatedAt
+
+  @@index([clientId, crmEntityId, createdAt])
+}
+
+model XeroCompanyConnection {
+  id          String    @id @default(cuid())
+  clientId    String
+  client      Client    @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  userId      String?
+  tenantId    String
+  tenantName  String?
+  tenantType  String?
+  isActive    Boolean   @default(true)
+  isPrimary   Boolean   @default(false)
+  isIgnored   Boolean   @default(false)
+  lastSyncAt  DateTime?
+  syncErrors  Json?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@unique([clientId, tenantId])
+  @@index([clientId, isActive])
+  @@index([clientId, isIgnored])
+}
+
+model XeroLog {
+  id           String   @id @default(cuid())
+  clientId     String?
+  userId       String?
+  connectionId String?
+  xeroEmail    String?
+  tenantId     String?
+  tenantName   String?
+  event        String
+  status       String   @default("info")
+  resource     String?
+  errorSource  String?
+  syncStats    Json?
+  errorDetails Json?
+  meta         Json?
+  createdAt    DateTime @default(now())
+
+  @@index([clientId, event])
+  @@index([clientId, tenantId])
+  @@index([clientId, status])
+  @@index([event, status])
+  @@index([tenantId])
+}
 
 model ServiceCatalogueItem {
   id                    String   @id @default(cuid())
   clientId              String
   client                Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
-  
+
   name                  String
   category              String?
   description           String?
@@ -2191,16 +2759,17 @@ model ServicePackage {
   id            String   @id @default(cuid())
   clientId      String
   client        Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
-  
+
   name          String
   description   String?
   basePrice     Float?
   isActive      Boolean  @default(true)
-  
+
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 
   lines         ServicePackageLine[]
+  engagements   EngagementService[]
 
   @@index([clientId])
 }
@@ -2209,13 +2778,13 @@ model ServicePackageLine {
   id               String   @id @default(cuid())
   packageId        String
   package          ServicePackage @relation(fields: [packageId], references: [id], onDelete: Cascade)
-  
+
   catalogueItemId  String
   catalogueItem    ServiceCatalogueItem @relation(fields: [catalogueItemId], references: [id], onDelete: Restrict)
-  
+
   quantity         Int      @default(1)
   isOptional       Boolean  @default(false)
-  
+
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
 
@@ -2227,17 +2796,21 @@ model EngagementService {
   id              String   @id @default(cuid())
   clientId        String
   client          Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
-  
+
   crmLeadId       String?
   crmLead         CrmLead? @relation(fields: [crmLeadId], references: [id], onDelete: SetNull)
-  
+
   entityId        String?
   entity          CrmEntityV2? @relation(fields: [entityId], references: [id], onDelete: SetNull)
+
+  packageId       String?
+  package         ServicePackage? @relation(fields: [packageId], references: [id], onDelete: SetNull)
 
   status          String   @default("DRAFT")
   totalAgreedFee  Float?
   engagementDate  DateTime?
-  
+  notes           String?
+
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
 
@@ -2246,24 +2819,213 @@ model EngagementService {
   @@index([clientId])
   @@index([crmLeadId])
   @@index([entityId])
+  @@index([packageId])
 }
 
 model EngagementServiceLine {
   id               String   @id @default(cuid())
   engagementId     String
   engagement       EngagementService @relation(fields: [engagementId], references: [id], onDelete: Cascade)
-  
+
   catalogueItemId  String?
   catalogueItem    ServiceCatalogueItem? @relation(fields: [catalogueItemId], references: [id], onDelete: SetNull)
-  
+
   customServiceName String?
   agreedFee         Float?
   billingContactId  String?
   linkedEntityId    String?
-  
+
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
 
   @@index([engagementId])
   @@index([catalogueItemId])
+}
+
+/// Billing items for value/item based billing
+model BillingItem {
+  id               String            @id @default(cuid())
+  clientId         String
+  client           Client            @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  name             String
+  description      String?
+  unitPrice        Decimal           @db.Decimal(10, 2)
+  accountCode      String?
+  taxType          String?           @default("OUTPUT")
+  isActive         Boolean           @default(true)
+  taskBillingItems TaskBillingItem[]
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+
+  @@index([clientId])
+  @@index([clientId, isActive])
+}
+
+/// Junction table for tasks and billing items (many-to-many)
+model TaskBillingItem {
+  id            String      @id @default(cuid())
+  taskId        String
+  task          Task        @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  billingItemId String
+  billingItem   BillingItem @relation(fields: [billingItemId], references: [id], onDelete: Cascade)
+  quantity      Int         @default(1)
+  unitPrice     Decimal     @db.Decimal(10, 2)
+  discount      Decimal     @default(0) @db.Decimal(10, 2)
+  subtotal      Decimal     @db.Decimal(10, 2)
+  tax           Decimal     @default(0) @db.Decimal(10, 2)
+  total         Decimal     @db.Decimal(10, 2)
+  description   String?
+  accountCode   String?
+  taxType       String?
+  isBilled      Boolean     @default(false)
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+
+  @@index([taskId])
+  @@index([billingItemId])
+}
+
+// ── CRM client record (group/household) ───────────────────────────────────────
+// NOTE: This is NOT the tenant `Client` row. This models a firm-facing "client group"
+// that can link multiple CRM entities + contacts.
+model CrmClientRecordV2 {
+  id                 String      @id @default(cuid())
+  clientId           String
+  client             Client      @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  clientNumber       String?
+  clientName         String
+  clientType         String
+  clientStatus       String      @default("ACTIVE")
+  statusChangedAt    DateTime?
+  statusChangeReason String?
+  clientSinceDate    DateTime?
+  clientTier         String?
+  industry           String?
+  tags               Json?
+
+  primaryContactId   String?
+  primaryContact     CrmContactV2? @relation("CrmV2ClientPrimaryContact", fields: [primaryContactId], references: [id], onDelete: SetNull)
+  secondaryContactId String?
+  secondaryContact   CrmContactV2? @relation("CrmV2ClientSecondaryContact", fields: [secondaryContactId], references: [id], onDelete: SetNull)
+  primaryEntityId    String?
+  primaryEntity      CrmEntityV2? @relation(fields: [primaryEntityId], references: [id], onDelete: SetNull)
+
+  convertedFromLeadId String?
+  convertedFromLead   CrmLead?     @relation(fields: [convertedFromLeadId], references: [id], onDelete: SetNull)
+  conversionDate      DateTime?
+
+  /**
+   * Extra fields (AML, billing, comms prefs, internal notes, etc.) stored as JSON for now
+   * to keep migrations manageable; can be normalized later as the CRM stabilizes.
+   */
+  profile            Json?
+
+  createdById        String
+  createdBy          User        @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  createdAt          DateTime    @default(now())
+  updatedAt          DateTime    @updatedAt
+
+  invites            CrmClientRecordInviteV2[]
+  entityInvites      CrmEntityInviteV2[] @relation("CrmV2EntityInviteClientRecord")
+  entityLinks        CrmClientRecordEntityLinkV2[]
+  contactLinks       CrmClientRecordContactLinkV2[]
+
+  @@index([clientId, clientName])
+  @@index([clientId, clientNumber])
+  @@index([clientId, clientStatus])
+}
+
+model CrmClientRecordEntityLinkV2 {
+  id        String           @id @default(cuid())
+  clientId  String
+  client    Client           @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  recordId  String
+  record    CrmClientRecordV2 @relation(fields: [recordId], references: [id], onDelete: Cascade)
+  entityId  String
+  entity    CrmEntityV2      @relation(fields: [entityId], references: [id], onDelete: Cascade)
+  createdAt DateTime         @default(now())
+
+  @@unique([recordId, entityId])
+  @@index([clientId, recordId])
+  @@index([clientId, entityId])
+}
+
+model CrmClientRecordContactLinkV2 {
+  id        String           @id @default(cuid())
+  clientId  String
+  client    Client           @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  recordId  String
+  record    CrmClientRecordV2 @relation(fields: [recordId], references: [id], onDelete: Cascade)
+  contactId String
+  contact   CrmContactV2     @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  createdAt DateTime         @default(now())
+
+  /**
+   * List of entity IDs this contact is allowed to access within this client record group.
+   * If empty/null, access might be restricted to just the contact's primary entity (legacy).
+   */
+  allowedEntityIds String[]
+
+  @@unique([recordId, contactId])
+  @@index([clientId, recordId])
+  @@index([clientId, contactId])
+}
+
+model CrmClientRecordInviteV2 {
+  id          String   @id @default(cuid())
+  clientId    String
+  client      Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  recordId    String?
+  record      CrmClientRecordV2? @relation(fields: [recordId], references: [id], onDelete: Cascade)
+
+  email       String
+  token       String   @unique
+  expiresAt   DateTime
+  acceptedAt  DateTime?
+
+  /** Optional prefill payload for invitee form (safe subset only). */
+  payload     Json?
+
+  createdById String
+  createdBy   User     @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  createdAt   DateTime @default(now())
+
+  @@index([clientId, email])
+  @@index([clientId, expiresAt])
+  @@index([token])
+}
+
+model CrmEntityInviteV2 {
+  id          String   @id @default(cuid())
+  clientId    String
+  client      Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  /**
+   * Optional: auto-link the created entity to a client group (household) after submission.
+   */
+  clientRecordId String?
+  clientRecord   CrmClientRecordV2? @relation("CrmV2EntityInviteClientRecord", fields: [clientRecordId], references: [id], onDelete: Cascade)
+
+  /**
+   * Optional: prefill parent entity selection for the invitee form.
+   */
+  seedParentEntityId String?
+  seedParentEntity   CrmEntityV2? @relation("CrmV2EntityInviteSeedParent", fields: [seedParentEntityId], references: [id], onDelete: SetNull)
+
+  email       String
+  token       String   @unique
+  expiresAt   DateTime
+  acceptedAt  DateTime?
+
+  /** Optional prefill payload for invitee form (safe subset only). */
+  payload     Json?
+
+  createdById String
+  createdBy   User     @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  createdAt   DateTime @default(now())
+
+  @@index([clientId, email])
+  @@index([clientId, expiresAt])
+  @@index([token])
 }

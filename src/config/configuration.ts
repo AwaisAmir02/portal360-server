@@ -44,6 +44,12 @@ export default () => {
       apiKey: process.env.SENDGRID_API_KEY ?? '',
       fromEmail: process.env.SENDGRID_FROM_EMAIL ?? 'no-reply@portal360.local',
     },
+    /** PNG logo for email headers (SVG is unreliable in many clients). Override with PORTAL360_EMAIL_LOGO_URL. */
+    email: {
+      portalLogoUrl:
+        process.env.PORTAL360_EMAIL_LOGO_URL?.trim() ||
+        'https://res.cloudinary.com/dpz0exww7/image/upload/v1778464172/b3n4jj4hrzycpv915e4e.png',
+    },
     /** Optional: forward feedback to external SaaS admin (legacy parity). */
     saasAdmin: {
       url: process.env.SAAS_ADMIN_URL ?? '',
@@ -75,6 +81,15 @@ export default () => {
         /** When true (default), API host is sandbox-quickbooks.api.intuit.com. Set QUICKBOOKS_USE_SANDBOX=0 for production. */
         useSandbox: process.env.QUICKBOOKS_USE_SANDBOX !== '0',
         scopes: process.env.QUICKBOOKS_SCOPES ?? '',
+      },
+      xpm: {
+        clientId: process.env.XPM_CLIENT_ID?.trim() || process.env.XERO_CLIENT_ID?.trim() || '',
+        clientSecret: process.env.XPM_CLIENT_SECRET?.trim() || process.env.XERO_CLIENT_SECRET?.trim() || '',
+        redirectUri: process.env.XPM_REDIRECT_URI ?? '',
+        browserRedirectBase:
+          process.env.XPM_BROWSER_REDIRECT_BASE?.trim() ||
+          process.env.XERO_OAUTH_BROWSER_REDIRECT_BASE?.trim() ||
+          '',
       },
       verifymy: {
         apiKey: process.env.VERIFYMY_API_KEY ?? '',

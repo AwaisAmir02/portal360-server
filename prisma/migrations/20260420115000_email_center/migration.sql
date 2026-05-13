@@ -1,20 +1,30 @@
 -- CreateEnum
+DO $$ BEGIN
 CREATE TYPE "EmailAccountProvider" AS ENUM ('GMAIL', 'OUTLOOK', 'IMAP');
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- CreateEnum
+DO $$ BEGIN
 CREATE TYPE "EmailAccountStatus" AS ENUM ('ACTIVE', 'ERROR', 'DISCONNECTED');
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- CreateEnum
+DO $$ BEGIN
 CREATE TYPE "EmailFolder" AS ENUM ('INBOX', 'SENT', 'DRAFT', 'TRASH', 'SPAM', 'ARCHIVE');
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- CreateEnum
+DO $$ BEGIN
 CREATE TYPE "SharedMailboxRole" AS ENUM ('OWNER', 'AGENT', 'VIEWER');
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- CreateEnum
+DO $$ BEGIN
 CREATE TYPE "EmailMessageStatus" AS ENUM ('OPEN', 'IN_PROGRESS', 'CLOSED');
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- CreateTable
-CREATE TABLE "EmailAccount" (
+CREATE TABLE IF NOT EXISTS "EmailAccount" (
     "id" TEXT NOT NULL,
     "clientId" TEXT NOT NULL,
     "userId" TEXT NOT NULL,
@@ -38,7 +48,7 @@ CREATE TABLE "EmailAccount" (
 );
 
 -- CreateTable
-CREATE TABLE "EmailMessage" (
+CREATE TABLE IF NOT EXISTS "EmailMessage" (
     "id" TEXT NOT NULL,
     "clientId" TEXT NOT NULL,
     "accountId" TEXT NOT NULL,
@@ -76,7 +86,7 @@ CREATE TABLE "EmailMessage" (
 );
 
 -- CreateTable
-CREATE TABLE "EmailThread" (
+CREATE TABLE IF NOT EXISTS "EmailThread" (
     "id" TEXT NOT NULL,
     "clientId" TEXT NOT NULL,
     "externalId" TEXT,
@@ -95,7 +105,7 @@ CREATE TABLE "EmailThread" (
 );
 
 -- CreateTable
-CREATE TABLE "EmailTag" (
+CREATE TABLE IF NOT EXISTS "EmailTag" (
     "id" TEXT NOT NULL,
     "clientId" TEXT NOT NULL,
     "name" TEXT NOT NULL,
@@ -107,7 +117,7 @@ CREATE TABLE "EmailTag" (
 );
 
 -- CreateTable
-CREATE TABLE "EmailMessageTag" (
+CREATE TABLE IF NOT EXISTS "EmailMessageTag" (
     "id" TEXT NOT NULL,
     "messageId" TEXT NOT NULL,
     "tagId" TEXT NOT NULL,
@@ -117,7 +127,7 @@ CREATE TABLE "EmailMessageTag" (
 );
 
 -- CreateTable
-CREATE TABLE "SharedMailbox" (
+CREATE TABLE IF NOT EXISTS "SharedMailbox" (
     "id" TEXT NOT NULL,
     "clientId" TEXT NOT NULL,
     "name" TEXT NOT NULL,
@@ -132,7 +142,7 @@ CREATE TABLE "SharedMailbox" (
 );
 
 -- CreateTable
-CREATE TABLE "SharedMailboxMember" (
+CREATE TABLE IF NOT EXISTS "SharedMailboxMember" (
     "id" TEXT NOT NULL,
     "mailboxId" TEXT NOT NULL,
     "userId" TEXT NOT NULL,
@@ -143,7 +153,7 @@ CREATE TABLE "SharedMailboxMember" (
 );
 
 -- CreateTable
-CREATE TABLE "EmailDraft" (
+CREATE TABLE IF NOT EXISTS "EmailDraft" (
     "id" TEXT NOT NULL,
     "clientId" TEXT NOT NULL,
     "accountId" TEXT NOT NULL,
@@ -164,7 +174,7 @@ CREATE TABLE "EmailDraft" (
 );
 
 -- CreateTable
-CREATE TABLE "EmailSignature" (
+CREATE TABLE IF NOT EXISTS "EmailSignature" (
     "id" TEXT NOT NULL,
     "accountId" TEXT NOT NULL,
     "userId" TEXT NOT NULL,
@@ -178,7 +188,7 @@ CREATE TABLE "EmailSignature" (
 );
 
 -- CreateTable
-CREATE TABLE "EmailTemplate" (
+CREATE TABLE IF NOT EXISTS "EmailTemplate" (
     "id" TEXT NOT NULL,
     "clientId" TEXT NOT NULL,
     "createdById" TEXT NOT NULL,
@@ -193,7 +203,7 @@ CREATE TABLE "EmailTemplate" (
 );
 
 -- CreateTable
-CREATE TABLE "EmailRule" (
+CREATE TABLE IF NOT EXISTS "EmailRule" (
     "id" TEXT NOT NULL,
     "clientId" TEXT NOT NULL,
     "name" TEXT NOT NULL,
@@ -209,169 +219,219 @@ CREATE TABLE "EmailRule" (
 );
 
 -- CreateIndex
-CREATE INDEX "EmailAccount_clientId_userId_status_idx" ON "EmailAccount"("clientId", "userId", "status");
+CREATE INDEX IF NOT EXISTS "EmailAccount_clientId_userId_status_idx" ON "EmailAccount"("clientId", "userId", "status");
 
 -- CreateIndex
-CREATE INDEX "EmailAccount_clientId_sharedMailboxId_idx" ON "EmailAccount"("clientId", "sharedMailboxId");
+CREATE INDEX IF NOT EXISTS "EmailAccount_clientId_sharedMailboxId_idx" ON "EmailAccount"("clientId", "sharedMailboxId");
 
 -- CreateIndex
-CREATE INDEX "EmailAccount_provider_status_idx" ON "EmailAccount"("provider", "status");
+CREATE INDEX IF NOT EXISTS "EmailAccount_provider_status_idx" ON "EmailAccount"("provider", "status");
 
 -- CreateIndex
-CREATE UNIQUE INDEX "EmailAccount_clientId_userId_emailAddress_key" ON "EmailAccount"("clientId", "userId", "emailAddress");
+CREATE UNIQUE INDEX IF NOT EXISTS "EmailAccount_clientId_userId_emailAddress_key" ON "EmailAccount"("clientId", "userId", "emailAddress");
 
 -- CreateIndex
-CREATE INDEX "EmailMessage_clientId_accountId_folder_receivedAt_idx" ON "EmailMessage"("clientId", "accountId", "folder", "receivedAt");
+CREATE INDEX IF NOT EXISTS "EmailMessage_clientId_accountId_folder_receivedAt_idx" ON "EmailMessage"("clientId", "accountId", "folder", "receivedAt");
 
 -- CreateIndex
-CREATE INDEX "EmailMessage_clientId_threadId_idx" ON "EmailMessage"("clientId", "threadId");
+CREATE INDEX IF NOT EXISTS "EmailMessage_clientId_threadId_idx" ON "EmailMessage"("clientId", "threadId");
 
 -- CreateIndex
-CREATE INDEX "EmailMessage_clientId_isRead_folder_idx" ON "EmailMessage"("clientId", "isRead", "folder");
+CREATE INDEX IF NOT EXISTS "EmailMessage_clientId_isRead_folder_idx" ON "EmailMessage"("clientId", "isRead", "folder");
 
 -- CreateIndex
-CREATE INDEX "EmailMessage_clientId_fromAddress_idx" ON "EmailMessage"("clientId", "fromAddress");
+CREATE INDEX IF NOT EXISTS "EmailMessage_clientId_fromAddress_idx" ON "EmailMessage"("clientId", "fromAddress");
 
 -- CreateIndex
-CREATE INDEX "EmailMessage_clientId_assignedToId_idx" ON "EmailMessage"("clientId", "assignedToId");
+CREATE INDEX IF NOT EXISTS "EmailMessage_clientId_assignedToId_idx" ON "EmailMessage"("clientId", "assignedToId");
 
 -- CreateIndex
-CREATE INDEX "EmailMessage_externalId_idx" ON "EmailMessage"("externalId");
+CREATE INDEX IF NOT EXISTS "EmailMessage_externalId_idx" ON "EmailMessage"("externalId");
 
 -- CreateIndex
-CREATE INDEX "EmailMessage_clientId_status_idx" ON "EmailMessage"("clientId", "status");
+CREATE INDEX IF NOT EXISTS "EmailMessage_clientId_status_idx" ON "EmailMessage"("clientId", "status");
 
 -- CreateIndex
-CREATE UNIQUE INDEX "EmailMessage_accountId_externalId_key" ON "EmailMessage"("accountId", "externalId");
+CREATE UNIQUE INDEX IF NOT EXISTS "EmailMessage_accountId_externalId_key" ON "EmailMessage"("accountId", "externalId");
 
 -- CreateIndex
-CREATE INDEX "EmailThread_clientId_folder_lastMessageAt_idx" ON "EmailThread"("clientId", "folder", "lastMessageAt");
+CREATE INDEX IF NOT EXISTS "EmailThread_clientId_folder_lastMessageAt_idx" ON "EmailThread"("clientId", "folder", "lastMessageAt");
 
 -- CreateIndex
-CREATE INDEX "EmailThread_clientId_hasUnread_idx" ON "EmailThread"("clientId", "hasUnread");
+CREATE INDEX IF NOT EXISTS "EmailThread_clientId_hasUnread_idx" ON "EmailThread"("clientId", "hasUnread");
 
 -- CreateIndex
-CREATE INDEX "EmailThread_externalId_idx" ON "EmailThread"("externalId");
+CREATE INDEX IF NOT EXISTS "EmailThread_externalId_idx" ON "EmailThread"("externalId");
 
 -- CreateIndex
-CREATE INDEX "EmailTag_clientId_idx" ON "EmailTag"("clientId");
+CREATE INDEX IF NOT EXISTS "EmailTag_clientId_idx" ON "EmailTag"("clientId");
 
 -- CreateIndex
-CREATE UNIQUE INDEX "EmailTag_clientId_name_key" ON "EmailTag"("clientId", "name");
+CREATE UNIQUE INDEX IF NOT EXISTS "EmailTag_clientId_name_key" ON "EmailTag"("clientId", "name");
 
 -- CreateIndex
-CREATE INDEX "EmailMessageTag_tagId_idx" ON "EmailMessageTag"("tagId");
+CREATE INDEX IF NOT EXISTS "EmailMessageTag_tagId_idx" ON "EmailMessageTag"("tagId");
 
 -- CreateIndex
-CREATE UNIQUE INDEX "EmailMessageTag_messageId_tagId_key" ON "EmailMessageTag"("messageId", "tagId");
+CREATE UNIQUE INDEX IF NOT EXISTS "EmailMessageTag_messageId_tagId_key" ON "EmailMessageTag"("messageId", "tagId");
 
 -- CreateIndex
-CREATE INDEX "SharedMailbox_clientId_isActive_idx" ON "SharedMailbox"("clientId", "isActive");
+CREATE INDEX IF NOT EXISTS "SharedMailbox_clientId_isActive_idx" ON "SharedMailbox"("clientId", "isActive");
 
 -- CreateIndex
-CREATE UNIQUE INDEX "SharedMailbox_clientId_emailAddress_key" ON "SharedMailbox"("clientId", "emailAddress");
+CREATE UNIQUE INDEX IF NOT EXISTS "SharedMailbox_clientId_emailAddress_key" ON "SharedMailbox"("clientId", "emailAddress");
 
 -- CreateIndex
-CREATE INDEX "SharedMailboxMember_userId_idx" ON "SharedMailboxMember"("userId");
+CREATE INDEX IF NOT EXISTS "SharedMailboxMember_userId_idx" ON "SharedMailboxMember"("userId");
 
 -- CreateIndex
-CREATE UNIQUE INDEX "SharedMailboxMember_mailboxId_userId_key" ON "SharedMailboxMember"("mailboxId", "userId");
+CREATE UNIQUE INDEX IF NOT EXISTS "SharedMailboxMember_mailboxId_userId_key" ON "SharedMailboxMember"("mailboxId", "userId");
 
 -- CreateIndex
-CREATE INDEX "EmailDraft_clientId_userId_idx" ON "EmailDraft"("clientId", "userId");
+CREATE INDEX IF NOT EXISTS "EmailDraft_clientId_userId_idx" ON "EmailDraft"("clientId", "userId");
 
 -- CreateIndex
-CREATE INDEX "EmailDraft_clientId_accountId_idx" ON "EmailDraft"("clientId", "accountId");
+CREATE INDEX IF NOT EXISTS "EmailDraft_clientId_accountId_idx" ON "EmailDraft"("clientId", "accountId");
 
 -- CreateIndex
-CREATE INDEX "EmailSignature_accountId_idx" ON "EmailSignature"("accountId");
+CREATE INDEX IF NOT EXISTS "EmailSignature_accountId_idx" ON "EmailSignature"("accountId");
 
 -- CreateIndex
-CREATE INDEX "EmailSignature_userId_idx" ON "EmailSignature"("userId");
+CREATE INDEX IF NOT EXISTS "EmailSignature_userId_idx" ON "EmailSignature"("userId");
 
 -- CreateIndex
-CREATE INDEX "EmailTemplate_clientId_isShared_idx" ON "EmailTemplate"("clientId", "isShared");
+CREATE INDEX IF NOT EXISTS "EmailTemplate_clientId_isShared_idx" ON "EmailTemplate"("clientId", "isShared");
 
 -- CreateIndex
-CREATE UNIQUE INDEX "EmailTemplate_clientId_name_key" ON "EmailTemplate"("clientId", "name");
+CREATE UNIQUE INDEX IF NOT EXISTS "EmailTemplate_clientId_name_key" ON "EmailTemplate"("clientId", "name");
 
 -- CreateIndex
-CREATE INDEX "EmailRule_clientId_isActive_priority_idx" ON "EmailRule"("clientId", "isActive", "priority");
+CREATE INDEX IF NOT EXISTS "EmailRule_clientId_isActive_priority_idx" ON "EmailRule"("clientId", "isActive", "priority");
 
 -- AddForeignKey
+DO $$ BEGIN
 ALTER TABLE "EmailAccount" ADD CONSTRAINT "EmailAccount_clientId_fkey" FOREIGN KEY ("clientId") REFERENCES "Client"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- AddForeignKey
+DO $$ BEGIN
 ALTER TABLE "EmailAccount" ADD CONSTRAINT "EmailAccount_userId_fkey" FOREIGN KEY ("userId") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- AddForeignKey
+DO $$ BEGIN
 ALTER TABLE "EmailAccount" ADD CONSTRAINT "EmailAccount_sharedMailboxId_fkey" FOREIGN KEY ("sharedMailboxId") REFERENCES "SharedMailbox"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- AddForeignKey
+DO $$ BEGIN
 ALTER TABLE "EmailMessage" ADD CONSTRAINT "EmailMessage_clientId_fkey" FOREIGN KEY ("clientId") REFERENCES "Client"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- AddForeignKey
+DO $$ BEGIN
 ALTER TABLE "EmailMessage" ADD CONSTRAINT "EmailMessage_accountId_fkey" FOREIGN KEY ("accountId") REFERENCES "EmailAccount"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- AddForeignKey
+DO $$ BEGIN
 ALTER TABLE "EmailMessage" ADD CONSTRAINT "EmailMessage_threadId_fkey" FOREIGN KEY ("threadId") REFERENCES "EmailThread"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- AddForeignKey
+DO $$ BEGIN
 ALTER TABLE "EmailMessage" ADD CONSTRAINT "EmailMessage_assignedToId_fkey" FOREIGN KEY ("assignedToId") REFERENCES "User"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- AddForeignKey
+DO $$ BEGIN
 ALTER TABLE "EmailMessage" ADD CONSTRAINT "EmailMessage_crmEntityId_fkey" FOREIGN KEY ("crmEntityId") REFERENCES "CrmEntityV2"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- AddForeignKey
+DO $$ BEGIN
 ALTER TABLE "EmailThread" ADD CONSTRAINT "EmailThread_clientId_fkey" FOREIGN KEY ("clientId") REFERENCES "Client"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- AddForeignKey
+DO $$ BEGIN
 ALTER TABLE "EmailTag" ADD CONSTRAINT "EmailTag_clientId_fkey" FOREIGN KEY ("clientId") REFERENCES "Client"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- AddForeignKey
+DO $$ BEGIN
 ALTER TABLE "EmailMessageTag" ADD CONSTRAINT "EmailMessageTag_messageId_fkey" FOREIGN KEY ("messageId") REFERENCES "EmailMessage"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- AddForeignKey
+DO $$ BEGIN
 ALTER TABLE "EmailMessageTag" ADD CONSTRAINT "EmailMessageTag_tagId_fkey" FOREIGN KEY ("tagId") REFERENCES "EmailTag"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- AddForeignKey
+DO $$ BEGIN
 ALTER TABLE "SharedMailbox" ADD CONSTRAINT "SharedMailbox_clientId_fkey" FOREIGN KEY ("clientId") REFERENCES "Client"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- AddForeignKey
+DO $$ BEGIN
 ALTER TABLE "SharedMailbox" ADD CONSTRAINT "SharedMailbox_createdById_fkey" FOREIGN KEY ("createdById") REFERENCES "User"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- AddForeignKey
+DO $$ BEGIN
 ALTER TABLE "SharedMailboxMember" ADD CONSTRAINT "SharedMailboxMember_mailboxId_fkey" FOREIGN KEY ("mailboxId") REFERENCES "SharedMailbox"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- AddForeignKey
+DO $$ BEGIN
 ALTER TABLE "SharedMailboxMember" ADD CONSTRAINT "SharedMailboxMember_userId_fkey" FOREIGN KEY ("userId") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- AddForeignKey
+DO $$ BEGIN
 ALTER TABLE "EmailDraft" ADD CONSTRAINT "EmailDraft_clientId_fkey" FOREIGN KEY ("clientId") REFERENCES "Client"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- AddForeignKey
+DO $$ BEGIN
 ALTER TABLE "EmailDraft" ADD CONSTRAINT "EmailDraft_accountId_fkey" FOREIGN KEY ("accountId") REFERENCES "EmailAccount"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- AddForeignKey
+DO $$ BEGIN
 ALTER TABLE "EmailDraft" ADD CONSTRAINT "EmailDraft_userId_fkey" FOREIGN KEY ("userId") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- AddForeignKey
+DO $$ BEGIN
 ALTER TABLE "EmailSignature" ADD CONSTRAINT "EmailSignature_accountId_fkey" FOREIGN KEY ("accountId") REFERENCES "EmailAccount"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- AddForeignKey
+DO $$ BEGIN
 ALTER TABLE "EmailSignature" ADD CONSTRAINT "EmailSignature_userId_fkey" FOREIGN KEY ("userId") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- AddForeignKey
+DO $$ BEGIN
 ALTER TABLE "EmailTemplate" ADD CONSTRAINT "EmailTemplate_clientId_fkey" FOREIGN KEY ("clientId") REFERENCES "Client"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- AddForeignKey
+DO $$ BEGIN
 ALTER TABLE "EmailTemplate" ADD CONSTRAINT "EmailTemplate_createdById_fkey" FOREIGN KEY ("createdById") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- AddForeignKey
+DO $$ BEGIN
 ALTER TABLE "EmailRule" ADD CONSTRAINT "EmailRule_clientId_fkey" FOREIGN KEY ("clientId") REFERENCES "Client"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- AddForeignKey
+DO $$ BEGIN
 ALTER TABLE "EmailRule" ADD CONSTRAINT "EmailRule_createdById_fkey" FOREIGN KEY ("createdById") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- RenameIndex
-ALTER INDEX "SyncedExternalRecord_clientId_provider_resourceType_updatedAt_i" RENAME TO "SyncedExternalRecord_clientId_provider_resourceType_updated_idx";
+ALTER INDEX IF EXISTS "SyncedExternalRecord_clientId_provider_resourceType_updatedAt_i" RENAME TO "SyncedExternalRecord_clientId_provider_resourceType_updated_idx";

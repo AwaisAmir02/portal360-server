@@ -1,4 +1,5 @@
 -- CreateEnum
+DO $$ BEGIN
 CREATE TYPE "StoredAssetResourceType" AS ENUM (
     'GENERIC',
     'USER_PERSONAL_FILE',
@@ -8,9 +9,10 @@ CREATE TYPE "StoredAssetResourceType" AS ENUM (
     'CLIENT_LOGO',
     'TEAM_MEMBER_PROFILE_IMAGE'
 );
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- CreateTable
-CREATE TABLE "StoredAsset" (
+CREATE TABLE IF NOT EXISTS "StoredAsset" (
     "id" TEXT NOT NULL,
     "clientId" TEXT,
     "ownerUserId" TEXT,
@@ -30,22 +32,26 @@ CREATE TABLE "StoredAsset" (
 );
 
 -- CreateIndex
-CREATE UNIQUE INDEX "StoredAsset_downloadToken_key" ON "StoredAsset"("downloadToken");
+CREATE UNIQUE INDEX IF NOT EXISTS "StoredAsset_downloadToken_key" ON "StoredAsset"("downloadToken");
 
 -- CreateIndex
-CREATE INDEX "StoredAsset_clientId_resourceType_idx" ON "StoredAsset"("clientId", "resourceType");
+CREATE INDEX IF NOT EXISTS "StoredAsset_clientId_resourceType_idx" ON "StoredAsset"("clientId", "resourceType");
 
 -- CreateIndex
-CREATE INDEX "StoredAsset_ownerUserId_idx" ON "StoredAsset"("ownerUserId");
+CREATE INDEX IF NOT EXISTS "StoredAsset_ownerUserId_idx" ON "StoredAsset"("ownerUserId");
 
 -- CreateIndex
-CREATE INDEX "StoredAsset_resourceType_resourceId_idx" ON "StoredAsset"("resourceType", "resourceId");
+CREATE INDEX IF NOT EXISTS "StoredAsset_resourceType_resourceId_idx" ON "StoredAsset"("resourceType", "resourceId");
 
 -- CreateIndex
-CREATE INDEX "StoredAsset_blobPath_idx" ON "StoredAsset"("blobPath");
+CREATE INDEX IF NOT EXISTS "StoredAsset_blobPath_idx" ON "StoredAsset"("blobPath");
 
 -- AddForeignKey
+DO $$ BEGIN
 ALTER TABLE "StoredAsset" ADD CONSTRAINT "StoredAsset_clientId_fkey" FOREIGN KEY ("clientId") REFERENCES "Client"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- AddForeignKey
+DO $$ BEGIN
 ALTER TABLE "StoredAsset" ADD CONSTRAINT "StoredAsset_ownerUserId_fkey" FOREIGN KEY ("ownerUserId") REFERENCES "User"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;

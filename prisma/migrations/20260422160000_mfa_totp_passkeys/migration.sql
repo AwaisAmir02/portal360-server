@@ -23,4 +23,4 @@ CREATE INDEX IF NOT EXISTS "Passkey_userId_idx" ON "Passkey"("userId");
 DO $$ BEGIN
   ALTER TABLE "Passkey" ADD CONSTRAINT "Passkey_userId_fkey"
     FOREIGN KEY ("userId") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE;
-EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+EXCEPTION WHEN duplicate_object THEN null; END $$;

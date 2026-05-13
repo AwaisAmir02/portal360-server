@@ -1,14 +1,19 @@
 import { Body, Controller, Delete, Get, Param, Patch, Post, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { UserRole } from '@prisma/client';
+import { Public } from '../../common/decorators/public.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
 import type { AuthenticatedUser } from '../../common/interfaces/authenticated-user.interface';
 import { CreateAddClientWizardDto } from './dto/create-add-client-wizard.dto';
+import { CreateCrmClientRecordDto } from './dto/create-crm-client-record.dto';
 import { CreateEntityFromXeroSyncedContactDto } from './dto/create-entity-from-xero-synced-contact.dto';
 import { CreateCrmV2ContactDto } from './dto/create-crm-v2-contact.dto';
 import { ListCrmV2EntitiesDto } from './dto/list-crm-v2-entities.dto';
+import { SendCrmClientRecordInviteDto } from './dto/send-crm-client-record-invite.dto';
+import { SendCrmEntityInviteDto } from './dto/send-crm-entity-invite.dto';
 import { UpdateCrmV2ContactDto } from './dto/update-crm-v2-contact.dto';
+import { UpdateCrmClientRecordDto } from './dto/update-crm-client-record.dto';
 import { UpdateCrmV2EntityDto } from './dto/update-crm-v2-entity.dto';
 import { CrmV2Service } from './crm-v2.service';
 
@@ -17,6 +22,111 @@ import { CrmV2Service } from './crm-v2.service';
 @Controller('crm-v2')
 export class CrmV2Controller {
   constructor(private readonly crmV2Service: CrmV2Service) {}
+
+  // ── Client records (group/household) ───────────────────────────────────────
+  @Roles(UserRole.USER)
+  @Post('client-records')
+  createClientRecord(@CurrentUser() user: AuthenticatedUser, @Body() dto: CreateCrmClientRecordDto) {
+    return this.crmV2Service.createClientRecord(user, dto);
+  }
+
+  @Roles(UserRole.USER, UserRole.CLIENT)
+  @Get('client-records')
+  listClientRecords(@CurrentUser() user: AuthenticatedUser) {
+    return this.crmV2Service.listClientRecords(user);
+  }
+
+  @Roles(UserRole.USER, UserRole.CLIENT)
+  @Get('client-records/:id')
+  getClientRecord(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
+    return this.crmV2Service.getClientRecord(user, id);
+  }
+
+  @Roles(UserRole.USER)
+  @Patch('client-records/:id')
+  updateClientRecord(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() dto: UpdateCrmClientRecordDto,
+  ) {
+    return this.crmV2Service.updateClientRecord(user, id, dto);
+  }
+
+  @Roles(UserRole.USER)
+  @Post('client-records/:id/linked-entities')
+  linkClientRecordEntity(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() body: { entityId: string },
+  ) {
+    return this.crmV2Service.linkClientRecordEntity(user, id, body.entityId);
+  }
+
+  @Roles(UserRole.USER)
+  @Delete('client-records/:id/linked-entities/:entityId')
+  unlinkClientRecordEntity(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Param('entityId') entityId: string,
+  ) {
+    return this.crmV2Service.unlinkClientRecordEntity(user, id, entityId);
+  }
+
+  @Roles(UserRole.USER)
+  @Post('client-records/:id/linked-contacts')
+  linkClientRecordContact(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() body: { contactId: string; allowedEntityIds?: string[] },
+  ) {
+    return this.crmV2Service.linkClientRecordContact(user, id, body.contactId, body.allowedEntityIds);
+  }
+
+  @Roles(UserRole.USER)
+  @Delete('client-records/:id/linked-contacts/:contactId')
+  unlinkClientRecordContact(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Param('contactId') contactId: string,
+  ) {
+    return this.crmV2Service.unlinkClientRecordContact(user, id, contactId);
+  }
+
+  @Roles(UserRole.USER)
+  @Post('client-record-invites')
+  sendClientRecordInvite(@CurrentUser() user: AuthenticatedUser, @Body() dto: SendCrmClientRecordInviteDto) {
+    return this.crmV2Service.sendClientRecordInvite(user, dto);
+  }
+
+  @Public()
+  @Get('client-record-invites/:token')
+  getClientRecordInvite(@Param('token') token: string) {
+    return this.crmV2Service.getClientRecordInvite(token);
+  }
+
+  @Public()
+  @Post('client-record-invites/:token/submit')
+  submitClientRecordInvite(@Param('token') token: string, @Body() dto: CreateCrmClientRecordDto) {
+    return this.crmV2Service.submitClientRecordInvite(token, dto);
+  }
+
+  @Roles(UserRole.USER)
+  @Post('entity-invites')
+  sendEntityInvite(@CurrentUser() user: AuthenticatedUser, @Body() dto: SendCrmEntityInviteDto) {
+    return this.crmV2Service.sendEntityInvite(user, dto);
+  }
+
+  @Public()
+  @Get('entity-invites/:token')
+  getEntityInvite(@Param('token') token: string) {
+    return this.crmV2Service.getEntityInvite(token);
+  }
+
+  @Public()
+  @Post('entity-invites/:token/submit')
+  submitEntityInvite(@Param('token') token: string, @Body() dto: CreateAddClientWizardDto) {
+    return this.crmV2Service.submitEntityInvite(token, dto);
+  }
 
   @Roles(UserRole.USER, UserRole.CLIENT)
   @Post('entities/add-client-wizard')

@@ -5,7 +5,7 @@ ADD COLUMN "annualPrice" INTEGER NOT NULL DEFAULT 0,
 ADD COLUMN "limits" JSONB;
 
 -- CreateTable
-CREATE TABLE "AddOn" (
+CREATE TABLE IF NOT EXISTS "AddOn" (
   "id" TEXT NOT NULL,
   "name" TEXT NOT NULL,
   "price" INTEGER NOT NULL,
@@ -17,7 +17,7 @@ CREATE TABLE "AddOn" (
 );
 
 -- CreateTable
-CREATE TABLE "RefreshToken" (
+CREATE TABLE IF NOT EXISTS "RefreshToken" (
   "id" TEXT NOT NULL,
   "userId" TEXT NOT NULL,
   "tokenHash" TEXT NOT NULL,
@@ -29,7 +29,7 @@ CREATE TABLE "RefreshToken" (
 );
 
 -- CreateTable
-CREATE TABLE "OTP" (
+CREATE TABLE IF NOT EXISTS "OTP" (
   "id" TEXT NOT NULL,
   "userId" TEXT,
   "email" TEXT NOT NULL,
@@ -42,7 +42,7 @@ CREATE TABLE "OTP" (
 );
 
 -- CreateTable
-CREATE TABLE "TwoFactorSecret" (
+CREATE TABLE IF NOT EXISTS "TwoFactorSecret" (
   "id" TEXT NOT NULL,
   "userId" TEXT NOT NULL,
   "secret" TEXT NOT NULL,
@@ -55,10 +55,10 @@ CREATE TABLE "TwoFactorSecret" (
 );
 
 -- Indexes
-CREATE UNIQUE INDEX "AddOn_name_key" ON "AddOn"("name");
-CREATE INDEX "RefreshToken_userId_idx" ON "RefreshToken"("userId");
-CREATE INDEX "OTP_email_purpose_idx" ON "OTP"("email", "purpose");
-CREATE UNIQUE INDEX "TwoFactorSecret_userId_key" ON "TwoFactorSecret"("userId");
+CREATE UNIQUE INDEX IF NOT EXISTS "AddOn_name_key" ON "AddOn"("name");
+CREATE INDEX IF NOT EXISTS "RefreshToken_userId_idx" ON "RefreshToken"("userId");
+CREATE INDEX IF NOT EXISTS "OTP_email_purpose_idx" ON "OTP"("email", "purpose");
+CREATE UNIQUE INDEX IF NOT EXISTS "TwoFactorSecret_userId_key" ON "TwoFactorSecret"("userId");
 
 -- FKs
 ALTER TABLE "AddOn"

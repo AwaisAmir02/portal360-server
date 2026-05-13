@@ -32,11 +32,15 @@ CREATE TABLE IF NOT EXISTS "AiConnectionLog" (
 );
 
 -- Foreign keys for AiConnectionLog
+DO $$ BEGIN
 ALTER TABLE "AiConnectionLog" ADD CONSTRAINT "AiConnectionLog_clientId_fkey"
     FOREIGN KEY ("clientId") REFERENCES "Client"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
+DO $$ BEGIN
 ALTER TABLE "AiConnectionLog" ADD CONSTRAINT "AiConnectionLog_testedById_fkey"
     FOREIGN KEY ("testedById") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- Index for querying logs by client
 CREATE INDEX IF NOT EXISTS "AiConnectionLog_clientId_testedAt_idx"

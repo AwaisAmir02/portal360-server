@@ -2,13 +2,17 @@
 CREATE SCHEMA IF NOT EXISTS "public";
 
 -- CreateEnum
+DO $$ BEGIN
 CREATE TYPE "UserRole" AS ENUM ('ADMIN', 'USER', 'CLIENT');
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- CreateEnum
+DO $$ BEGIN
 CREATE TYPE "SubscriptionStatus" AS ENUM ('ACTIVE', 'PAST_DUE', 'CANCELED', 'TRIALING');
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- CreateTable
-CREATE TABLE "Client" (
+CREATE TABLE IF NOT EXISTS "Client" (
     "id" TEXT NOT NULL,
     "name" TEXT NOT NULL,
     "slug" TEXT NOT NULL,
@@ -20,7 +24,7 @@ CREATE TABLE "Client" (
 );
 
 -- CreateTable
-CREATE TABLE "User" (
+CREATE TABLE IF NOT EXISTS "User" (
     "id" TEXT NOT NULL,
     "email" TEXT NOT NULL,
     "passwordHash" TEXT NOT NULL,
@@ -36,7 +40,7 @@ CREATE TABLE "User" (
 );
 
 -- CreateTable
-CREATE TABLE "TeamInvite" (
+CREATE TABLE IF NOT EXISTS "TeamInvite" (
     "id" TEXT NOT NULL,
     "email" TEXT NOT NULL,
     "clientId" TEXT NOT NULL,
@@ -49,7 +53,7 @@ CREATE TABLE "TeamInvite" (
 );
 
 -- CreateTable
-CREATE TABLE "Plan" (
+CREATE TABLE IF NOT EXISTS "Plan" (
     "id" TEXT NOT NULL,
     "code" TEXT NOT NULL,
     "name" TEXT NOT NULL,
@@ -63,7 +67,7 @@ CREATE TABLE "Plan" (
 );
 
 -- CreateTable
-CREATE TABLE "PlanFeature" (
+CREATE TABLE IF NOT EXISTS "PlanFeature" (
     "id" TEXT NOT NULL,
     "planId" TEXT NOT NULL,
     "key" TEXT NOT NULL,
@@ -73,7 +77,7 @@ CREATE TABLE "PlanFeature" (
 );
 
 -- CreateTable
-CREATE TABLE "Subscription" (
+CREATE TABLE IF NOT EXISTS "Subscription" (
     "id" TEXT NOT NULL,
     "clientId" TEXT NOT NULL,
     "planId" TEXT NOT NULL,
@@ -88,7 +92,7 @@ CREATE TABLE "Subscription" (
 );
 
 -- CreateTable
-CREATE TABLE "Usage" (
+CREATE TABLE IF NOT EXISTS "Usage" (
     "id" TEXT NOT NULL,
     "clientId" TEXT NOT NULL,
     "metricKey" TEXT NOT NULL,
@@ -102,7 +106,7 @@ CREATE TABLE "Usage" (
 );
 
 -- CreateTable
-CREATE TABLE "CrmLead" (
+CREATE TABLE IF NOT EXISTS "CrmLead" (
     "id" TEXT NOT NULL,
     "clientId" TEXT NOT NULL,
     "title" TEXT NOT NULL,
@@ -114,70 +118,88 @@ CREATE TABLE "CrmLead" (
 );
 
 -- CreateIndex
-CREATE UNIQUE INDEX "Client_slug_key" ON "Client"("slug");
+CREATE UNIQUE INDEX IF NOT EXISTS "Client_slug_key" ON "Client"("slug");
 
 -- CreateIndex
-CREATE UNIQUE INDEX "Client_ownerId_key" ON "Client"("ownerId");
+CREATE UNIQUE INDEX IF NOT EXISTS "Client_ownerId_key" ON "Client"("ownerId");
 
 -- CreateIndex
-CREATE UNIQUE INDEX "User_email_key" ON "User"("email");
+CREATE UNIQUE INDEX IF NOT EXISTS "User_email_key" ON "User"("email");
 
 -- CreateIndex
-CREATE INDEX "User_clientId_idx" ON "User"("clientId");
+CREATE INDEX IF NOT EXISTS "User_clientId_idx" ON "User"("clientId");
 
 -- CreateIndex
-CREATE INDEX "User_email_idx" ON "User"("email");
+CREATE INDEX IF NOT EXISTS "User_email_idx" ON "User"("email");
 
 -- CreateIndex
-CREATE UNIQUE INDEX "TeamInvite_token_key" ON "TeamInvite"("token");
+CREATE UNIQUE INDEX IF NOT EXISTS "TeamInvite_token_key" ON "TeamInvite"("token");
 
 -- CreateIndex
-CREATE INDEX "TeamInvite_token_idx" ON "TeamInvite"("token");
+CREATE INDEX IF NOT EXISTS "TeamInvite_token_idx" ON "TeamInvite"("token");
 
 -- CreateIndex
-CREATE UNIQUE INDEX "TeamInvite_clientId_email_key" ON "TeamInvite"("clientId", "email");
+CREATE UNIQUE INDEX IF NOT EXISTS "TeamInvite_clientId_email_key" ON "TeamInvite"("clientId", "email");
 
 -- CreateIndex
-CREATE UNIQUE INDEX "Plan_code_key" ON "Plan"("code");
+CREATE UNIQUE INDEX IF NOT EXISTS "Plan_code_key" ON "Plan"("code");
 
 -- CreateIndex
-CREATE UNIQUE INDEX "PlanFeature_planId_key_key" ON "PlanFeature"("planId", "key");
+CREATE UNIQUE INDEX IF NOT EXISTS "PlanFeature_planId_key_key" ON "PlanFeature"("planId", "key");
 
 -- CreateIndex
-CREATE UNIQUE INDEX "Subscription_clientId_key" ON "Subscription"("clientId");
+CREATE UNIQUE INDEX IF NOT EXISTS "Subscription_clientId_key" ON "Subscription"("clientId");
 
 -- CreateIndex
-CREATE INDEX "Usage_clientId_idx" ON "Usage"("clientId");
+CREATE INDEX IF NOT EXISTS "Usage_clientId_idx" ON "Usage"("clientId");
 
 -- CreateIndex
-CREATE UNIQUE INDEX "Usage_clientId_metricKey_periodStart_key" ON "Usage"("clientId", "metricKey", "periodStart");
+CREATE UNIQUE INDEX IF NOT EXISTS "Usage_clientId_metricKey_periodStart_key" ON "Usage"("clientId", "metricKey", "periodStart");
 
 -- CreateIndex
-CREATE INDEX "CrmLead_clientId_idx" ON "CrmLead"("clientId");
+CREATE INDEX IF NOT EXISTS "CrmLead_clientId_idx" ON "CrmLead"("clientId");
 
 -- AddForeignKey
+DO $$ BEGIN
 ALTER TABLE "Client" ADD CONSTRAINT "Client_ownerId_fkey" FOREIGN KEY ("ownerId") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- AddForeignKey
+DO $$ BEGIN
 ALTER TABLE "User" ADD CONSTRAINT "User_clientId_fkey" FOREIGN KEY ("clientId") REFERENCES "Client"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- AddForeignKey
+DO $$ BEGIN
 ALTER TABLE "TeamInvite" ADD CONSTRAINT "TeamInvite_clientId_fkey" FOREIGN KEY ("clientId") REFERENCES "Client"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- AddForeignKey
+DO $$ BEGIN
 ALTER TABLE "TeamInvite" ADD CONSTRAINT "TeamInvite_invitedById_fkey" FOREIGN KEY ("invitedById") REFERENCES "User"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- AddForeignKey
+DO $$ BEGIN
 ALTER TABLE "PlanFeature" ADD CONSTRAINT "PlanFeature_planId_fkey" FOREIGN KEY ("planId") REFERENCES "Plan"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- AddForeignKey
+DO $$ BEGIN
 ALTER TABLE "Subscription" ADD CONSTRAINT "Subscription_clientId_fkey" FOREIGN KEY ("clientId") REFERENCES "Client"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- AddForeignKey
+DO $$ BEGIN
 ALTER TABLE "Subscription" ADD CONSTRAINT "Subscription_planId_fkey" FOREIGN KEY ("planId") REFERENCES "Plan"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- AddForeignKey
+DO $$ BEGIN
 ALTER TABLE "Usage" ADD CONSTRAINT "Usage_clientId_fkey" FOREIGN KEY ("clientId") REFERENCES "Client"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- AddForeignKey
+DO $$ BEGIN
 ALTER TABLE "CrmLead" ADD CONSTRAINT "CrmLead_clientId_fkey" FOREIGN KEY ("clientId") REFERENCES "Client"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;

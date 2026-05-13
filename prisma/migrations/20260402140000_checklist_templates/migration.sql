@@ -1,5 +1,5 @@
 -- CreateTable
-CREATE TABLE "ChecklistTemplate" (
+CREATE TABLE IF NOT EXISTS "ChecklistTemplate" (
     "id" TEXT NOT NULL,
     "clientId" TEXT NOT NULL,
     "name" TEXT NOT NULL,
@@ -12,9 +12,13 @@ CREATE TABLE "ChecklistTemplate" (
 );
 
 -- CreateIndex
-CREATE INDEX "ChecklistTemplate_clientId_idx" ON "ChecklistTemplate"("clientId");
+CREATE INDEX IF NOT EXISTS "ChecklistTemplate_clientId_idx" ON "ChecklistTemplate"("clientId");
 
 -- AddForeignKey
+DO $$ BEGIN
 ALTER TABLE "ChecklistTemplate" ADD CONSTRAINT "ChecklistTemplate_clientId_fkey" FOREIGN KEY ("clientId") REFERENCES "Client"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
+DO $$ BEGIN
 ALTER TABLE "ChecklistTemplate" ADD CONSTRAINT "ChecklistTemplate_createdBy_fkey" FOREIGN KEY ("createdBy") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;

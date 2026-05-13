@@ -93,6 +93,11 @@ const taskDetailInclude = {
   attachments: true,
   checklistItems: true,
   timeEntries: { orderBy: { startTime: 'desc' as const } },
+  taskBillingItems: {
+    include: {
+      billingItem: true,
+    },
+  },
   creator: {
     select: {
       id: true,
@@ -124,6 +129,190 @@ export class TasksService {
     private readonly planLimits: PlanLimitsService,
     private readonly workflowAutomation: WorkflowAutomationService,
   ) {}
+
+  private async createImmediateRecurringInstances(
+    tx: Prisma.TransactionClient,
+    templateTask: any,
+    assigneeIds: string[],
+    createdBy: string,
+  ): Promise<void> {
+    const rule = templateTask.recurrenceRule as any;
+    if (!rule || !rule.frequency || !rule.startDate) {
+      console.log('[RECURRING] No valid recurrence rule found');
+      return;
+    }
+
+    const now = new Date();
+    const startDate = new Date(rule.startDate);
+    
+    // Only create immediate instances if start date is today or in the past
+    if (startDate > now) {
+      console.log('[RECURRING] Start date is in future, skipping immediate creation');
+      return;
+    }
+
+    const frequency = rule.frequency;
+    const interval = rule.interval || 1;
+    const remaining = rule.remaining;
+    const endCondition = rule.endCondition || 'after_occurrences';
+    
+    console.log('[RECURRING] Processing recurring task:', {
+      frequency,
+      interval,
+      remaining,
+      endCondition,
+      startDate: startDate.toISOString(),
+    });
+
+    // Calculate how many instances to create immediately
+    let instancesToCreate = 0;
+    
+    if (endCondition === 'after_occurrences' && remaining !== undefined && remaining !== null) {
+      // For "after N occurrences", create exactly N tasks
+      // But also respect end date if provided
+      instancesToCreate = remaining;
+      console.log(`[RECURRING] After occurrences mode: will create ${instancesToCreate} tasks`);
+      
+      // If end date is also provided, calculate max tasks that fit within date range
+      if (rule.endDate) {
+        const endDate = new Date(rule.endDate);
+        const diffMs = endDate.getTime() - startDate.getTime();
+        
+        let intervalMs = 0;
+        switch (frequency) {
+          case 'daily':
+            intervalMs = interval * 24 * 60 * 60 * 1000;
+            break;
+          case 'weekly':
+            intervalMs = interval * 7 * 24 * 60 * 60 * 1000;
+            break;
+          case 'monthly':
+            intervalMs = interval * 30 * 24 * 60 * 60 * 1000;
+            break;
+          case 'yearly':
+            intervalMs = interval * 365 * 24 * 60 * 60 * 1000;
+            break;
+        }
+        
+        if (intervalMs > 0) {
+          const maxByDate = Math.floor(diffMs / intervalMs) + 1;
+          // Use whichever is smaller - occurrence limit or date limit
+          instancesToCreate = Math.min(instancesToCreate, maxByDate);
+          console.log(`[RECURRING] End date also set: limiting to ${instancesToCreate} tasks (min of ${remaining} occurrences and ${maxByDate} by date)`);
+        }
+      }
+    } else if (endCondition === 'by_date' && rule.endDate) {
+      // For "by date", calculate how many instances fit between start and end date
+      const endDate = new Date(rule.endDate);
+      const diffMs = endDate.getTime() - startDate.getTime();
+      
+      let intervalMs = 0;
+      switch (frequency) {
+        case 'daily':
+          intervalMs = interval * 24 * 60 * 60 * 1000;
+          break;
+        case 'weekly':
+          intervalMs = interval * 7 * 24 * 60 * 60 * 1000;
+          break;
+        case 'monthly':
+          intervalMs = interval * 30 * 24 * 60 * 60 * 1000; // Approximate
+          break;
+        case 'yearly':
+          intervalMs = interval * 365 * 24 * 60 * 60 * 1000; // Approximate
+          break;
+      }
+      
+      if (intervalMs > 0) {
+        instancesToCreate = Math.floor(diffMs / intervalMs) + 1; // +1 to include start date
+      }
+      console.log(`[RECURRING] By date mode: will create ${instancesToCreate} tasks until ${endDate.toISOString()}`);
+    } else if (endCondition === 'no_end') {
+      // For unlimited, create just a few initial instances
+      // The cron job will handle future instances
+      instancesToCreate = 5; // Create 5 initial instances
+      console.log(`[RECURRING] No end mode: will create ${instancesToCreate} initial tasks`);
+    }
+
+    // Limit to reasonable number to avoid creating too many tasks at once
+    instancesToCreate = Math.min(instancesToCreate, 50);
+
+    console.log(`[RECURRING] Final count: will create ${instancesToCreate} instances`);
+
+    // Create the recurring instances
+    for (let i = 0; i < instancesToCreate; i++) {
+      try {
+        let instanceDate = new Date(startDate);
+        
+        switch (frequency) {
+          case 'daily':
+            instanceDate.setDate(instanceDate.getDate() + (i * interval));
+            break;
+          case 'weekly':
+            instanceDate.setDate(instanceDate.getDate() + (i * interval * 7));
+            break;
+          case 'monthly':
+            instanceDate.setMonth(instanceDate.getMonth() + (i * interval));
+            break;
+          case 'yearly':
+            instanceDate.setFullYear(instanceDate.getFullYear() + (i * interval));
+            break;
+        }
+
+        // Use the same title for all tasks (no "(Recurring)" suffix)
+        const title = templateTask.title;
+
+        // Calculate due date based on the original due date offset from start date
+        let instanceDueDate = templateTask.dueDate;
+        if (templateTask.dueDate) {
+          const originalDueDate = new Date(templateTask.dueDate);
+          const startDateTime = new Date(startDate);
+          const daysDiff = Math.floor((originalDueDate.getTime() - startDateTime.getTime()) / (24 * 60 * 60 * 1000));
+          
+          // Apply the same offset to each instance date
+          instanceDueDate = new Date(instanceDate);
+          instanceDueDate.setDate(instanceDueDate.getDate() + daysDiff);
+        }
+
+        console.log(`[RECURRING] Creating instance ${i + 1}/${instancesToCreate}: ${title}, due: ${instanceDueDate?.toISOString()}`);
+
+        const instanceTask = await tx.task.create({
+          data: {
+            title,
+            description: templateTask.description ?? undefined,
+            status: TaskStatus.TODO,
+            priority: templateTask.priority ?? 'MEDIUM',
+            worksheetId: templateTask.worksheetId,
+            clientId: templateTask.clientId,
+            createdBy,
+            assignedTo: templateTask.assignedTo,
+            assignedBy: templateTask.assignedBy ?? undefined,
+            dueDate: instanceDueDate,
+            isRecurring: false,
+            isLodgement: templateTask.isLodgement,
+            // Add a flag to identify this as a recurring instance
+            recurrenceRule: { isRecurringInstance: true } as Prisma.InputJsonValue,
+          },
+        });
+
+        console.log(`[RECURRING] Successfully created instance ${i + 1} with ID: ${instanceTask.id}`);
+
+        if (assigneeIds.length) {
+          await tx.taskAssignee.createMany({
+            data: assigneeIds.map((userId) => ({
+              taskId: instanceTask.id,
+              userId,
+            })),
+            skipDuplicates: true,
+          });
+        }
+      } catch (error) {
+        console.error(`[RECURRING] Error creating instance ${i + 1}:`, error);
+        throw error; // Re-throw to fail the transaction
+      }
+    }
+    
+    console.log(`[RECURRING] Completed creating ${instancesToCreate} instances`);
+  }
 
   private statsPulse(clientId: string) {
     this.realtime.emitDashboardStatsUpdated(clientId, 'tasks');
@@ -396,6 +585,7 @@ export class TasksService {
   }
 
   async create(actor: AuthenticatedUser, dto: CreateTaskDto) {
+    console.log('[CREATE_TASK] Starting task creation with recurring:', dto.isRecurring, 'rule:', dto.recurrenceRule);
     const clientId = this.requireClient(actor);
     if (actor.role !== UserRole.USER) {
       throw new ForbiddenException('Only USER can create tasks');
@@ -427,6 +617,19 @@ export class TasksService {
     }
 
     const task = await this.prisma.$transaction(async (tx) => {
+      // For recurring tasks, we'll create the template with the recurrence rule
+      // and then create instances based on the rule
+      let finalRecurrenceRule = dto.recurrenceRule;
+      
+      if (dto.isRecurring && dto.recurrenceRule) {
+        // Mark this as a recurring template
+        finalRecurrenceRule = {
+          ...dto.recurrenceRule,
+          lastRecurredAt: new Date().toISOString(),
+          isRecurringTemplate: true,
+        };
+      }
+
       const createData: Prisma.TaskUncheckedCreateInput = {
         title: dto.title.trim(),
         status: dto.status ?? TaskStatus.TODO,
@@ -436,6 +639,7 @@ export class TasksService {
         clientId,
         isLodgement: dto.isLodgement ?? false,
         isRecurring: dto.isRecurring ?? false,
+        ...(dto.lodgementId ? { lodgementId: dto.lodgementId } : {}),
         ...(description ? { description } : {}),
         ...(dto.dueDate ? { dueDate: new Date(dto.dueDate) } : {}),
         ...(dto.startDate ? { startDate: new Date(dto.startDate) } : {}),
@@ -443,16 +647,37 @@ export class TasksService {
         ...(assigneeIds.length
           ? { assignedBy: actor.userId, assignedTo: assigneeIds[0] }
           : {}),
-        ...(dto.recurrenceRule !== undefined
-          ? { recurrenceRule: dto.recurrenceRule as Prisma.InputJsonValue }
+        ...(finalRecurrenceRule !== undefined
+          ? { recurrenceRule: finalRecurrenceRule as Prisma.InputJsonValue }
           : {}),
       };
+
       const created = await tx.task.create({
         data: createData,
       });
+      
       if (assigneeIds.length) {
         await this.syncTaskAssignees(tx, created.id, assigneeIds);
       }
+
+      // Handle immediate recurring task creation AFTER template is created
+      // Pass the ORIGINAL recurrence rule with the correct remaining count
+      if (dto.isRecurring && dto.recurrenceRule) {
+        console.log('[CREATE_TASK] Calling createImmediateRecurringInstances with original rule:', dto.recurrenceRule);
+        // Create a temporary task object with the original recurrence rule for instance creation
+        const taskForInstances = {
+          ...created,
+          recurrenceRule: dto.recurrenceRule, // Use original rule with correct remaining count
+        };
+        await this.createImmediateRecurringInstances(
+          tx, 
+          taskForInstances, 
+          assigneeIds, 
+          actor.userId
+        );
+        console.log('[CREATE_TASK] Finished createImmediateRecurringInstances');
+      }
+
       if (dto.subtasks?.length) {
         await this.createSubtasksForTaskInTx(
           tx,
@@ -477,6 +702,7 @@ export class TasksService {
           }
         }
       }
+
       return tx.task.findFirstOrThrow({
         where: { id: created.id },
         include: taskReturnInclude,
@@ -747,6 +973,9 @@ export class TasksService {
       assignPatch.shouldUpdate && assignPatch.ids !== undefined;
     const assigneeIds = assignPatch.ids ?? [];
 
+    // Check if we're enabling recurrence
+    const enablingRecurrence = dto.isRecurring === true && dto.recurrenceRule;
+
     const baseUpdateData: Prisma.TaskUncheckedUpdateInput = {
       ...(dto.title !== undefined ? { title: dto.title.trim() } : {}),
       ...(dto.description !== undefined
@@ -767,9 +996,16 @@ export class TasksService {
         ? { clientApproval: dto.clientApproval }
         : {}),
       ...(dto.isLodgement !== undefined ? { isLodgement: dto.isLodgement } : {}),
+      ...(dto.lodgementId !== undefined ? { lodgementId: dto.lodgementId } : {}),
       ...(dto.isRecurring !== undefined ? { isRecurring: dto.isRecurring } : {}),
       ...(dto.recurrenceRule !== undefined
-        ? { recurrenceRule: dto.recurrenceRule as Prisma.InputJsonValue }
+        ? { 
+            recurrenceRule: {
+              ...dto.recurrenceRule,
+              lastRecurredAt: new Date().toISOString(),
+              isRecurringTemplate: true,
+            } as Prisma.InputJsonValue 
+          }
         : {}),
     };
 
@@ -777,17 +1013,24 @@ export class TasksService {
     try {
       updated = shouldSyncAssignees
         ? await this.prisma.$transaction(async (tx) => {
-          await this.syncTaskAssignees(tx, task.id, assigneeIds);
-          return tx.task.update({
+          if (shouldSyncAssignees) {
+            await this.syncTaskAssignees(tx, task.id, assigneeIds);
+          }
+          
+          const updatedTask = await tx.task.update({
             where: { id: task.id },
             data: {
               ...baseUpdateData,
-              assignedTo: assigneeIds[0] ?? null,
-              assignedBy: assigneeIds.length ? actor.userId : null,
+              ...(shouldSyncAssignees ? {
+                assignedTo: assigneeIds[0] ?? null,
+                assignedBy: assigneeIds.length ? actor.userId : null,
+              } : {}),
             },
-              include: taskReturnInclude,
-            });
-          })
+            include: taskReturnInclude,
+          });
+          
+          return updatedTask;
+        })
         : await this.prisma.task.update({
             where: { id: task.id },
             data: baseUpdateData,
@@ -799,6 +1042,7 @@ export class TasksService {
         actorId: actor.userId,
         shouldSyncAssignees,
         assigneeIds,
+        enablingRecurrence,
         patch: dto,
         baseUpdateData,
         error,
@@ -1136,12 +1380,43 @@ export class TasksService {
       where: { id: itemId, taskId },
     });
     if (!item) throw new NotFoundException('Checklist item not found');
+    
+    const updateData: { isCompleted?: boolean; text?: string } = {};
+    if (dto.isCompleted !== undefined) {
+      updateData.isCompleted = dto.isCompleted;
+    }
+    if (dto.text !== undefined) {
+      updateData.text = dto.text.trim();
+    }
+    
     const row = await this.prisma.checklistItem.update({
       where: { id: item.id },
-      data: { isCompleted: dto.isCompleted },
+      data: updateData,
     });
     this.statsPulse(task.clientId);
     return row;
+  }
+
+  async deleteChecklistItem(
+    actor: AuthenticatedUser,
+    taskId: string,
+    itemId: string,
+  ) {
+    await assertNotClientPortal(
+      actor,
+      this.prisma,
+      'Checklist changes are not available for client portal accounts',
+    );
+    const task = await this.getTaskForActor(actor, taskId);
+    const item = await this.prisma.checklistItem.findFirst({
+      where: { id: itemId, taskId },
+    });
+    if (!item) throw new NotFoundException('Checklist item not found');
+    await this.prisma.checklistItem.delete({
+      where: { id: item.id },
+    });
+    this.statsPulse(task.clientId);
+    return { deleted: true, id: item.id };
   }
 
   async logs(actor: AuthenticatedUser, taskId: string) {
@@ -1331,5 +1606,196 @@ export class TasksService {
     });
     this.statsPulse(task.clientId);
     return { deleted: true, id: sub.id };
+  }
+
+  // ── Billing Methods ──
+
+  async changeBillingMode(
+    actor: AuthenticatedUser,
+    taskId: string,
+    dto: { billingMode: 'time' | 'value' | 'no_billing' },
+  ) {
+    const task = await this.getTaskForActor(actor, taskId);
+    
+    const updated = await this.prisma.task.update({
+      where: { id: task.id },
+      data: { billingMode: dto.billingMode },
+    });
+
+    await this.createLog({
+      taskId: task.id,
+      action: 'billing_mode_changed',
+      performedBy: actor.userId,
+      changes: { billingMode: dto.billingMode },
+    });
+
+    this.statsPulse(task.clientId);
+
+    return {
+      success: true,
+      message: `Billing mode changed to "${dto.billingMode}" successfully`,
+      data: {
+        taskId: updated.id,
+        billingMode: updated.billingMode,
+      },
+    };
+  }
+
+  async listBillingItems(actor: AuthenticatedUser) {
+    if (!actor.clientId) {
+      throw new ForbiddenException('No tenant context');
+    }
+
+    const items = await this.prisma.billingItem.findMany({
+      where: {
+        clientId: actor.clientId,
+        isActive: true,
+      },
+      orderBy: { name: 'asc' },
+    });
+
+    return {
+      success: true,
+      data: items,
+    };
+  }
+
+  async createBillingItem(
+    actor: AuthenticatedUser,
+    dto: {
+      name: string;
+      description?: string;
+      unitPrice: number;
+      accountCode?: string;
+      taxType?: string;
+    },
+  ) {
+    if (actor.role !== UserRole.USER) {
+      throw new ForbiddenException('Only USER can create billing items');
+    }
+    if (!actor.clientId) {
+      throw new ForbiddenException('No tenant context');
+    }
+
+    const item = await this.prisma.billingItem.create({
+      data: {
+        clientId: actor.clientId,
+        name: dto.name,
+        description: dto.description,
+        unitPrice: dto.unitPrice,
+        accountCode: dto.accountCode,
+        taxType: dto.taxType || 'OUTPUT',
+      },
+    });
+
+    return {
+      success: true,
+      message: 'Billing item created successfully',
+      data: item,
+    };
+  }
+
+  async addTaskBillingItem(
+    actor: AuthenticatedUser,
+    taskId: string,
+    dto: {
+      billingItemId: string;
+      quantity: number;
+      discount?: number;
+    },
+  ) {
+    const task = await this.getTaskForActor(actor, taskId);
+
+    // Get the billing item
+    const billingItem = await this.prisma.billingItem.findFirst({
+      where: {
+        id: dto.billingItemId,
+        clientId: task.clientId,
+        isActive: true,
+      },
+    });
+
+    if (!billingItem) {
+      throw new NotFoundException('Billing item not found');
+    }
+
+    // Calculate amounts
+    const unitPrice = Number(billingItem.unitPrice);
+    const quantity = dto.quantity;
+    const discount = dto.discount || 0;
+    const subtotal = unitPrice * quantity - discount;
+    const taxRate = 0.1; // 10% tax rate (adjust as needed)
+    const tax = subtotal * taxRate;
+    const total = subtotal + tax;
+
+    // Create the task billing item
+    const taskBillingItem = await this.prisma.taskBillingItem.create({
+      data: {
+        taskId: task.id,
+        billingItemId: billingItem.id,
+        quantity,
+        unitPrice,
+        discount,
+        subtotal,
+        tax,
+        total,
+        description: billingItem.description,
+        accountCode: billingItem.accountCode,
+        taxType: billingItem.taxType,
+      },
+    });
+
+    await this.createLog({
+      taskId: task.id,
+      action: 'billing_item_added',
+      performedBy: actor.userId,
+      changes: {
+        billingItemId: billingItem.id,
+        quantity,
+        total,
+      },
+    });
+
+    this.statsPulse(task.clientId);
+
+    return {
+      success: true,
+      message: 'Billing item added to task',
+      data: {
+        taskId: task.id,
+        billingItemId: billingItem.id,
+        quantity,
+        unitPrice,
+        discount,
+        subtotal,
+        tax,
+        total,
+        description: billingItem.description,
+        accountCode: billingItem.accountCode,
+        taxType: billingItem.taxType,
+        isBilled: false,
+        _id: taskBillingItem.id,
+        createdAt: taskBillingItem.createdAt,
+        updatedAt: taskBillingItem.updatedAt,
+        __v: 0,
+      },
+    };
+  }
+
+  async getTaskBillingItems(actor: AuthenticatedUser, taskId: string) {
+    const task = await this.getTaskForActor(actor, taskId);
+
+    const items = await this.prisma.taskBillingItem.findMany({
+      where: { taskId: task.id },
+      include: {
+        billingItem: true,
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    return {
+      success: true,
+      data: items,
+    };
   }
 }

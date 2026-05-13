@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import {
   BadRequestException,
   ConflictException,
@@ -12,6 +13,7 @@ import {
   assertNotClientPortal,
   resolveTenantMemberKind,
 } from '../../common/utils/tenant-member-policy.util';
+import { EmailService } from '../../email/email.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { WorkflowAutomationService } from '../workflow-automation/workflow-automation.service';
 import { mapJsonToXeroContactMapped } from '../integrations/mapping/xero/xero-contact.mapper';
@@ -25,17 +27,626 @@ import {
 } from './dto/create-add-client-wizard.dto';
 import { CreateEntityFromXeroSyncedContactDto } from './dto/create-entity-from-xero-synced-contact.dto';
 import { CreateCrmV2ContactDto } from './dto/create-crm-v2-contact.dto';
+import type { CreateCrmClientRecordDto } from './dto/create-crm-client-record.dto';
 import { ListCrmV2EntitiesDto } from './dto/list-crm-v2-entities.dto';
+import type { SendCrmClientRecordInviteDto } from './dto/send-crm-client-record-invite.dto';
+import type { SendCrmEntityInviteDto } from './dto/send-crm-entity-invite.dto';
 import { UpdateCrmV2ContactDto } from './dto/update-crm-v2-contact.dto';
+import type { UpdateCrmClientRecordDto } from './dto/update-crm-client-record.dto';
 import { UpdateCrmV2EntityDto } from './dto/update-crm-v2-entity.dto';
 import { mapJsonToXeroInvoiceMapped } from '../integrations/mapping/xero/xero-invoice.mapper';
+
+function resolvePortalPublicAssetUrl(
+  pathOrUrl: string | null | undefined,
+): string | null {
+  if (!pathOrUrl?.trim()) return null;
+  const t = pathOrUrl.trim();
+  if (t.startsWith('https://') || t.startsWith('http://')) return t;
+  const base = (
+    process.env.APP_PUBLIC_URL ??
+    process.env.NEXT_PUBLIC_APP_URL ??
+    ''
+  ).replace(/\/+$/, '');
+  if (!base) return null;
+  return t.startsWith('/') ? `${base}${t}` : `${base}/${t}`;
+}
 
 @Injectable()
 export class CrmV2Service {
   constructor(
     private readonly prisma: PrismaService,
     private readonly workflowAutomation: WorkflowAutomationService,
+    private readonly email: EmailService,
   ) {}
+
+  // ── Client records (group/household) ───────────────────────────────────────
+  async createClientRecord(actor: AuthenticatedUser, dto: CreateCrmClientRecordDto) {
+    await assertNotClientPortal(actor, this.prisma);
+    const clientId = this.requireClient(actor);
+
+    const profile = {
+      comms: dto.comms ? { ...(dto.comms as unknown as Record<string, unknown>) } : undefined,
+      aml: dto.aml ? { ...(dto.aml as unknown as Record<string, unknown>) } : undefined,
+      internal: dto.internal
+        ? { ...(dto.internal as unknown as Record<string, unknown>) }
+        : undefined,
+    } satisfies Record<string, unknown>;
+
+    const record = await this.prisma.crmClientRecordV2.create({
+      data: {
+        clientId,
+        createdById: actor.userId,
+        clientNumber: dto.identity.clientNumber?.trim() || null,
+        clientName: dto.identity.clientName.trim(),
+        clientType: dto.identity.clientType,
+        clientStatus: dto.identity.clientStatus ?? 'Active',
+        clientSinceDate: dto.identity.clientSinceDate ? new Date(dto.identity.clientSinceDate) : null,
+        clientTier: dto.identity.clientTier ?? null,
+        industry: dto.identity.industry?.trim() || null,
+        tags: dto.identity.tags ? dto.identity.tags : undefined,
+        primaryContactId: dto.relationships?.primaryContactId?.trim() || null,
+        secondaryContactId: dto.relationships?.secondaryContactId?.trim() || null,
+        primaryEntityId: dto.relationships?.primaryEntityId?.trim() || null,
+        profile: profile as unknown as Prisma.InputJsonValue,
+      },
+      select: {
+        id: true,
+        clientNumber: true,
+        clientName: true,
+        clientType: true,
+        clientStatus: true,
+        createdAt: true,
+      },
+    });
+
+    return { record };
+  }
+
+  async listClientRecords(actor: AuthenticatedUser) {
+    const clientId = this.requireClient(actor);
+    const rows = await this.prisma.crmClientRecordV2.findMany({
+      where: { clientId },
+      orderBy: { clientName: 'asc' },
+      select: {
+        id: true,
+        clientNumber: true,
+        clientName: true,
+        clientType: true,
+        clientStatus: true,
+        clientSinceDate: true,
+        primaryEntityId: true,
+        primaryContactId: true,
+        updatedAt: true,
+        /** Needed for CRM table + hierarchy: match entities to groups without N+1 detail calls */
+        entityLinks: {
+          select: {
+            entity: {
+              select: {
+                id: true,
+                entityName: true,
+                entityType: true,
+                status: true,
+                parentEntityId: true,
+              },
+            },
+          },
+          orderBy: { createdAt: 'asc' },
+        },
+      },
+    });
+    return { rows };
+  }
+
+  async getClientRecord(actor: AuthenticatedUser, id: string) {
+    const clientId = this.requireClient(actor);
+    const record = await this.prisma.crmClientRecordV2.findFirst({
+      where: { id, clientId },
+      include: {
+        primaryContact: {
+          select: { id: true, firstName: true, lastName: true, email: true, phone: true },
+        },
+        secondaryContact: {
+          select: { id: true, firstName: true, lastName: true, email: true, phone: true },
+        },
+        primaryEntity: { select: { id: true, entityName: true, entityType: true } },
+        entityLinks: {
+          select: {
+            entity: { select: { id: true, entityName: true, entityType: true, parentEntityId: true } },
+          },
+          orderBy: { createdAt: 'asc' },
+        },
+        contactLinks: {
+          select: {
+            allowedEntityIds: true,
+            contact: { select: { id: true, firstName: true, lastName: true, email: true, phone: true } },
+          },
+          orderBy: { createdAt: 'asc' },
+        },
+      },
+    });
+    if (!record) throw new NotFoundException('Client record not found');
+    return { record };
+  }
+
+  async linkClientRecordEntity(actor: AuthenticatedUser, recordId: string, entityId: string) {
+    await assertNotClientPortal(actor, this.prisma);
+    const clientId = this.requireClient(actor);
+    const rid = recordId.trim();
+    const eid = entityId.trim();
+    if (!rid || !eid) throw new BadRequestException('Invalid ids');
+
+    const record = await this.prisma.crmClientRecordV2.findFirst({
+      where: { id: rid, clientId },
+      select: { id: true },
+    });
+    if (!record) throw new NotFoundException('Client record not found');
+
+    const entity = await this.prisma.crmEntityV2.findFirst({
+      where: { id: eid, clientId },
+      select: { id: true },
+    });
+    if (!entity) throw new BadRequestException('Entity not found');
+
+    await this.prisma.crmClientRecordEntityLinkV2.upsert({
+      where: { recordId_entityId: { recordId: rid, entityId: eid } },
+      update: {},
+      create: { clientId, recordId: rid, entityId: eid },
+    });
+    return { linked: true };
+  }
+
+  async unlinkClientRecordEntity(actor: AuthenticatedUser, recordId: string, entityId: string) {
+    await assertNotClientPortal(actor, this.prisma);
+    const clientId = this.requireClient(actor);
+    const rid = recordId.trim();
+    const eid = entityId.trim();
+    await this.prisma.crmClientRecordEntityLinkV2.deleteMany({
+      where: { clientId, recordId: rid, entityId: eid },
+    });
+    return { unlinked: true };
+  }
+
+  async linkClientRecordContact(
+    actor: AuthenticatedUser,
+    recordId: string,
+    contactId: string,
+    allowedEntityIds?: string[],
+  ) {
+    await assertNotClientPortal(actor, this.prisma);
+    const clientId = this.requireClient(actor);
+    const rid = recordId.trim();
+    const cid = contactId.trim();
+    if (!rid || !cid) throw new BadRequestException('Invalid ids');
+
+    const record = await this.prisma.crmClientRecordV2.findFirst({
+      where: { id: rid, clientId },
+      select: { id: true },
+    });
+    if (!record) throw new NotFoundException('Client record not found');
+
+    const contact = await this.prisma.crmContactV2.findFirst({
+      where: { id: cid, clientId },
+      select: { id: true },
+    });
+    if (!contact) throw new BadRequestException('Contact not found');
+
+    await this.prisma.crmClientRecordContactLinkV2.upsert({
+      where: { recordId_contactId: { recordId: rid, contactId: cid } },
+      update: { allowedEntityIds: allowedEntityIds ?? [] },
+      create: { clientId, recordId: rid, contactId: cid, allowedEntityIds: allowedEntityIds ?? [] },
+    });
+    return { linked: true };
+  }
+
+  async unlinkClientRecordContact(actor: AuthenticatedUser, recordId: string, contactId: string) {
+    await assertNotClientPortal(actor, this.prisma);
+    const clientId = this.requireClient(actor);
+    const rid = recordId.trim();
+    const cid = contactId.trim();
+    await this.prisma.crmClientRecordContactLinkV2.deleteMany({
+      where: { clientId, recordId: rid, contactId: cid },
+    });
+    return { unlinked: true };
+  }
+
+  async updateClientRecord(actor: AuthenticatedUser, id: string, dto: UpdateCrmClientRecordDto) {
+    await assertNotClientPortal(actor, this.prisma);
+    const clientId = this.requireClient(actor);
+
+    const existing = await this.prisma.crmClientRecordV2.findFirst({
+      where: { id, clientId },
+      select: { id: true, profile: true },
+    });
+    if (!existing) throw new NotFoundException('Client record not found');
+
+    const existingProfile =
+      typeof existing.profile === 'object' && existing.profile
+        ? (existing.profile as Record<string, unknown>)
+        : {};
+    const nextProfile = {
+      ...existingProfile,
+      ...(dto.comms !== undefined
+        ? { comms: dto.comms ? { ...(dto.comms as unknown as Record<string, unknown>) } : null }
+        : {}),
+      ...(dto.aml !== undefined
+        ? { aml: dto.aml ? { ...(dto.aml as unknown as Record<string, unknown>) } : null }
+        : {}),
+      ...(dto.internal !== undefined
+        ? {
+            internal: dto.internal
+              ? { ...(dto.internal as unknown as Record<string, unknown>) }
+              : null,
+          }
+        : {}),
+    };
+
+    const record = await this.prisma.crmClientRecordV2.update({
+      where: { id },
+      data: {
+        clientNumber:
+          dto.identity?.clientNumber !== undefined ? dto.identity.clientNumber?.trim() || null : undefined,
+        clientName: dto.identity?.clientName !== undefined ? dto.identity.clientName.trim() : undefined,
+        clientType: dto.identity?.clientType !== undefined ? dto.identity.clientType : undefined,
+        clientStatus: dto.identity?.clientStatus !== undefined ? dto.identity.clientStatus ?? 'Active' : undefined,
+        clientSinceDate:
+          dto.identity?.clientSinceDate !== undefined
+            ? dto.identity.clientSinceDate
+              ? new Date(dto.identity.clientSinceDate)
+              : null
+            : undefined,
+        clientTier: dto.identity?.clientTier !== undefined ? dto.identity.clientTier ?? null : undefined,
+        industry: dto.identity?.industry !== undefined ? dto.identity.industry?.trim() || null : undefined,
+        tags: dto.identity?.tags !== undefined ? (dto.identity.tags ?? undefined) : undefined,
+        primaryContactId:
+          dto.relationships?.primaryContactId !== undefined
+            ? dto.relationships.primaryContactId?.trim() || null
+            : undefined,
+        secondaryContactId:
+          dto.relationships?.secondaryContactId !== undefined
+            ? dto.relationships.secondaryContactId?.trim() || null
+            : undefined,
+        primaryEntityId:
+          dto.relationships?.primaryEntityId !== undefined
+            ? dto.relationships.primaryEntityId?.trim() || null
+            : undefined,
+        profile: nextProfile as unknown as Prisma.InputJsonValue,
+      },
+      select: { id: true, clientName: true, updatedAt: true },
+    });
+
+    return { record };
+  }
+
+  async sendClientRecordInvite(actor: AuthenticatedUser, dto: SendCrmClientRecordInviteDto) {
+    await assertNotClientPortal(actor, this.prisma);
+    const clientId = this.requireClient(actor);
+    const email = dto.email.trim().toLowerCase();
+    if (!email) throw new BadRequestException('Email is required');
+
+    if (dto.recordId) {
+      const ok = await this.prisma.crmClientRecordV2.findFirst({
+        where: { id: dto.recordId, clientId },
+        select: { id: true },
+      });
+      if (!ok) throw new BadRequestException('Client record not found');
+    }
+
+    const token = `crm_inv_${crypto.randomUUID()}`;
+    const expiresAt = new Date(Date.now() + 1000 * 60 * 60 * 24 * 14);
+    await this.prisma.crmClientRecordInviteV2.create({
+      data: {
+        clientId,
+        recordId: dto.recordId ?? null,
+        email,
+        token,
+        expiresAt,
+        createdById: actor.userId,
+      },
+    });
+
+    const tenant = await this.prisma.client.findUnique({
+      where: { id: clientId },
+      select: { name: true, logo: true },
+    });
+    const orgName = tenant?.name?.trim() || 'Your practice';
+
+    await this.email.sendTemplateEmail({
+      to: email,
+      subject: `Portal360 — Complete your client profile (${orgName})`,
+      template: 'crm_client_invite',
+      payload: {
+        token,
+        expiresAt: expiresAt.toISOString(),
+        organizationName: orgName,
+        organizationLogo: tenant?.logo ?? null,
+      },
+    });
+
+    return { sent: true, token, expiresAt: expiresAt.toISOString() };
+  }
+
+  async getClientRecordInvite(token: string) {
+    const trimmed = token.trim();
+    const row = await this.prisma.crmClientRecordInviteV2.findFirst({
+      where: { token: trimmed },
+      include: {
+        client: { select: { name: true, logo: true } },
+      },
+    });
+    if (!row) throw new NotFoundException('Invite not found');
+    if (row.expiresAt.getTime() < Date.now()) throw new ForbiddenException('Invite expired');
+    return {
+      invite: {
+        email: row.email,
+        expiresAt: row.expiresAt.toISOString(),
+        acceptedAt: row.acceptedAt?.toISOString() ?? null,
+        recordId: row.recordId,
+        payload: row.payload,
+      },
+      tenant: {
+        name: row.client.name,
+        logoUrl: resolvePortalPublicAssetUrl(row.client.logo),
+      },
+    };
+  }
+
+  async submitClientRecordInvite(token: string, dto: CreateCrmClientRecordDto) {
+    const trimmed = token.trim();
+    const invite = await this.prisma.crmClientRecordInviteV2.findFirst({
+      where: { token: trimmed },
+      select: { id: true, clientId: true, recordId: true, expiresAt: true, acceptedAt: true, email: true },
+    });
+    if (!invite) throw new NotFoundException('Invite not found');
+    if (invite.expiresAt.getTime() < Date.now()) throw new ForbiddenException('Invite expired');
+
+    const record = await this.prisma.$transaction(async (tx) => {
+      // For public invites we don't have an authenticated staff user; attribute to tenant owner if available.
+      const owner = await tx.user.findFirst({
+        where: { clientId: invite.clientId, role: UserRole.USER },
+        select: { id: true },
+      });
+      if (!owner?.id) throw new ForbiddenException('Workspace owner not found');
+      const createdById = owner.id;
+
+      const provisionalClientNumber = `AUTO-${randomBytes(4).toString('hex').toUpperCase()}`;
+
+      let resolvedClientNumber: string | null = provisionalClientNumber;
+      let resolvedClientTier: string | null = null;
+      let resolvedClientStatus: string = dto.identity.clientStatus ?? 'Active';
+      let resolvedClientSince: Date | null = new Date();
+      let resolvedTags: Prisma.InputJsonValue = [] as unknown as Prisma.InputJsonValue;
+
+      if (invite.recordId) {
+        const existing = await tx.crmClientRecordV2.findUnique({
+          where: { id: invite.recordId },
+          select: {
+            clientNumber: true,
+            clientTier: true,
+            clientStatus: true,
+            clientSinceDate: true,
+            tags: true,
+          },
+        });
+        if (existing) {
+          resolvedClientNumber =
+            existing.clientNumber?.trim() || provisionalClientNumber;
+          resolvedClientTier = existing.clientTier ?? null;
+          resolvedClientStatus = existing.clientStatus ?? resolvedClientStatus;
+          resolvedClientSince = existing.clientSinceDate ?? resolvedClientSince;
+          if (existing.tags !== null && existing.tags !== undefined) {
+            resolvedTags = existing.tags as Prisma.InputJsonValue;
+          }
+        }
+      }
+
+      let resolvedPrimaryContactId =
+        dto.relationships?.primaryContactId?.trim() || null;
+      const inline = dto.invitePrimaryContact;
+      if (!resolvedPrimaryContactId && inline?.email?.trim()) {
+        const createdContact = await tx.crmContactV2.create({
+          data: {
+            clientId: invite.clientId,
+            entityId: null,
+            createdById,
+            firstName: inline.firstName.trim(),
+            lastName: inline.lastName.trim(),
+            email: inline.email.trim().toLowerCase(),
+            phone: (inline.phone ?? '').trim(),
+            role: 'Other',
+            hasPortalAccess: false,
+            isPrimaryContact: false,
+          },
+        });
+        resolvedPrimaryContactId = createdContact.id;
+      }
+
+      const payload = {
+        clientId: invite.clientId,
+        createdById,
+        clientNumber: resolvedClientNumber,
+        clientName: dto.identity.clientName.trim(),
+        clientType: dto.identity.clientType,
+        clientStatus: resolvedClientStatus,
+        clientSinceDate: resolvedClientSince,
+        clientTier: resolvedClientTier,
+        industry: dto.identity.industry?.trim() || null,
+        tags: resolvedTags,
+        primaryContactId: resolvedPrimaryContactId,
+        secondaryContactId: dto.relationships?.secondaryContactId?.trim() || null,
+        primaryEntityId: dto.relationships?.primaryEntityId?.trim() || null,
+        profile: {
+          comms: dto.comms ? { ...(dto.comms as unknown as Record<string, unknown>) } : undefined,
+          aml: dto.aml ? { ...(dto.aml as unknown as Record<string, unknown>) } : undefined,
+          internal: dto.internal
+            ? { ...(dto.internal as unknown as Record<string, unknown>) }
+            : undefined,
+        } as unknown as Prisma.InputJsonValue,
+      } satisfies Prisma.CrmClientRecordV2UncheckedCreateInput;
+
+      const rec = invite.recordId
+        ? await tx.crmClientRecordV2.update({
+            where: { id: invite.recordId },
+            data: payload as unknown as Prisma.CrmClientRecordV2UpdateInput,
+            select: { id: true, clientName: true },
+          })
+        : await tx.crmClientRecordV2.create({
+            data: payload as unknown as Prisma.CrmClientRecordV2CreateInput,
+            select: { id: true, clientName: true },
+          });
+
+      await tx.crmClientRecordInviteV2.update({
+        where: { id: invite.id },
+        data: { acceptedAt: new Date() },
+      });
+
+      return rec;
+    });
+
+    return { record };
+  }
+
+  async sendEntityInvite(actor: AuthenticatedUser, dto: SendCrmEntityInviteDto) {
+    await assertNotClientPortal(actor, this.prisma);
+    const clientId = this.requireClient(actor);
+    const email = String(dto.email ?? '').trim().toLowerCase();
+    if (!email) throw new BadRequestException('Email is required');
+
+    if (dto.clientRecordId) {
+      const recordId = String(dto.clientRecordId ?? '').trim();
+      if (!recordId) throw new BadRequestException('Client record id is invalid');
+      const ok = await this.prisma.crmClientRecordV2.findFirst({
+        where: { id: recordId, clientId },
+        select: { id: true },
+      });
+      if (!ok) throw new BadRequestException('Client record not found');
+    }
+
+    if (dto.seedParentEntityId) {
+      const parentId = String(dto.seedParentEntityId ?? '').trim();
+      if (!parentId) throw new BadRequestException('Parent entity id is invalid');
+      const ok = await this.prisma.crmEntityV2.findFirst({
+        where: { id: parentId, clientId },
+        select: { id: true },
+      });
+      if (!ok) throw new BadRequestException('Parent entity not found');
+    }
+
+    const token = `crm_ent_inv_${crypto.randomUUID()}`;
+    const expiresAt = new Date(Date.now() + 1000 * 60 * 60 * 24 * 14);
+    await this.prisma.crmEntityInviteV2.create({
+      data: {
+        clientId,
+        email,
+        token,
+        expiresAt,
+        clientRecordId: dto.clientRecordId ?? null,
+        seedParentEntityId: dto.seedParentEntityId ?? null,
+        createdById: actor.userId,
+      },
+    });
+
+    const tenant = await this.prisma.client.findUnique({
+      where: { id: clientId },
+      select: { name: true, logo: true },
+    });
+    const orgName = tenant?.name?.trim() || 'Your practice';
+
+    await this.email.sendTemplateEmail({
+      to: email,
+      subject: `Portal360 — Complete entity details (${orgName})`,
+      template: 'crm_entity_invite',
+      payload: {
+        token,
+        expiresAt: expiresAt.toISOString(),
+        organizationName: orgName,
+        organizationLogo: tenant?.logo ?? null,
+      },
+    });
+
+    return { sent: true, token, expiresAt: expiresAt.toISOString() };
+  }
+
+  async getEntityInvite(token: string) {
+    const trimmed = token.trim();
+    const row = await this.prisma.crmEntityInviteV2.findFirst({
+      where: { token: trimmed },
+      include: {
+        client: { select: { name: true, logo: true } },
+      },
+    });
+    if (!row) throw new NotFoundException('Invite not found');
+    if (row.expiresAt.getTime() < Date.now()) throw new ForbiddenException('Invite expired');
+    return {
+      invite: {
+        email: row.email,
+        expiresAt: row.expiresAt.toISOString(),
+        acceptedAt: row.acceptedAt?.toISOString() ?? null,
+        clientRecordId: row.clientRecordId,
+        seedParentEntityId: row.seedParentEntityId,
+        payload: row.payload,
+      },
+      tenant: {
+        name: row.client.name,
+        logoUrl: resolvePortalPublicAssetUrl(row.client.logo),
+      },
+    };
+  }
+
+  async submitEntityInvite(token: string, dto: CreateAddClientWizardDto) {
+    const trimmed = token.trim();
+    const invite = await this.prisma.crmEntityInviteV2.findFirst({
+      where: { token: trimmed },
+      select: {
+        id: true,
+        clientId: true,
+        expiresAt: true,
+        acceptedAt: true,
+        email: true,
+        clientRecordId: true,
+        seedParentEntityId: true,
+      },
+    });
+    if (!invite) throw new NotFoundException('Invite not found');
+    if (invite.expiresAt.getTime() < Date.now()) throw new ForbiddenException('Invite expired');
+
+    const res = await this.prisma.$transaction(async (tx) => {
+      const owner = await tx.user.findFirst({
+        where: { clientId: invite.clientId, role: UserRole.USER },
+        select: { id: true },
+      });
+      if (!owner?.id) throw new ForbiddenException('Workspace owner not found');
+
+      const actor = { userId: owner.id, clientId: invite.clientId, role: UserRole.USER } as any as AuthenticatedUser;
+
+      // If the invite provided a parent entity seed, apply it only when the invitee didn't choose a parent.
+      const payload: CreateAddClientWizardDto = {
+        ...(dto as any),
+        entity: {
+          ...(dto.entity as any),
+          parentEntityId: (dto.entity.parentEntityId?.trim() || invite.seedParentEntityId || undefined) as any,
+        },
+      };
+
+      const created = await this.addClientWizard(actor, payload);
+
+      if (invite.clientRecordId) {
+        await tx.crmClientRecordEntityLinkV2.upsert({
+          where: { recordId_entityId: { recordId: invite.clientRecordId, entityId: created.entity.id } },
+          create: { clientId: invite.clientId, recordId: invite.clientRecordId, entityId: created.entity.id },
+          update: {},
+        });
+      }
+
+      await tx.crmEntityInviteV2.update({
+        where: { id: invite.id },
+        data: { acceptedAt: new Date() },
+      });
+
+      return created;
+    });
+
+    return { entity: res.entity };
+  }
 
   private requireClient(actor: AuthenticatedUser): string {
     if (!actor.clientId) throw new ForbiddenException('Client tenant required');
@@ -53,6 +664,47 @@ export class CrmV2Service {
   private applyMask(value: string | null | undefined) {
     if (!value) return value ?? null;
     return '*'.repeat(Math.min(8, Math.max(4, value.length)));
+  }
+
+  /** Shape custom field values for API detail responses (mask when the field is sensitive). */
+  private serializeCustomFieldValueForDetail(
+    v: {
+      id: string;
+      fieldId: string;
+      valueString?: string | null;
+      valueNumber?: number | null;
+      valueBoolean?: boolean | null;
+      value?: string | null;
+      valueJson?: unknown;
+      field: { id: string; label: string; type: string; isMasked: boolean };
+    },
+  ) {
+    const f = v.field;
+    let raw = '';
+    if (v.valueBoolean !== null && v.valueBoolean !== undefined) {
+      raw = v.valueBoolean ? 'Yes' : 'No';
+    } else if (v.valueNumber !== null && v.valueNumber !== undefined && !Number.isNaN(v.valueNumber)) {
+      raw = String(v.valueNumber);
+    } else if (v.valueString != null && String(v.valueString).trim()) {
+      raw = String(v.valueString).trim();
+    } else if (v.value != null && String(v.value).trim()) {
+      raw = String(v.value).trim();
+    } else if (v.valueJson !== null && v.valueJson !== undefined) {
+      try {
+        raw = JSON.stringify(v.valueJson);
+      } catch {
+        raw = '';
+      }
+    }
+    const display = raw && f.isMasked ? (this.applyMask(raw) as string) : raw;
+    return {
+      id: v.id,
+      fieldId: f.id,
+      label: f.label,
+      type: f.type,
+      isMasked: f.isMasked,
+      value: display || null,
+    };
   }
 
   private normalizeAuState(state?: string | null) {
@@ -339,6 +991,19 @@ export class CrmV2Service {
       throw new BadRequestException('Individual entities may only have one linked contact');
     }
 
+    const parentIdRaw = dto.entity.parentEntityId?.trim();
+    if (parentIdRaw) {
+      const parentOk = await this.prisma.crmEntityV2.findFirst({
+        where: { id: parentIdRaw, clientId },
+        select: { id: true },
+      });
+      if (!parentOk) {
+        throw new BadRequestException(
+          'Parent entity not found or does not belong to this workspace',
+        );
+      }
+    }
+
     let contactsPayload = dto.contacts;
     if (resolvedEntityKind === 'INDIVIDUAL' && dto.contacts.length === 0) {
       const parts = dto.entity.entityName.trim().split(/\s+/).filter(Boolean);
@@ -447,7 +1112,7 @@ export class CrmV2Service {
             dto.entity.paidUpValue !== undefined
               ? new Prisma.Decimal(dto.entity.paidUpValue)
               : new Prisma.Decimal(1),
-          parentEntityId: dto.entity.parentEntityId,
+          parentEntityId: parentIdRaw || undefined,
           tenantId: clientId,
         },
       });
@@ -565,19 +1230,11 @@ export class CrmV2Service {
     if (actor.role === UserRole.CLIENT) {
       const kind = await resolveTenantMemberKind(actor, this.prisma);
       if (kind === TenantMemberKind.CLIENT_PORTAL) {
-        const email = actor.email.trim().toLowerCase();
-        const contact = await this.prisma.crmContactV2.findFirst({
-          where: {
-            clientId,
-            hasPortalAccess: true,
-            email: { equals: email, mode: 'insensitive' },
-          },
-          select: { entityId: true },
-        });
-        if (!contact?.entityId) {
+        const allowedIds = await this.getAllowedEntityIdsForContact(clientId, actor.email);
+        if (allowedIds.size === 0) {
           return { rows: [], total: 0, page, pageSize };
         }
-        where.id = contact.entityId;
+        where.id = { in: Array.from(allowedIds) };
       }
     }
 
@@ -696,15 +1353,42 @@ export class CrmV2Service {
     const clientId = this.requireClient(actor);
     const entities = await this.prisma.crmEntityV2.findMany({
       where: { clientId },
-      select: { id: true, entityName: true, parentEntityId: true },
+      select: {
+        id: true,
+        entityName: true,
+        entityType: true,
+        status: true,
+        parentEntityId: true,
+        abn: true,
+        contacts: {
+          select: {
+            id: true,
+            firstName: true,
+            lastName: true,
+            isPrimaryContact: true,
+            role: true,
+            email: true,
+          },
+          take: 24,
+        },
+      },
       orderBy: { entityName: 'asc' },
     });
     const ownerships = await this.prisma.crmOwnershipV2.findMany({
       where: { clientId },
-      select: { entityId: true, ownerEntityId: true, ownerContactId: true, percentage: true },
+      select: {
+        id: true,
+        entityId: true,
+        ownerEntityId: true,
+        ownerContactId: true,
+        percentage: true,
+        shares: true,
+        ownerContact: { select: { id: true, firstName: true, lastName: true } },
+        ownerEntity: { select: { id: true, entityName: true } },
+      },
     });
     const entityMap = new Map(
-      entities.map((e) => [e.id, { id: e.id, entityName: e.entityName, parentEntityId: e.parentEntityId, children: [] as unknown[] }]),
+      entities.map((e) => [e.id, { ...e, children: [] as unknown[] }]),
     );
     const roots: Array<Record<string, unknown>> = [];
     for (const entity of entities) {
@@ -729,24 +1413,51 @@ export class CrmV2Service {
       visited.delete(node.id);
     };
     for (const root of roots as Array<{ id: string; children: unknown[] }>) pruneCycles(root);
-    return { entities, ownerships, tree: roots };
+
+    const entityIdList = entities.map((e) => e.id);
+    const engagements =
+      entityIdList.length === 0
+        ? []
+        : await this.prisma.engagementService.findMany({
+            where: { clientId, entityId: { in: entityIdList } },
+            select: {
+              id: true,
+              entityId: true,
+              status: true,
+              packageId: true,
+              package: { select: { id: true, name: true } },
+              lines: {
+                take: 4,
+                select: {
+                  customServiceName: true,
+                  catalogueItem: { select: { name: true } },
+                },
+              },
+            },
+            orderBy: { updatedAt: 'desc' },
+            take: 200,
+          });
+
+    return { entities, ownerships, tree: roots, engagements };
   }
 
   async getEntityDetail(actor: AuthenticatedUser, id: string) {
     const clientId = this.requireClient(actor);
     if (actor.role === UserRole.CLIENT && actor.memberKind === 'CLIENT_PORTAL') {
-      const primaryContact = await this.prisma.crmContactV2.findFirst({
-        where: { clientId, hasPortalAccess: true, email: actor.email },
-        select: { entityId: true },
-      });
-      if (!primaryContact?.entityId || primaryContact.entityId !== id) {
-        throw new ForbiddenException('Not allowed');
+      const allowedIds = await this.getAllowedEntityIdsForContact(clientId, actor.email);
+      if (!allowedIds.has(id)) {
+        throw new ForbiddenException('Not allowed to access this entity');
       }
     }
     const entity = await this.prisma.crmEntityV2.findFirst({
       where: { id, clientId },
       include: {
-        contacts: true,
+        customFieldValues: { include: { field: true } },
+        contacts: {
+          include: {
+            customFieldValues: { include: { field: true } },
+          },
+        },
         ownerships: {
           include: {
             ownerContact: true,
@@ -758,8 +1469,16 @@ export class CrmV2Service {
     if (!entity) throw new NotFoundException('Entity not found');
     const protectedEntityFields = await this.getProtectedFieldSet(clientId, 'ENTITY');
     const protectedContactFields = await this.getProtectedFieldSet(clientId, 'CONTACT');
+
+    const {
+      customFieldValues: entityCustomRaw,
+      contacts: rawContacts,
+      ...entityRest
+    } = entity;
+
     return {
-      ...entity,
+      ...entityRest,
+      customFieldValues: (entityCustomRaw ?? []).map((v) => this.serializeCustomFieldValueForDetail(v)),
       tfn: protectedEntityFields.has('tfn') ? this.applyMask(entity.tfn) : entity.tfn,
       accountNumber: protectedEntityFields.has('accountNumber')
         ? this.applyMask(entity.accountNumber)
@@ -769,11 +1488,17 @@ export class CrmV2Service {
         entityKeys: Array.from(protectedEntityFields),
         contactKeys: Array.from(protectedContactFields),
       },
-      contacts: entity.contacts.map((c) => ({
-        ...c,
-        tfn: protectedContactFields.has('tfn') ? this.applyMask(c.tfn) : c.tfn,
-        din: protectedContactFields.has('din') ? this.applyMask(c.din) : c.din,
-      })),
+      contacts: rawContacts.map((c) => {
+        const { customFieldValues: contactCustomRaw, ...cRest } = c;
+        return {
+          ...cRest,
+          tfn: protectedContactFields.has('tfn') ? this.applyMask(c.tfn) : c.tfn,
+          din: protectedContactFields.has('din') ? this.applyMask(c.din) : c.din,
+          customFieldValues: (contactCustomRaw ?? []).map((v) =>
+            this.serializeCustomFieldValueForDetail(v),
+          ),
+        };
+      }),
     };
   }
 
@@ -1364,6 +2089,32 @@ export class CrmV2Service {
       });
       if (!lead) throw new NotFoundException('Lead not found');
 
+      const existingClientRecord = await tx.crmClientRecordV2.findFirst({
+        where: { clientId, convertedFromLeadId: leadId },
+        select: {
+          id: true,
+          clientName: true,
+          clientType: true,
+          clientStatus: true,
+          createdAt: true,
+        },
+      });
+      if (existingClientRecord) {
+        if (lead.status !== 'CLOSED_WON') {
+          await tx.crmLead.update({
+            where: { id: leadId },
+            data: { status: 'CLOSED_WON' },
+          });
+        }
+        return {
+          ok: true as const,
+          clientRecord: existingClientRecord,
+          entity: null,
+          idempotent: true as const,
+        };
+      }
+
+      /** Legacy: lead was converted before client records — keep returning the linked entity only. */
       if (lead.convertedToEntityId) {
         const linked = await tx.crmEntityV2.findFirst({
           where: { id: lead.convertedToEntityId, clientId },
@@ -1375,47 +2126,24 @@ export class CrmV2Service {
               data: { status: 'CLOSED_WON' },
             });
           }
-          return { ok: true, entity: linked, idempotent: true as const };
+          return { ok: true as const, entity: linked, clientRecord: null, idempotent: true as const };
         }
       }
 
-      const entityName =
-        lead.companyName?.trim() || `${lead.firstName ?? ''} ${lead.lastName ?? ''}`.trim() || lead.title;
-      const entityType = lead.companyName?.trim() ? 'COMPANY' : 'INDIVIDUAL';
+      const clientName =
+        lead.companyName?.trim() ||
+        `${lead.firstName ?? ''} ${lead.lastName ?? ''}`.trim() ||
+        lead.title;
+      const clientType = lead.companyName?.trim() ? 'Business Group' : 'Individual / Couple';
 
-      const existingByName = await tx.crmEntityV2.findFirst({
-        where: { clientId, entityName },
-      });
-      if (existingByName) {
-        await tx.crmLead.update({
-          where: { id: leadId },
-          data: { status: 'CLOSED_WON', convertedToEntityId: existingByName.id },
-        });
-        return { ok: true, entity: existingByName, idempotent: true as const };
-      }
-
-      const created = await tx.crmEntityV2.create({
-        data: {
-          clientId,
-          createdById: actor.userId,
-          entityName,
-          entityType,
-          companyCategory: 'General',
-          email: lead.email ?? '',
-          phone: lead.phone ?? '',
-          status: 'ACTIVE',
-          notes: lead.notes ?? undefined,
-          tenantId: clientId,
-        },
-      });
-
-      if (lead.firstName?.trim()) {
-        await tx.crmContactV2.create({
+      let primaryContactId: string | null = null;
+      if (lead.firstName?.trim() || lead.lastName?.trim() || lead.email?.trim()) {
+        const createdContact = await tx.crmContactV2.create({
           data: {
             clientId,
-            entityId: created.id,
+            entityId: null,
             createdById: actor.userId,
-            firstName: lead.firstName?.trim() ?? '',
+            firstName: (lead.firstName?.trim() || 'Lead').slice(0, 200),
             lastName: lead.lastName?.trim() ?? '',
             email: lead.email?.trim() ?? '',
             phone: lead.phone?.trim() ?? '',
@@ -1424,14 +2152,50 @@ export class CrmV2Service {
             hasPortalAccess: false,
           },
         });
+        primaryContactId = createdContact.id;
       }
+
+      const profile: Prisma.InputJsonValue = {
+        internal: {
+          source: 'lead_conversion',
+          leadId,
+          notes: lead.notes ?? undefined,
+        },
+      };
+
+      const record = await tx.crmClientRecordV2.create({
+        data: {
+          clientId,
+          createdById: actor.userId,
+          clientName,
+          clientType,
+          clientStatus: 'Active',
+          industry: lead.industry?.trim() || null,
+          primaryContactId,
+          convertedFromLeadId: leadId,
+          conversionDate: new Date(),
+          profile,
+        },
+        select: {
+          id: true,
+          clientName: true,
+          clientType: true,
+          clientStatus: true,
+          createdAt: true,
+        },
+      });
 
       await tx.crmLead.update({
         where: { id: leadId },
-        data: { status: 'CLOSED_WON', convertedToEntityId: created.id },
+        data: { status: 'CLOSED_WON' },
       });
 
-      return { ok: true, entity: created, idempotent: false as const };
+      return {
+        ok: true as const,
+        clientRecord: record,
+        entity: null,
+        idempotent: false as const,
+      };
     });
   }
 
@@ -1467,5 +2231,35 @@ export class CrmV2Service {
       state: 'NSW',
       postcode: '2000',
     };
+  }
+
+  private async getAllowedEntityIdsForContact(clientId: string, email: string): Promise<Set<string>> {
+    const contact = await this.prisma.crmContactV2.findFirst({
+      where: {
+        clientId,
+        hasPortalAccess: true,
+        email: { equals: email, mode: 'insensitive' },
+      },
+      select: {
+        id: true,
+        entityId: true,
+        clientRecordLinks: {
+          select: { allowedEntityIds: true },
+        },
+      },
+    });
+
+    if (!contact) return new Set();
+
+    const ids = new Set<string>();
+    if (contact.entityId) ids.add(contact.entityId);
+    for (const link of contact.clientRecordLinks) {
+      if (link.allowedEntityIds) {
+        for (const id of link.allowedEntityIds) {
+          ids.add(id);
+        }
+      }
+    }
+    return ids;
   }
 }

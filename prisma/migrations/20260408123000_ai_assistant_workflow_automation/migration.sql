@@ -1,14 +1,20 @@
 -- CreateEnum
+DO $$ BEGIN
 CREATE TYPE "WorkflowAutomationStatus" AS ENUM ('DRAFT', 'ACTIVE', 'PAUSED', 'ARCHIVED');
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- CreateEnum
+DO $$ BEGIN
 CREATE TYPE "WorkflowTriggerType" AS ENUM ('MANUAL', 'TASK_CREATED');
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- CreateEnum
+DO $$ BEGIN
 CREATE TYPE "WorkflowRunStatus" AS ENUM ('PENDING', 'RUNNING', 'SUCCEEDED', 'FAILED');
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- CreateTable
-CREATE TABLE "WorkflowAutomation" (
+CREATE TABLE IF NOT EXISTS "WorkflowAutomation" (
     "id" TEXT NOT NULL,
     "clientId" TEXT NOT NULL,
     "createdById" TEXT NOT NULL,
@@ -28,7 +34,7 @@ CREATE TABLE "WorkflowAutomation" (
 );
 
 -- CreateTable
-CREATE TABLE "WorkflowAutomationRun" (
+CREATE TABLE IF NOT EXISTS "WorkflowAutomationRun" (
     "id" TEXT NOT NULL,
     "workflowId" TEXT,
     "clientId" TEXT NOT NULL,
@@ -47,31 +53,41 @@ CREATE TABLE "WorkflowAutomationRun" (
 );
 
 -- CreateIndex
-CREATE INDEX "WorkflowAutomation_clientId_status_triggerType_updatedAt_idx" ON "WorkflowAutomation"("clientId", "status", "triggerType", "updatedAt");
+CREATE INDEX IF NOT EXISTS "WorkflowAutomation_clientId_status_triggerType_updatedAt_idx" ON "WorkflowAutomation"("clientId", "status", "triggerType", "updatedAt");
 
 -- CreateIndex
-CREATE INDEX "WorkflowAutomation_clientId_createdById_updatedAt_idx" ON "WorkflowAutomation"("clientId", "createdById", "updatedAt");
+CREATE INDEX IF NOT EXISTS "WorkflowAutomation_clientId_createdById_updatedAt_idx" ON "WorkflowAutomation"("clientId", "createdById", "updatedAt");
 
 -- CreateIndex
-CREATE INDEX "WorkflowAutomationRun_clientId_triggerType_startedAt_idx" ON "WorkflowAutomationRun"("clientId", "triggerType", "startedAt");
+CREATE INDEX IF NOT EXISTS "WorkflowAutomationRun_clientId_triggerType_startedAt_idx" ON "WorkflowAutomationRun"("clientId", "triggerType", "startedAt");
 
 -- CreateIndex
-CREATE INDEX "WorkflowAutomationRun_workflowId_startedAt_idx" ON "WorkflowAutomationRun"("workflowId", "startedAt");
+CREATE INDEX IF NOT EXISTS "WorkflowAutomationRun_workflowId_startedAt_idx" ON "WorkflowAutomationRun"("workflowId", "startedAt");
 
 -- CreateIndex
-CREATE INDEX "WorkflowAutomationRun_startedById_startedAt_idx" ON "WorkflowAutomationRun"("startedById", "startedAt");
+CREATE INDEX IF NOT EXISTS "WorkflowAutomationRun_startedById_startedAt_idx" ON "WorkflowAutomationRun"("startedById", "startedAt");
 
 -- AddForeignKey
+DO $$ BEGIN
 ALTER TABLE "WorkflowAutomation" ADD CONSTRAINT "WorkflowAutomation_clientId_fkey" FOREIGN KEY ("clientId") REFERENCES "Client"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- AddForeignKey
+DO $$ BEGIN
 ALTER TABLE "WorkflowAutomation" ADD CONSTRAINT "WorkflowAutomation_createdById_fkey" FOREIGN KEY ("createdById") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- AddForeignKey
+DO $$ BEGIN
 ALTER TABLE "WorkflowAutomationRun" ADD CONSTRAINT "WorkflowAutomationRun_workflowId_fkey" FOREIGN KEY ("workflowId") REFERENCES "WorkflowAutomation"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- AddForeignKey
+DO $$ BEGIN
 ALTER TABLE "WorkflowAutomationRun" ADD CONSTRAINT "WorkflowAutomationRun_clientId_fkey" FOREIGN KEY ("clientId") REFERENCES "Client"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- AddForeignKey
+DO $$ BEGIN
 ALTER TABLE "WorkflowAutomationRun" ADD CONSTRAINT "WorkflowAutomationRun_startedById_fkey" FOREIGN KEY ("startedById") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;

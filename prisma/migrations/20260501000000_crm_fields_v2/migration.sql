@@ -1,5 +1,7 @@
 -- CreateEnum
+DO $$ BEGIN
 CREATE TYPE "CrmTrustSubTypeV2" AS ENUM ('FAMILY_TRUST', 'UNIT_TRUST', 'DISCRETIONARY_TRUST', 'HYBRID_TRUST', 'BARE_TRUST', 'TESTAMENTARY_TRUST');
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- AlterTable: CrmEntityV2 - add ausKey, trustSubType, notes
 ALTER TABLE "CrmEntityV2"
