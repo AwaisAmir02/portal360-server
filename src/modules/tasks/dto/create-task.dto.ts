@@ -101,6 +101,14 @@ export class CreateTaskDto {
   isLodgement?: boolean;
 
   @ApiPropertyOptional({
+    description: 'Lodgement ID to link this task to',
+    example: 'lodgement123',
+  })
+  @IsOptional()
+  @IsString()
+  lodgementId?: string;
+
+  @ApiPropertyOptional({
     description:
       'When true, `recurrenceRule` drives the hourly `RecurringTasksJob` (spawn copies).',
   })

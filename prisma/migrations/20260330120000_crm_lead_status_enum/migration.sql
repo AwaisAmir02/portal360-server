@@ -1,5 +1,7 @@
 -- CreateEnum
+DO $$ BEGIN
 CREATE TYPE "CrmLeadStatus" AS ENUM ('NEW', 'CONTACTED', 'QUALIFIED', 'PROPOSAL', 'NEGOTIATION', 'CLOSED_WON', 'CLOSED_LOST');
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- AlterTable
 ALTER TABLE "CrmLead" ADD COLUMN "nextFollowUpAt" TIMESTAMP(3),
@@ -25,4 +27,4 @@ ALTER TABLE "CrmLead" ALTER COLUMN "status" TYPE "CrmLeadStatus" USING (
 ALTER TABLE "CrmLead" ALTER COLUMN "status" SET DEFAULT 'NEW'::"CrmLeadStatus";
 
 -- CreateIndex
-CREATE INDEX "CrmLead_clientId_status_idx" ON "CrmLead"("clientId", "status");
+CREATE INDEX IF NOT EXISTS "CrmLead_clientId_status_idx" ON "CrmLead"("clientId", "status");

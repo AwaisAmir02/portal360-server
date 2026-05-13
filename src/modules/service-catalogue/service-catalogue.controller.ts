@@ -1,5 +1,4 @@
 import {
-  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -20,6 +19,9 @@ import {
   CreateServiceCatalogueItemDto,
   CreateServicePackageDto,
   CreateEngagementServiceDto,
+  UpdateEngagementServiceDto,
+  UpdateServiceCatalogueItemDto,
+  UpdateServicePackageDto,
 } from './dto/service-catalogue.dto';
 
 @ApiTags('Service Catalogue')
@@ -46,6 +48,25 @@ export class ServiceCatalogueController {
   }
 
   @Roles(UserRole.USER)
+  @Patch('items/:id')
+  @ApiOperation({ summary: 'Update catalogue item' })
+  updateItem(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() dto: UpdateServiceCatalogueItemDto,
+  ) {
+    return this.service.updateItem(user, id, dto);
+  }
+
+  @Roles(UserRole.USER)
+  @Delete('items/:id')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({ summary: 'Delete catalogue item' })
+  async deleteItem(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
+    await this.service.deleteItem(user, id);
+  }
+
+  @Roles(UserRole.USER)
   @Get('packages')
   @ApiOperation({ summary: 'List all service packages' })
   listPackages(@CurrentUser() user: AuthenticatedUser) {
@@ -63,6 +84,25 @@ export class ServiceCatalogueController {
   }
 
   @Roles(UserRole.USER)
+  @Patch('packages/:id')
+  @ApiOperation({ summary: 'Update service package' })
+  updatePackage(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() dto: UpdateServicePackageDto,
+  ) {
+    return this.service.updatePackage(user, id, dto);
+  }
+
+  @Roles(UserRole.USER)
+  @Delete('packages/:id')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({ summary: 'Delete service package' })
+  async deletePackage(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
+    await this.service.deletePackage(user, id);
+  }
+
+  @Roles(UserRole.USER)
   @Get('engagements')
   @ApiOperation({ summary: 'List all engagements' })
   listEngagements(@CurrentUser() user: AuthenticatedUser) {
@@ -77,5 +117,27 @@ export class ServiceCatalogueController {
     @Body() dto: CreateEngagementServiceDto,
   ) {
     return this.service.createEngagement(user, dto);
+  }
+
+  @Roles(UserRole.USER)
+  @Patch('engagements/:id')
+  @ApiOperation({ summary: 'Update engagement' })
+  updateEngagement(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+    @Body() dto: UpdateEngagementServiceDto,
+  ) {
+    return this.service.updateEngagement(user, id, dto);
+  }
+
+  @Roles(UserRole.USER)
+  @Delete('engagements/:id')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({ summary: 'Delete engagement' })
+  async deleteEngagement(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+  ) {
+    await this.service.deleteEngagement(user, id);
   }
 }

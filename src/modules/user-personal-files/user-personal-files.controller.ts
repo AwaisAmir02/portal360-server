@@ -23,6 +23,7 @@ import { CreateShareLinkDto } from './dto/create-share-link.dto';
 import { CreatePersonalFolderDto } from './dto/create-personal-folder.dto';
 import { MovePersonalFolderDto } from './dto/move-personal-folder.dto';
 import { SensitiveDeleteDto } from './dto/sensitive-delete.dto';
+import { UpdatePersonalFileDto } from './dto/update-personal-file.dto';
 import { UpdatePersonalFolderDto } from './dto/update-personal-folder.dto';
 import { UserPersonalFilesService } from './user-personal-files.service';
 
@@ -171,6 +172,17 @@ export class UserPersonalFilesController {
     @Body() dto: CreateShareLinkDto,
   ) {
     return this.svc.createShareLink(actor, fileId, dto);
+  }
+
+  @Roles(UserRole.USER, UserRole.CLIENT, UserRole.ADMIN)
+  @Patch('files/:fileId')
+  @ApiOperation({ summary: 'Rename a file or move it to another folder' })
+  updateFile(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('fileId') fileId: string,
+    @Body() dto: UpdatePersonalFileDto,
+  ) {
+    return this.svc.updateFile(actor, fileId, dto);
   }
 
   @Roles(UserRole.USER, UserRole.CLIENT, UserRole.ADMIN)

@@ -12,10 +12,10 @@ ALTER TABLE "CrmLead" ADD COLUMN "leadScore" INTEGER;
 ALTER TABLE "CrmLead" ADD COLUMN "tags" JSONB;
 
 -- CreateIndex
-CREATE INDEX "CrmLead_email_idx" ON "CrmLead"("email");
+CREATE INDEX IF NOT EXISTS "CrmLead_email_idx" ON "CrmLead"("email");
 
 -- CreateTable
-CREATE TABLE "SyncedExternalRecord" (
+CREATE TABLE IF NOT EXISTS "SyncedExternalRecord" (
     "id" TEXT NOT NULL,
     "clientId" TEXT NOT NULL,
     "provider" "IntegrationProvider" NOT NULL,
@@ -29,16 +29,18 @@ CREATE TABLE "SyncedExternalRecord" (
 );
 
 -- CreateIndex
-CREATE UNIQUE INDEX "SyncedExternalRecord_clientId_provider_resourceType_externalId_key" ON "SyncedExternalRecord"("clientId", "provider", "resourceType", "externalId");
+CREATE UNIQUE INDEX IF NOT EXISTS "SyncedExternalRecord_clientId_provider_resourceType_externalId_key" ON "SyncedExternalRecord"("clientId", "provider", "resourceType", "externalId");
 
 -- CreateIndex
-CREATE INDEX "SyncedExternalRecord_clientId_provider_resourceType_idx" ON "SyncedExternalRecord"("clientId", "provider", "resourceType");
+CREATE INDEX IF NOT EXISTS "SyncedExternalRecord_clientId_provider_resourceType_idx" ON "SyncedExternalRecord"("clientId", "provider", "resourceType");
 
 -- AddForeignKey
+DO $$ BEGIN
 ALTER TABLE "SyncedExternalRecord" ADD CONSTRAINT "SyncedExternalRecord_clientId_fkey" FOREIGN KEY ("clientId") REFERENCES "Client"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- CreateTable CommunicationFolder
-CREATE TABLE "CommunicationFolder" (
+CREATE TABLE IF NOT EXISTS "CommunicationFolder" (
     "id" TEXT NOT NULL,
     "clientId" TEXT NOT NULL,
     "name" TEXT NOT NULL,
@@ -51,13 +53,17 @@ CREATE TABLE "CommunicationFolder" (
     CONSTRAINT "CommunicationFolder_pkey" PRIMARY KEY ("id")
 );
 
-CREATE INDEX "CommunicationFolder_clientId_idx" ON "CommunicationFolder"("clientId");
+CREATE INDEX IF NOT EXISTS "CommunicationFolder_clientId_idx" ON "CommunicationFolder"("clientId");
 
+DO $$ BEGIN
 ALTER TABLE "CommunicationFolder" ADD CONSTRAINT "CommunicationFolder_clientId_fkey" FOREIGN KEY ("clientId") REFERENCES "Client"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
+DO $$ BEGIN
 ALTER TABLE "CommunicationFolder" ADD CONSTRAINT "CommunicationFolder_createdById_fkey" FOREIGN KEY ("createdById") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- CreateTable CommunicationFolderMember
-CREATE TABLE "CommunicationFolderMember" (
+CREATE TABLE IF NOT EXISTS "CommunicationFolderMember" (
     "id" TEXT NOT NULL,
     "folderId" TEXT NOT NULL,
     "userId" TEXT NOT NULL,
@@ -66,14 +72,18 @@ CREATE TABLE "CommunicationFolderMember" (
     CONSTRAINT "CommunicationFolderMember_pkey" PRIMARY KEY ("id")
 );
 
-CREATE UNIQUE INDEX "CommunicationFolderMember_folderId_userId_key" ON "CommunicationFolderMember"("folderId", "userId");
-CREATE INDEX "CommunicationFolderMember_userId_idx" ON "CommunicationFolderMember"("userId");
+CREATE UNIQUE INDEX IF NOT EXISTS "CommunicationFolderMember_folderId_userId_key" ON "CommunicationFolderMember"("folderId", "userId");
+CREATE INDEX IF NOT EXISTS "CommunicationFolderMember_userId_idx" ON "CommunicationFolderMember"("userId");
 
+DO $$ BEGIN
 ALTER TABLE "CommunicationFolderMember" ADD CONSTRAINT "CommunicationFolderMember_folderId_fkey" FOREIGN KEY ("folderId") REFERENCES "CommunicationFolder"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
+DO $$ BEGIN
 ALTER TABLE "CommunicationFolderMember" ADD CONSTRAINT "CommunicationFolderMember_userId_fkey" FOREIGN KEY ("userId") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- CreateTable CommunicationFile
-CREATE TABLE "CommunicationFile" (
+CREATE TABLE IF NOT EXISTS "CommunicationFile" (
     "id" TEXT NOT NULL,
     "clientId" TEXT NOT NULL,
     "folderId" TEXT NOT NULL,
@@ -88,9 +98,15 @@ CREATE TABLE "CommunicationFile" (
     CONSTRAINT "CommunicationFile_pkey" PRIMARY KEY ("id")
 );
 
-CREATE INDEX "CommunicationFile_clientId_folderId_idx" ON "CommunicationFile"("clientId", "folderId");
-CREATE INDEX "CommunicationFile_folderId_idx" ON "CommunicationFile"("folderId");
+CREATE INDEX IF NOT EXISTS "CommunicationFile_clientId_folderId_idx" ON "CommunicationFile"("clientId", "folderId");
+CREATE INDEX IF NOT EXISTS "CommunicationFile_folderId_idx" ON "CommunicationFile"("folderId");
 
+DO $$ BEGIN
 ALTER TABLE "CommunicationFile" ADD CONSTRAINT "CommunicationFile_clientId_fkey" FOREIGN KEY ("clientId") REFERENCES "Client"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
+DO $$ BEGIN
 ALTER TABLE "CommunicationFile" ADD CONSTRAINT "CommunicationFile_folderId_fkey" FOREIGN KEY ("folderId") REFERENCES "CommunicationFolder"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
+DO $$ BEGIN
 ALTER TABLE "CommunicationFile" ADD CONSTRAINT "CommunicationFile_uploadedById_fkey" FOREIGN KEY ("uploadedById") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;

@@ -1,17 +1,25 @@
 -- CreateEnum
+DO $$ BEGIN
 CREATE TYPE "ESignDocumentStatus" AS ENUM ('DRAFT', 'SENT', 'IN_PROGRESS', 'COMPLETED', 'DECLINED', 'EXPIRED', 'VOIDED');
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- CreateEnum
+DO $$ BEGIN
 CREATE TYPE "ESignFieldType" AS ENUM ('SIGNATURE', 'INITIALS', 'DATE', 'TEXT', 'CHECKBOX');
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- CreateEnum
+DO $$ BEGIN
 CREATE TYPE "ESignSignerStatus" AS ENUM ('PENDING', 'VIEWED', 'SIGNED', 'DECLINED', 'EXPIRED');
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- CreateEnum
+DO $$ BEGIN
 CREATE TYPE "ESignAuditAction" AS ENUM ('DOCUMENT_CREATED', 'DOCUMENT_SENT', 'DOCUMENT_VIEWED', 'FIELD_SIGNED', 'DOCUMENT_SIGNED', 'DOCUMENT_DECLINED', 'DOCUMENT_COMPLETED', 'DOCUMENT_EXPIRED', 'REMINDER_SENT', 'DOCUMENT_VOIDED', 'NEXT_SIGNER_INVITED');
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- CreateTable
-CREATE TABLE "ESignDocument" (
+CREATE TABLE IF NOT EXISTS "ESignDocument" (
     "id" TEXT NOT NULL,
     "documentId" TEXT NOT NULL,
     "title" TEXT NOT NULL,
@@ -40,7 +48,7 @@ CREATE TABLE "ESignDocument" (
 );
 
 -- CreateTable
-CREATE TABLE "ESignField" (
+CREATE TABLE IF NOT EXISTS "ESignField" (
     "id" TEXT NOT NULL,
     "fieldId" TEXT NOT NULL,
     "label" TEXT NOT NULL,
@@ -58,7 +66,7 @@ CREATE TABLE "ESignField" (
 );
 
 -- CreateTable
-CREATE TABLE "ESignSigner" (
+CREATE TABLE IF NOT EXISTS "ESignSigner" (
     "id" TEXT NOT NULL,
     "name" TEXT NOT NULL,
     "email" TEXT NOT NULL,
@@ -81,7 +89,7 @@ CREATE TABLE "ESignSigner" (
 );
 
 -- CreateTable
-CREATE TABLE "ESignCompletedField" (
+CREATE TABLE IF NOT EXISTS "ESignCompletedField" (
     "id" TEXT NOT NULL,
     "fieldId" TEXT NOT NULL,
     "type" TEXT NOT NULL,
@@ -99,7 +107,7 @@ CREATE TABLE "ESignCompletedField" (
 );
 
 -- CreateTable
-CREATE TABLE "ESignAuditEvent" (
+CREATE TABLE IF NOT EXISTS "ESignAuditEvent" (
     "id" TEXT NOT NULL,
     "action" "ESignAuditAction" NOT NULL,
     "actor" TEXT,
@@ -112,55 +120,69 @@ CREATE TABLE "ESignAuditEvent" (
 );
 
 -- CreateIndex
-CREATE UNIQUE INDEX "ESignDocument_documentId_key" ON "ESignDocument"("documentId");
+CREATE UNIQUE INDEX IF NOT EXISTS "ESignDocument_documentId_key" ON "ESignDocument"("documentId");
 
 -- CreateIndex
-CREATE INDEX "ESignDocument_createdById_status_idx" ON "ESignDocument"("createdById", "status");
+CREATE INDEX IF NOT EXISTS "ESignDocument_createdById_status_idx" ON "ESignDocument"("createdById", "status");
 
 -- CreateIndex
-CREATE INDEX "ESignDocument_clientId_idx" ON "ESignDocument"("clientId");
+CREATE INDEX IF NOT EXISTS "ESignDocument_clientId_idx" ON "ESignDocument"("clientId");
 
 -- CreateIndex
-CREATE UNIQUE INDEX "ESignField_fieldId_key" ON "ESignField"("fieldId");
+CREATE UNIQUE INDEX IF NOT EXISTS "ESignField_fieldId_key" ON "ESignField"("fieldId");
 
 -- CreateIndex
-CREATE INDEX "ESignField_documentId_idx" ON "ESignField"("documentId");
+CREATE INDEX IF NOT EXISTS "ESignField_documentId_idx" ON "ESignField"("documentId");
 
 -- CreateIndex
-CREATE UNIQUE INDEX "ESignSigner_token_key" ON "ESignSigner"("token");
+CREATE UNIQUE INDEX IF NOT EXISTS "ESignSigner_token_key" ON "ESignSigner"("token");
 
 -- CreateIndex
-CREATE INDEX "ESignSigner_documentId_idx" ON "ESignSigner"("documentId");
+CREATE INDEX IF NOT EXISTS "ESignSigner_documentId_idx" ON "ESignSigner"("documentId");
 
 -- CreateIndex
-CREATE INDEX "ESignSigner_token_idx" ON "ESignSigner"("token");
+CREATE INDEX IF NOT EXISTS "ESignSigner_token_idx" ON "ESignSigner"("token");
 
 -- CreateIndex
-CREATE INDEX "ESignSigner_email_idx" ON "ESignSigner"("email");
+CREATE INDEX IF NOT EXISTS "ESignSigner_email_idx" ON "ESignSigner"("email");
 
 -- CreateIndex
-CREATE INDEX "ESignCompletedField_signerId_idx" ON "ESignCompletedField"("signerId");
+CREATE INDEX IF NOT EXISTS "ESignCompletedField_signerId_idx" ON "ESignCompletedField"("signerId");
 
 -- CreateIndex
-CREATE INDEX "ESignAuditEvent_documentId_timestamp_idx" ON "ESignAuditEvent"("documentId", "timestamp");
+CREATE INDEX IF NOT EXISTS "ESignAuditEvent_documentId_timestamp_idx" ON "ESignAuditEvent"("documentId", "timestamp");
 
 -- AddForeignKey
+DO $$ BEGIN
 ALTER TABLE "ESignDocument" ADD CONSTRAINT "ESignDocument_createdById_fkey" FOREIGN KEY ("createdById") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- AddForeignKey
+DO $$ BEGIN
 ALTER TABLE "ESignDocument" ADD CONSTRAINT "ESignDocument_clientId_fkey" FOREIGN KEY ("clientId") REFERENCES "Client"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- AddForeignKey
+DO $$ BEGIN
 ALTER TABLE "ESignDocument" ADD CONSTRAINT "ESignDocument_voidedById_fkey" FOREIGN KEY ("voidedById") REFERENCES "User"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- AddForeignKey
+DO $$ BEGIN
 ALTER TABLE "ESignField" ADD CONSTRAINT "ESignField_documentId_fkey" FOREIGN KEY ("documentId") REFERENCES "ESignDocument"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- AddForeignKey
+DO $$ BEGIN
 ALTER TABLE "ESignSigner" ADD CONSTRAINT "ESignSigner_documentId_fkey" FOREIGN KEY ("documentId") REFERENCES "ESignDocument"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- AddForeignKey
+DO $$ BEGIN
 ALTER TABLE "ESignCompletedField" ADD CONSTRAINT "ESignCompletedField_signerId_fkey" FOREIGN KEY ("signerId") REFERENCES "ESignSigner"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- AddForeignKey
+DO $$ BEGIN
 ALTER TABLE "ESignAuditEvent" ADD CONSTRAINT "ESignAuditEvent_documentId_fkey" FOREIGN KEY ("documentId") REFERENCES "ESignDocument"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;

@@ -1,8 +1,10 @@
 -- CreateEnum
+DO $$ BEGIN
 CREATE TYPE "IntegrationProvider" AS ENUM ('XERO', 'MYOB', 'QUICKBOOKS');
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- CreateTable
-CREATE TABLE "IntegrationConnection" (
+CREATE TABLE IF NOT EXISTS "IntegrationConnection" (
     "id" TEXT NOT NULL,
     "clientId" TEXT NOT NULL,
     "provider" "IntegrationProvider" NOT NULL,
@@ -23,16 +25,20 @@ CREATE TABLE "IntegrationConnection" (
 );
 
 -- CreateIndex
-CREATE UNIQUE INDEX "IntegrationConnection_clientId_provider_key" ON "IntegrationConnection"("clientId", "provider");
+CREATE UNIQUE INDEX IF NOT EXISTS "IntegrationConnection_clientId_provider_key" ON "IntegrationConnection"("clientId", "provider");
 
 -- CreateIndex
-CREATE INDEX "IntegrationConnection_provider_idx" ON "IntegrationConnection"("provider");
+CREATE INDEX IF NOT EXISTS "IntegrationConnection_provider_idx" ON "IntegrationConnection"("provider");
 
 -- CreateIndex
-CREATE INDEX "IntegrationConnection_connectedByUserId_idx" ON "IntegrationConnection"("connectedByUserId");
+CREATE INDEX IF NOT EXISTS "IntegrationConnection_connectedByUserId_idx" ON "IntegrationConnection"("connectedByUserId");
 
 -- AddForeignKey
+DO $$ BEGIN
 ALTER TABLE "IntegrationConnection" ADD CONSTRAINT "IntegrationConnection_clientId_fkey" FOREIGN KEY ("clientId") REFERENCES "Client"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- AddForeignKey
+DO $$ BEGIN
 ALTER TABLE "IntegrationConnection" ADD CONSTRAINT "IntegrationConnection_connectedByUserId_fkey" FOREIGN KEY ("connectedByUserId") REFERENCES "User"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;

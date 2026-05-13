@@ -60,6 +60,7 @@ import { WorkflowAutomationModule } from './modules/workflow-automation/workflow
 import { ImportModule } from './modules/import/import.module';
 import { VerifimeModule } from './modules/verifime/verifime.module';
 import { ServiceCatalogueModule } from './modules/service-catalogue/service-catalogue.module';
+import { LodgementsModule } from './modules/lodgements/lodgements.module';
 
 const queuesDisabled = isQueuesDisabled();
 
@@ -166,6 +167,7 @@ const queueSupportImports: (Type<unknown> | DynamicModule)[] = queuesDisabled
     WorkflowAutomationModule,
     VerifimeModule,
     ServiceCatalogueModule,
+    LodgementsModule,
     ImportModule,
   ],
   controllers: [AppController],

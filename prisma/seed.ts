@@ -261,12 +261,23 @@ async function main() {
       firstName: 'Platform',
       lastName: 'Admin',
     },
-    update: {},
+    update: {
+      passwordHash,
+      role: UserRole.ADMIN,
+      clientId: null,
+      isActive: true,
+      firstName: 'Platform',
+      lastName: 'Admin',
+      mfaEnabled: false,
+      mfaEmailEnabled: false,
+      mfaSmsEnabled: false,
+      mfaTotpEnabled: false,
+      mfaMethod: null,
+    },
   });
 
   await seedPlanSandboxUsers();
   await ensureTenantDeployments();
-
   console.log(
     'Seed complete: free + CMS catalog plans, platform admin, per-plan demo users (demo1, demo2, …), tenant deployments.',
   );

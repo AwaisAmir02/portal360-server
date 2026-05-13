@@ -35,6 +35,7 @@
     "db:import:neon-to-azure": "bash scripts/import-neon-to-azure.sh",
     "prisma:studio": "node ./node_modules/prisma/build/index.js studio --config ./prisma.config.ts",
     "prisma:seed": "prisma db seed",
+    "prisma:seed:admin": "npx ts-node --compiler-options '{\"module\":\"CommonJS\"}' prisma/seed-platform-admin-only.ts",
     "env:rotate-jwt": "node scripts/rotate-jwt-secrets.cjs",
     "azure:env-to-json": "node scripts/generate-azure-app-settings-from-env.cjs"
   },

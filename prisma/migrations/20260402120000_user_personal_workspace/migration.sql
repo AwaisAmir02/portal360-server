@@ -1,5 +1,5 @@
 -- CreateTable
-CREATE TABLE "UserPersonalFolder" (
+CREATE TABLE IF NOT EXISTS "UserPersonalFolder" (
     "id" TEXT NOT NULL,
     "userId" TEXT NOT NULL,
     "parentId" TEXT,
@@ -15,7 +15,7 @@ CREATE TABLE "UserPersonalFolder" (
 );
 
 -- CreateTable
-CREATE TABLE "UserPersonalFile" (
+CREATE TABLE IF NOT EXISTS "UserPersonalFile" (
     "id" TEXT NOT NULL,
     "userId" TEXT NOT NULL,
     "folderId" TEXT NOT NULL,
@@ -30,22 +30,30 @@ CREATE TABLE "UserPersonalFile" (
 );
 
 -- CreateIndex
-CREATE INDEX "UserPersonalFolder_userId_idx" ON "UserPersonalFolder"("userId");
+CREATE INDEX IF NOT EXISTS "UserPersonalFolder_userId_idx" ON "UserPersonalFolder"("userId");
 
 -- CreateIndex
-CREATE INDEX "UserPersonalFolder_userId_parentId_idx" ON "UserPersonalFolder"("userId", "parentId");
+CREATE INDEX IF NOT EXISTS "UserPersonalFolder_userId_parentId_idx" ON "UserPersonalFolder"("userId", "parentId");
 
 -- CreateIndex
-CREATE INDEX "UserPersonalFile_userId_folderId_idx" ON "UserPersonalFile"("userId", "folderId");
+CREATE INDEX IF NOT EXISTS "UserPersonalFile_userId_folderId_idx" ON "UserPersonalFile"("userId", "folderId");
 
 -- AddForeignKey
+DO $$ BEGIN
 ALTER TABLE "UserPersonalFolder" ADD CONSTRAINT "UserPersonalFolder_userId_fkey" FOREIGN KEY ("userId") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- AddForeignKey
+DO $$ BEGIN
 ALTER TABLE "UserPersonalFolder" ADD CONSTRAINT "UserPersonalFolder_parentId_fkey" FOREIGN KEY ("parentId") REFERENCES "UserPersonalFolder"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- AddForeignKey
+DO $$ BEGIN
 ALTER TABLE "UserPersonalFile" ADD CONSTRAINT "UserPersonalFile_userId_fkey" FOREIGN KEY ("userId") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;
 
 -- AddForeignKey
+DO $$ BEGIN
 ALTER TABLE "UserPersonalFile" ADD CONSTRAINT "UserPersonalFile_folderId_fkey" FOREIGN KEY ("folderId") REFERENCES "UserPersonalFolder"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+EXCEPTION WHEN duplicate_object THEN null; END $$;

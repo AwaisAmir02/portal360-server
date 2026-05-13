@@ -1,0 +1,404 @@
+{
+  "version": 1,
+  "hero": {
+    "badge": "AI-Powered Practice Management Platform",
+    "title": "The All-in-One Platform for",
+    "titleAccent": "Modern Accounting Firms.",
+    "subtitle": "CRM, communication, tasks, eSignatures, and file management — built for Accountants, Bookkeepers, and Fractional CFOs who want to work smarter and deliver a better client experience.",
+    "cta1Label": "Start Your Free Trial",
+    "cta1Href": "/get-started",
+    "cta2Label": "Book a Demo",
+    "cta2Href": "/contact",
+    "trustItems": [
+      "Australian Hosted",
+      "ISO 27001 Compliant",
+      "Encrypted at Rest & In Transit",
+      "SOC 2 Ready"
+    ],
+    "imageUrl": "/Dashboard.png",
+    "imageAlt": "Portal 360 Dashboard"
+  },
+  "carousel": {
+    "title": "Portal 360, built to keep everything in sync",
+    "subtitle": "Client communications, documents, workflows, and compliance — connected in one intelligent platform.",
+    "items": [
+      {
+        "category": "Communication Centre",
+        "title": "Consolidated mailbox, live chat & secure client portal",
+        "image": "/P360 website mockup/Mobile.png"
+      },
+      {
+        "category": "Productivity Centre",
+        "title": "Task management, timesheets & custom workflows",
+        "image": "/P360 website mockup/4.png"
+      },
+      {
+        "category": "CRM & Client Onboarding",
+        "title": "Complete client history, automated onboarding & integrated AML",
+        "image": "/P360 website mockup/CRM.png"
+      },
+      {
+        "category": "Entity & File Management",
+        "title": "Single place for entity management & centralised document storage",
+        "image": "/P360 website mockup/File manager.png"
+      },
+      {
+        "category": "Client Approvals & eSignatures",
+        "title": "Fast approvals, reduced follow-ups",
+        "image": "/P360 website mockup/Approvels.png"
+      }
+    ]
+  },
+  "faq": {
+    "items": [
+      {
+        "q": "What is Portal 360?",
+        "a": "Portal 360 is an AI-powered platform designed to help teams work smarter and reduce manual work. It centralizes practice management into a scalable architecture built on Microservices, designed to scale to thousands of active users."
+      },
+      {
+        "q": "Who is Portal 360 built for?",
+        "a": "Portal 360 is an AI-powered platform for Accountants, Bookkeepers, Fractional CFOs, and Advisory firms. We know that no two financial professions operate exactly the same way — that is why we have built a platform that adapts to your specific needs."
+      },
+      {
+        "q": "What accounting and workplace software does Portal 360 integrate with?",
+        "a": "Portal 360 features open integrations with major accounting tools: Xero Accounting, Xero Practice Manager, QuickBooks, and MYOB. For workplace tools, we offer live integrations with Microsoft 365 and Google Workspace."
+      },
+      {
+        "q": "How does Portal 360 handle Australian compliance and regulatory requirements?",
+        "a": "Portal 360 streamlines regulatory needs with a multi-phase ATO integration: Phase 1 covers client communication (launching 1 May 2026), Phase 2 includes activity statements & reporting (launching 7 May 2026), and Phase 3 enables direct lodgements (launching 1 Jul 2026). We also include ASIC company register access with data synced to CRM, and integrated AML capabilities."
+      },
+      {
+        "q": "How secure is client data on Portal 360?",
+        "a": "Information Security is prioritized at every level. All data is stored on-shore in Australia in a Microsoft Azure Data Centre. Data is backed up across 3 Australian regions with encrypted, immutable backups. All data is encrypted at rest and in transit, and files use ENC Encryption so even our team cannot access them. We are ISO27001 Compliant and compliant with Australian Legislation."
+      },
+      {
+        "q": "How does the Communication Centre improve client relationships?",
+        "a": "The Communication Centre consolidates workflows because it works seamlessly with the tools you already use. It features a secure client portal, live chat, and a consolidated mailbox. All conversations are linked to client records, giving your team full context without switching between apps."
+      },
+      {
+        "q": "Does Portal 360 offer eSignatures and client approvals?",
+        "a": "Yes. Portal 360 features eSignatures and Client Approvals to make approvals fast and simple. Clients approve and sign via web or mobile app, leading to reduced follow-ups and ensuring you have secure, stored records for every signature collected."
+      },
+      {
+        "q": "Does Portal 360 handle multi-entity management for CFOs?",
+        "a": "Yes. Portal 360 includes an Entity Manager that provides a single place for consolidated client entity management. It offers clear visibility across all entities, including shareholding and director management, lodgment tracking, consolidated financial reporting, and one-click entity data export."
+      },
+      {
+        "q": "What CRM features does Portal 360 offer for advisory firms?",
+        "a": "Portal 360 features a CRM designed specifically for professional practices. Core CRM features include contact management, lead management, and client management — providing a complete client history in one place. Automated Onboarding workflows and Integrated AML ensure a faster, compliant setup."
+      },
+      {
+        "q": "Can my team and clients access Portal 360 on mobile?",
+        "a": "Yes. Portal 360 offers Mobile Access for Android & iOS so you can work anytime, anywhere. Users can access clients on the go, communicate instantly, manage tasks and approvals, and eSign documents — all from their mobile device."
+      },
+      {
+        "q": "Can I create custom workflows for my practice?",
+        "a": "Yes. The Productivity Centre lets you build workflows that match exactly how your practice operates. You can set up custom workflows for each individual client, manage task management, timesheets, and invoicing — all in one place."
+      },
+      {
+        "q": "How do I get started with Portal 360?",
+        "a": "You can start a free trial directly from our website — no credit card required. Once signed up, our guided onboarding flow walks you through connecting your integrations and setting up your practice. You can also book a personalised demo with our team."
+      }
+    ]
+  },
+  "bentoSection": {
+    "eyebrow": "Core Solutions",
+    "title": "Everything your team needs to get work done efficiently.",
+    "subtitle": "Managing a modern financial practice should not mean drowning in scattered emails, chasing clients for signatures, or jumping between ten different apps. You need a single source of truth."
+  },
+  "bento": {
+    "tabs": [
+      {
+        "id": "communication",
+        "label": "Communication",
+        "iconKey": "MessageSquare",
+        "features": [
+          {
+            "id": "comm-centre",
+            "iconKey": "Inbox",
+            "iconBg": "from-[#3A67EC] to-[#5580f0]",
+            "badge": "Communication Centre",
+            "badgeColor": "bg-[#3A67EC]/10 text-[#3A67EC]",
+            "title": "Centralised Communication Centre",
+            "description": "One consolidated mailbox, live chat, and secure client portal that works with the tools you already use — Microsoft 365 and Google Workspace included.",
+            "images": [
+              "/Core solutions/Communication/Communication1.png",
+              "/Core solutions/Communication/Communication2.png",
+              "/Core solutions/Communication/Communication3.png"
+            ],
+            "cta": "Communication Centre",
+            "ctaColor": "text-[#3A67EC]"
+          },
+          {
+            "id": "crm-onboarding",
+            "iconKey": "UsersRound",
+            "iconBg": "from-[#FBAF1A] to-[#f59e0b]",
+            "badge": "CRM & Onboarding",
+            "badgeColor": "bg-[#FBAF1A]/15 text-[#b45309]",
+            "title": "Contextual Client Records",
+            "description": "All conversations, files, and tasks are linked to client profiles with live integrations for Microsoft 365 and Google Workspace. Complete client history in one place.",
+            "images": [
+              "/Core solutions/CRM/CRM11.png",
+              "/Core solutions/CRM/CRM22.png",
+              "/Core solutions/CRM/CRM33.png"
+            ],
+            "cta": "CRM & Onboarding",
+            "ctaColor": "text-[#b45309]"
+          }
+        ]
+      },
+      {
+        "id": "productivity",
+        "label": "Productivity",
+        "iconKey": "Zap",
+        "features": [
+          {
+            "id": "productivity",
+            "iconKey": "ListChecks",
+            "iconBg": "from-[#22C55E] to-[#16a34a]",
+            "badge": "Productivity Centre",
+            "badgeColor": "bg-[#22C55E]/10 text-[#16a34a]",
+            "title": "Custom Productivity & Workflows",
+            "description": "Create workflows that match how your practice operates. Manage tasks, timesheets, invoicing, or build client-specific workflows that automate the repetitive work.",
+            "images": [
+              "/Core solutions/Productivity center/Productivity centre1.png",
+              "/Core solutions/Productivity center/Productivity centre2.png",
+              "/Core solutions/Productivity center/Productivity centre3.png"
+            ],
+            "cta": "Productivity Centre",
+            "ctaColor": "text-[#16a34a]"
+          },
+          {
+            "id": "esignatures",
+            "iconKey": "PenLine",
+            "iconBg": "from-[#8B5CF6] to-[#7c3aed]",
+            "badge": "eSignatures",
+            "badgeColor": "bg-[#8B5CF6]/10 text-[#7c3aed]",
+            "title": "Frictionless Approvals & eSignatures",
+            "description": "Fast approvals via web or mobile app reduce follow-ups and speed up turnaround times. Send, track, and collect signatures digitally — no printing required.",
+            "images": [
+              "/Core solutions/Signature/signatures1.png",
+              "/Core solutions/Signature/signatures2.png"
+            ],
+            "cta": "eSignatures",
+            "ctaColor": "text-[#7c3aed]"
+          },
+          {
+            "id": "crm",
+            "iconKey": "Plug",
+            "iconBg": "from-[#1F2937] to-[#374151]",
+            "badge": "CRM & Professionals",
+            "badgeColor": "bg-zinc-100 text-zinc-700",
+            "title": "A CRM Built for Professionals",
+            "description": "Automated onboarding, complete client history, and integrated AML for compliant and efficient setup. Purpose-built for financial professionals.",
+            "images": [
+              "/Core solutions/CRM/CRM11.png",
+              "/Core solutions/CRM/CRM33.png"
+            ],
+            "cta": "CRM & Professionals",
+            "ctaColor": "text-zinc-700"
+          }
+        ]
+      },
+      {
+        "id": "files",
+        "label": "Files & Entities",
+        "iconKey": "Archive",
+        "features": [
+          {
+            "id": "entity-management",
+            "iconKey": "Building2",
+            "iconBg": "from-[#3A67EC] to-[#5580f0]",
+            "badge": "Entity Management",
+            "badgeColor": "bg-[#3A67EC]/10 text-[#3A67EC]",
+            "title": "Entity Manager",
+            "description": "Manage directors, shareholding, lodgements, and consolidated reporting across all entities. Export entity data in one click — full visibility over complex structures.",
+            "images": [
+              "/Core solutions/Entity manager1.png"
+            ],
+            "cta": "Entity Management",
+            "ctaColor": "text-[#3A67EC]"
+          },
+          {
+            "id": "file-centre",
+            "iconKey": "FolderOpen",
+            "iconBg": "from-[#FBAF1A] to-[#f59e0b]",
+            "badge": "File Centre",
+            "badgeColor": "bg-[#FBAF1A]/15 text-[#b45309]",
+            "title": "File Centre",
+            "description": "Secure document storage with tagging, folders, and easy search — all linked to clients and jobs. Never lose a document again.",
+            "images": [
+              "/Core solutions/File center/File center.png",
+              "/Core solutions/File center/File center2.png",
+              "/Core solutions/File center/File center3.png"
+            ],
+            "cta": "File Centre",
+            "ctaColor": "text-[#b45309]",
+            "cropThumbnails": true
+          }
+        ]
+      }
+    ]
+  },
+  "solutions": {
+    "sectionEyebrow": "Solutions",
+    "sectionTitle": "Built for the Modern Financial Practice",
+    "sectionParagraphs": [
+      "Portal 360 is an AI-powered platform for Accountants, Bookkeepers, Fractional CFOs, and Advisory firms. We know that no two financial professions operate exactly the same way.",
+      "That's why we've built a platform that adapts to your specific needs — helping teams work smarter, reduce manual work, and deliver an amazing client experience."
+    ],
+    "items": [
+      {
+        "id": "accountants",
+        "anchor": "solutions-accountants",
+        "iconKey": "Calculator",
+        "iconBg": "from-[#3A67EC] to-[#5580f0]",
+        "badgeText": "Software for Accountants",
+        "badgeBg": "bg-[#3A67EC]/10",
+        "badgeText2": "text-[#3A67EC]",
+        "tagline": "Take the stress out of compliance and complex workflows.",
+        "description": "Accountants need precision, visibility, and direct connections to regulatory bodies. Portal 360 replaces chaotic spreadsheets with streamlined processes and native government connections.",
+        "features": [
+          {
+            "text": "ATO Integration — activity statements, reporting & direct lodgements",
+            "logo": "/marketplace icon/ato.png"
+          },
+          {
+            "text": "Bespoke workflows for each individual client"
+          },
+          {
+            "text": "Robust task management & workflow management"
+          },
+          {
+            "text": "Frictionless eSignatures & client approvals"
+          }
+        ],
+        "cta": "Explore for Accountants",
+        "ctaColor": "text-[#3A67EC]",
+        "expandBg": "bg-[#3A67EC]/[0.03]",
+        "borderColor": "border-[#3A67EC]/20"
+      },
+      {
+        "id": "bookkeepers",
+        "anchor": "solutions-bookkeepers",
+        "iconKey": "BookOpen",
+        "iconBg": "from-[#22C55E] to-[#16a34a]",
+        "badgeText": "Platform for Bookkeepers",
+        "badgeBg": "bg-[#22C55E]/10",
+        "badgeText2": "text-[#16a34a]",
+        "tagline": "Eliminate double-handling and reclaim your billable hours.",
+        "description": "For bookkeepers, efficiency is everything. Portal 360 acts as the central hub that connects your clients' data with the accounting ledgers you rely on every day.",
+        "features": [
+          {
+            "text": "Xero Accounting & Xero Practice Manager",
+            "logo": "/marketplace icon/zero.png"
+          },
+          {
+            "text": "QuickBooks & MYOB integrations",
+            "logo": "/marketplace icon/Quick books.png"
+          },
+          {
+            "text": "Built-in timesheets and invoicing"
+          },
+          {
+            "text": "Consolidated mailbox linked to client records"
+          }
+        ],
+        "cta": "Explore for Bookkeepers",
+        "ctaColor": "text-[#16a34a]",
+        "expandBg": "bg-[#22C55E]/[0.03]",
+        "borderColor": "border-[#22C55E]/20"
+      },
+      {
+        "id": "cfos",
+        "anchor": "solutions-cfos",
+        "iconKey": "TrendingUp",
+        "iconBg": "from-[#8B5CF6] to-[#7c3aed]",
+        "badgeText": "Tools for Fractional CFOs",
+        "badgeBg": "bg-[#8B5CF6]/10",
+        "badgeText2": "text-[#7c3aed]",
+        "tagline": "Unprecedented visibility across complex corporate structures.",
+        "description": "Fractional CFOs manage complex, multi-entity clients. You need tools that provide a top-down view of corporate health without getting lost in the weeds.",
+        "features": [
+          {
+            "text": "Entity Manager — consolidated entity management"
+          },
+          {
+            "text": "Shareholding & director management"
+          },
+          {
+            "text": "Lodgment tracking & consolidated financial reporting",
+            "logo": "/marketplace icon/ato.png"
+          },
+          {
+            "text": "One-click entity data export"
+          }
+        ],
+        "cta": "Explore for Fractional CFOs",
+        "ctaColor": "text-[#7c3aed]",
+        "expandBg": "bg-[#8B5CF6]/[0.03]",
+        "borderColor": "border-[#8B5CF6]/20"
+      },
+      {
+        "id": "advisory",
+        "anchor": "solutions-advisory",
+        "iconKey": "Briefcase",
+        "iconBg": "from-[#FBAF1A] to-[#f59e0b]",
+        "badgeText": "Advisory Firm Management",
+        "badgeBg": "bg-[#FBAF1A]/15",
+        "badgeText2": "text-[#b45309]",
+        "tagline": "Deliver a premium, compliant onboarding experience.",
+        "description": "Advisory firms thrive on strong relationships. Portal 360 provides the foundation to manage leads, onboard clients securely, and maintain a pristine record of every interaction.",
+        "features": [
+          {
+            "text": "Purpose-built CRM with lead & contact management",
+            "logo": "/marketplace icon/crm.png"
+          },
+          {
+            "text": "Complete client history in one place"
+          },
+          {
+            "text": "Automated onboarding workflows"
+          },
+          {
+            "text": "Integrated AML for faster, compliant setup"
+          }
+        ],
+        "cta": "Explore for Advisory Firms",
+        "ctaColor": "text-[#b45309]",
+        "expandBg": "bg-[#FBAF1A]/[0.03]",
+        "borderColor": "border-[#FBAF1A]/25"
+      }
+    ]
+  },
+  "entityFile": {
+    "cards": [
+      {
+        "iconKey": "Building2",
+        "iconBg": "from-[#3A67EC] to-[#5580f0]",
+        "title": "Entity Manager",
+        "description": "Manage directors, shareholding, lodgements, and consolidated reporting across all entities. Export entity data in one click.",
+        "image": "/file manager and entity/Entity manager.png",
+        "tags": [
+          "Shareholding",
+          "Directors",
+          "Lodgements",
+          "Export"
+        ]
+      },
+      {
+        "iconKey": "FolderOpen",
+        "iconBg": "from-[#FBAF1A] to-[#f59e0b]",
+        "title": "File Centre",
+        "description": "Secure document storage with tagging, folders, and easy search — all linked to clients and jobs.",
+        "image": "/file manager and entity/File center.png",
+        "tags": [
+          "File Tagging",
+          "Folder Management",
+          "Easy Search",
+          "Job Linking"
+        ]
+      }
+    ]
+  }
+}
