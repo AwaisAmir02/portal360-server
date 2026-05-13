@@ -22,6 +22,7 @@ import { BatchDeleteFilesDto } from './dto/batch-delete-files.dto';
 import { CreatePersonalFileDto } from './dto/create-personal-file.dto';
 import { MovePersonalFolderDto } from './dto/move-personal-folder.dto';
 import { SensitiveDeleteDto } from './dto/sensitive-delete.dto';
+import { UpdatePersonalFileDto } from './dto/update-personal-file.dto';
 import { UpdatePersonalFolderDto } from './dto/update-personal-folder.dto';
 import { CreateShareLinkDto } from './dto/create-share-link.dto';
 
@@ -648,6 +649,38 @@ export class UserPersonalFilesService {
       where: { userId: actor.userId, id: { in: unique } },
     });
     return { ok: true, deleted: unique.length };
+  }
+
+  async updateFile(
+    actor: AuthenticatedUser,
+    fileId: string,
+    dto: UpdatePersonalFileDto,
+  ) {
+    const row = await this.prisma.userPersonalFile.findFirst({
+      where: { id: fileId, userId: actor.userId },
+    });
+    if (!row) throw new NotFoundException('File not found');
+
+    const nextFolderId = dto.folderId?.trim();
+    if (nextFolderId && nextFolderId !== row.folderId) {
+      const folder = await this.prisma.userPersonalFolder.findFirst({
+        where: { id: nextFolderId, userId: actor.userId },
+      });
+      if (!folder) throw new NotFoundException('Target folder not found');
+    }
+
+    const fileName = dto.fileName?.trim();
+    if (dto.fileName != null && !fileName) {
+      throw new BadRequestException('File name is required');
+    }
+
+    return this.prisma.userPersonalFile.update({
+      where: { id: fileId },
+      data: {
+        ...(fileName ? { fileName } : {}),
+        ...(nextFolderId ? { folderId: nextFolderId } : {}),
+      },
+    });
   }
 
   async deleteFile(

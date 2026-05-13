@@ -122,6 +122,7 @@ export class CreateCrmV2ContactDto {
   // Existing
   @IsOptional() @IsString() role?: string;
   @IsOptional() @IsString() notes?: string;
+  @IsOptional() @IsString() imageUrl?: string;
   @IsOptional() @IsBoolean() isPrimaryContact?: boolean;
   @IsOptional() @IsBoolean() hasPortalAccess?: boolean;
 

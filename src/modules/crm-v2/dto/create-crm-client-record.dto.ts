@@ -75,6 +75,10 @@ export class ClientRecordIdentityDto {
   @IsArray()
   @IsString({ each: true })
   tags?: string[];
+
+  @IsOptional()
+  @IsString()
+  imageUrl?: string;
 }
 
 /** Public client-invite submit: creates directory contact server-side when unauthenticated. */

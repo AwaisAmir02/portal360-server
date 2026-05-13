@@ -1,4 +1,5 @@
-import { Controller, Get, Param, Query, Res } from '@nestjs/common';
+import { Controller, Get, Param, Query, Res, Post, Req, UploadedFile, UseInterceptors, BadRequestException } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { Response } from 'express';
 import { Public } from '../common/decorators/public.decorator';
@@ -45,5 +46,36 @@ export class StorageController {
     );
     res.setHeader('Cache-Control', 'private, no-store');
     res.end(file.buffer);
+  }
+
+  @Public()
+  @Post('upload-image')
+  @ApiOperation({
+    summary: 'Upload an image and return the asset URL',
+  })
+  @UseInterceptors(FileInterceptor('file'))
+  async uploadImage(
+    @UploadedFile() file: Express.Multer.File,
+    @Req() req: any,
+  ) {
+    if (!file) {
+      throw new BadRequestException('No file uploaded');
+    }
+    
+    // In CRM contexts, you might want to use the currently authenticated user
+    const userId = req.user?.id || 'system';
+    const clientId = req.user?.clientId || 'system';
+
+    const result = await this.storage.uploadBuffer({
+      buffer: file.buffer,
+      fileName: file.originalname || 'upload.jpg',
+      mimeType: file.mimetype || 'image/jpeg',
+      resourceType: 'GENERIC',
+      ownerUserId: userId,
+      clientId: clientId,
+      scope: 'images',
+    });
+
+    return { url: result.fileUrl };
   }
 }

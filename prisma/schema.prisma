@@ -1377,6 +1377,7 @@ model CrmEntityV2 {
   tradingName           String?
   entityType            CrmEntityTypeV2
   companyCategory       String?
+  imageUrl              String?
   email                 String?
   phone                 String?
   currency              String                  @default("AUD")
@@ -1545,6 +1546,7 @@ model CrmContactV2 {
   lastName          String
   preferredName     String?
   formerName        String?
+  imageUrl          String?
   title             String?                 // Mr, Mrs, Ms, Dr, Prof
   suffix            String?                 // Jr, Sr, II
   dateOfBirth       DateTime?

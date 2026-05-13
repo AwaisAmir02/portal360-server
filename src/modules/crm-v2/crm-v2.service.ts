@@ -4,9 +4,10 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { IntegrationProvider, Prisma, TenantMemberKind, UserRole } from '@prisma/client';
+import { IntegrationProvider, Prisma, StoredAssetResourceType, TenantMemberKind, UserRole } from '@prisma/client';
 import { hash } from 'bcrypt';
 import type { AuthenticatedUser } from '../../common/interfaces/authenticated-user.interface';
 import {
@@ -15,7 +16,9 @@ import {
 } from '../../common/utils/tenant-member-policy.util';
 import { EmailService } from '../../email/email.service';
 import { PrismaService } from '../../prisma/prisma.service';
+import { StorageService } from '../../storage/storage.service';
 import { WorkflowAutomationService } from '../workflow-automation/workflow-automation.service';
+import { PlanLimitsService } from '../billing/plan-limits.service';
 import { mapJsonToXeroContactMapped } from '../integrations/mapping/xero/xero-contact.mapper';
 import type { XeroContactMapped } from '../integrations/mapping/xero/xero-contact.mapper';
 import {
@@ -53,18 +56,24 @@ function resolvePortalPublicAssetUrl(
 
 @Injectable()
 export class CrmV2Service {
+  private readonly logger = new Logger(CrmV2Service.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly workflowAutomation: WorkflowAutomationService,
     private readonly email: EmailService,
+    private readonly storage: StorageService,
+    private readonly planLimits: PlanLimitsService,
   ) {}
 
   // ── Client records (group/household) ───────────────────────────────────────
   async createClientRecord(actor: AuthenticatedUser, dto: CreateCrmClientRecordDto) {
     await assertNotClientPortal(actor, this.prisma);
     const clientId = this.requireClient(actor);
+    await this.planLimits.assertCanCreateWorkspace(clientId);
 
     const profile = {
+      imageUrl: dto.identity.imageUrl?.trim() || undefined,
       comms: dto.comms ? { ...(dto.comms as unknown as Record<string, unknown>) } : undefined,
       aml: dto.aml ? { ...(dto.aml as unknown as Record<string, unknown>) } : undefined,
       internal: dto.internal
@@ -278,6 +287,9 @@ export class CrmV2Service {
               : null,
           }
         : {}),
+      ...(dto.identity?.imageUrl !== undefined
+        ? { imageUrl: dto.identity.imageUrl.trim() || null }
+        : {}),
     };
 
     const record = await this.prisma.crmClientRecordV2.update({
@@ -398,6 +410,7 @@ export class CrmV2Service {
     });
     if (!invite) throw new NotFoundException('Invite not found');
     if (invite.expiresAt.getTime() < Date.now()) throw new ForbiddenException('Invite expired');
+    if (!invite.recordId) await this.planLimits.assertCanCreateWorkspace(invite.clientId);
 
     const record = await this.prisma.$transaction(async (tx) => {
       // For public invites we don't have an authenticated staff user; attribute to tenant owner if available.
@@ -1030,6 +1043,7 @@ export class CrmV2Service {
           createdById: actor.userId,
           entityName: dto.entity.entityName.trim(),
           tradingName: dto.entity.tradingName?.trim(),
+          imageUrl: dto.entity.imageUrl?.trim() || null,
           entityType: resolvedEntityKind,
           companyCategory: dto.entity.companyCategory.trim(),
           email: dto.entity.email.trim(),
@@ -1114,7 +1128,7 @@ export class CrmV2Service {
               : new Prisma.Decimal(1),
           parentEntityId: parentIdRaw || undefined,
           tenantId: clientId,
-        },
+        } as any,
       });
 
       const contacts = await Promise.all(
@@ -1876,6 +1890,7 @@ export class CrmV2Service {
     const data: Prisma.CrmEntityV2UpdateInput = {};
     if (dto.entityName !== undefined) data.entityName = dto.entityName.trim();
     if (dto.tradingName !== undefined) data.tradingName = dto.tradingName.trim() || null;
+    if (dto.imageUrl !== undefined) (data as Record<string, unknown>).imageUrl = dto.imageUrl.trim() || null;
     if (dto.companyCategory !== undefined) data.companyCategory = dto.companyCategory.trim() || null;
     if (dto.email !== undefined) data.email = dto.email.trim() || null;
     if (dto.phone !== undefined) data.phone = dto.phone.trim() || null;
@@ -2016,6 +2031,48 @@ export class CrmV2Service {
       });
     }
     return updated;
+  }
+
+  async uploadEntityImage(actor: AuthenticatedUser, entityId: string, file: Express.Multer.File) {
+    await assertNotClientPortal(actor, this.prisma);
+    const clientId = this.requireClient(actor);
+    if (!file?.buffer?.length) {
+      throw new BadRequestException('File is required');
+    }
+    if (file.mimetype && !file.mimetype.startsWith('image/')) {
+      throw new BadRequestException('Only image files are allowed');
+    }
+    const existing = await this.prisma.crmEntityV2.findFirst({
+      where: { id: entityId, clientId },
+      select: { id: true, entityName: true },
+    });
+    if (!existing) throw new NotFoundException('Entity not found');
+    const previousRows = await this.prisma.$queryRaw<Array<{ imageUrl: string | null }>>`
+      SELECT "imageUrl" FROM "CrmEntityV2" WHERE "id" = ${entityId} AND "clientId" = ${clientId} LIMIT 1
+    `;
+    const previousImageUrl = previousRows[0]?.imageUrl ?? null;
+
+    const uploaded = await this.storage.uploadBuffer({
+      buffer: file.buffer,
+      fileName: file.originalname,
+      mimeType: file.mimetype || null,
+      clientId,
+      ownerUserId: actor.userId,
+      resourceType: StoredAssetResourceType.GENERIC,
+      resourceId: existing.id,
+      metadata: { source: 'crm-entity-image-upload' },
+      scope: 'crm-entity-images',
+    });
+    await this.prisma.$executeRaw`
+      UPDATE "CrmEntityV2"
+      SET "imageUrl" = ${uploaded.fileUrl}, "updatedAt" = NOW()
+      WHERE "id" = ${existing.id} AND "clientId" = ${clientId}
+    `;
+    const updated = await this.prisma.crmEntityV2.findFirst({
+      where: { id: existing.id, clientId },
+    });
+    await this.storage.deactivateAssetByUrl(previousImageUrl);
+    return { entity: { ...updated, imageUrl: uploaded.fileUrl }, imageUrl: uploaded.fileUrl };
   }
 
   async removeEntity(actor: AuthenticatedUser, entityId: string) {
@@ -2201,35 +2258,78 @@ export class CrmV2Service {
 
   async abnLookup(actor: AuthenticatedUser, abn: string) {
     await assertNotClientPortal(actor, this.prisma);
-    const clientId = this.requireClient(actor);
+    this.requireClient(actor);
 
     const cleanAbn = abn.replace(/\D/g, '');
     if (cleanAbn.length !== 11) {
       throw new BadRequestException('ABN must be exactly 11 digits');
     }
 
-    const isCompany = cleanAbn.startsWith('1');
-    const isTrust = cleanAbn.startsWith('2');
-    
-    let entityType: string = 'SoleTrader';
-    let entityName = 'Mock Entity Name';
-    
-    if (isCompany) {
-      entityType = 'Company';
-      entityName = 'Mock Company Pty Ltd';
-    } else if (isTrust) {
-      entityType = 'Trust';
-      entityName = 'Mock Family Trust';
+    const weights = [10, 1, 3, 5, 7, 9, 11, 13, 15, 17, 19];
+    const digits = cleanAbn.split('').map((x) => Number.parseInt(x, 10));
+    digits[0] -= 1;
+    const checksum = digits.reduce((sum, digit, index) => sum + digit * weights[index], 0);
+    if (checksum % 89 !== 0) {
+      throw new BadRequestException('ABN checksum is invalid');
+    }
+
+    const guid = process.env.ABR_GUID?.trim();
+    if (guid) {
+      const url = new URL('https://abr.business.gov.au/json/AbnDetails.aspx');
+      url.searchParams.set('abn', cleanAbn);
+      url.searchParams.set('guid', guid);
+      try {
+        const response = await fetch(url, {
+          headers: { Accept: 'application/json,text/javascript,*/*' },
+        });
+        if (response.ok) {
+          const text = await response.text();
+          const jsonText = text.trim().startsWith('{')
+            ? text.trim()
+            : text.replace(/^[^(]*\(/, '').replace(/\);?\s*$/, '');
+          const payload = JSON.parse(jsonText) as Record<string, unknown>;
+          const entityName =
+            String(payload.EntityName ?? payload.BusinessName ?? '').trim() ||
+            String(payload.MainName ?? '').trim();
+          if (entityName) {
+            const entityTypeName = String(payload.EntityTypeName ?? '').toLowerCase();
+            return {
+              abn: cleanAbn,
+              entityName,
+              entityType: entityTypeName.includes('trust')
+                ? 'Trust'
+                : entityTypeName.includes('company')
+                  ? 'Company'
+                  : entityTypeName.includes('partnership')
+                    ? 'Partnership'
+                    : entityTypeName.includes('individual') || entityTypeName.includes('sole')
+                      ? 'SoleTrader'
+                      : 'Company',
+              status: String(payload.EntityStatusCode ?? payload.AbnStatus ?? 'Active') || 'Active',
+              gstRegistered: Boolean(payload.Gst),
+              state: String(payload.AddressState ?? ''),
+              postcode: String(payload.AddressPostcode ?? ''),
+              source: 'ABR',
+            };
+          }
+        }
+      } catch (e) {
+        this.logger.warn(
+          `ABR lookup failed for ${cleanAbn}: ${e instanceof Error ? e.message : String(e)}`,
+        );
+      }
     }
 
     return {
       abn: cleanAbn,
-      entityName,
-      entityType,
-      status: 'Active',
-      gstRegistered: true,
-      state: 'NSW',
-      postcode: '2000',
+      entityName: '',
+      entityType: 'Company',
+      status: 'Valid ABN',
+      gstRegistered: false,
+      state: '',
+      postcode: '',
+      source: 'local-validation',
+      message: 'ABN is valid. Configure ABR_GUID to auto-fill official registry details.',
     };
   }
 
