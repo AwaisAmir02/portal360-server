@@ -12,6 +12,7 @@ export type OAuthStatePayload = {
   provider: IntegrationProvider;
   source?: string;
   redirectPath?: string;
+  codeVerifier?: string;
   emailAccountSettings?: {
     syncTimeframe?: EmailSyncTimeframe;
     syncFromDate?: string | null;

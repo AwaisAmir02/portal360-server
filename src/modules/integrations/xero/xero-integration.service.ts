@@ -41,7 +41,7 @@ export class XeroIntegrationService {
     @Optional()
     @InjectQueue(QUEUE_INTEGRATION_SYNC)
     private readonly syncQueue?: Queue<IntegrationSyncJobData>,
-  ) {}
+  ) { }
 
   private requireOwner(actor: AuthenticatedUser): string {
     if (!actor.clientId)
@@ -77,15 +77,16 @@ export class XeroIntegrationService {
       clientId,
       userId: actor.userId,
       provider: 'XERO',
+      codeVerifier,
     });
     const url = this.xeroOAuth.buildAuthorizeUrl(state, codeChallenge);
 
     // Store verifier in metadata — cleared after exchange
-    await this.repo.patchConnectionMetadata(clientId, IntegrationProvider.XERO, {
-      pkceVerifier: codeVerifier,
-    }).catch(() => {
-      // Connection may not exist yet — store in OAuth state payload instead
-    });
+    // await this.repo.patchConnectionMetadata(clientId, IntegrationProvider.XERO, {
+    //   pkceVerifier: codeVerifier,
+    // }).catch(() => {
+    //   // Connection may not exist yet — store in OAuth state payload instead
+    // });
 
     return { url, state, codeVerifier };
   }
