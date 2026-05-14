@@ -15,6 +15,7 @@ import { isQueuesDisabled } from './config/runtime-flags';
 import { bullMqConnectionFromResolved } from './config/redis-connection.util';
 import { HttpExceptionFilter } from './common/filters/http-exception.filter';
 import { JwtAuthGuard } from './common/guards/jwt-auth.guard';
+import { SubscriptionPaymentGuard } from './common/guards/subscription-payment.guard';
 import { RolesGuard } from './common/guards/roles.guard';
 import { RequestLoggingInterceptor } from './common/interceptors/request-logging.interceptor';
 import { TransformResponseInterceptor } from './common/interceptors/transform-response.interceptor';
@@ -179,6 +180,7 @@ const queueSupportImports: (Type<unknown> | DynamicModule)[] = queuesDisabled
     { provide: APP_GUARD, useClass: ThrottlerGuard },
     { provide: APP_GUARD, useClass: JwtAuthGuard },
     { provide: APP_GUARD, useClass: RolesGuard },
+    { provide: APP_GUARD, useClass: SubscriptionPaymentGuard },
   ],
 })
 export class AppModule {}

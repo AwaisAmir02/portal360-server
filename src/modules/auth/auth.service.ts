@@ -80,6 +80,11 @@ const REDIS_KEY_PASSKEY_REG = 'auth:passkey-reg';
 const REDIS_KEY_PASSKEY_AUTH = 'auth:passkey-auth';
 const PASSKEY_CHALLENGE_TTL = 5 * 60; // 5 min
 const OTP_TTL_SECONDS = 10 * 60;
+
+function fullNameFromParts(first?: string, last?: string): string | undefined {
+  const s = `${first?.trim() ?? ''} ${last?.trim() ?? ''}`.trim();
+  return s.length ? s : undefined;
+}
 const OTP_MAX_ATTEMPTS = 5;
 const RESET_TTL_SECONDS = 20 * 60;
 
@@ -104,7 +109,19 @@ export class AuthService {
     return this.config.get<boolean>('auth.googleAuthEnabled') !== false;
   }
 
-  async register(dto: RegisterDto) {
+  /** Public flags for signup UI (must match server enforcement on POST /auth/register). */
+  getSignupPublicConfig(): {
+    requireEmailVerification: boolean;
+    emailDeliveryConfigured: boolean;
+  } {
+    return {
+      requireEmailVerification:
+        this.config.get<boolean>('auth.requireSignupEmailVerification') === true,
+      emailDeliveryConfigured: this.emailService.isDeliveryConfigured(),
+    };
+  }
+
+  async register(dto: RegisterDto, opts?: { skipEmailVerification?: boolean }) {
     const email = dto.email.trim().toLowerCase();
     const existing = await this.prisma.user.findUnique({ where: { email } });
     if (existing) {
@@ -116,6 +133,7 @@ export class AuthService {
     }
 
     if (
+      !opts?.skipEmailVerification &&
       this.config.get<boolean>('auth.requireSignupEmailVerification') === true
     ) {
       const verified = await this.redis.get(`${REDIS_SIGNUP_VERIFIED}:${email}`);
@@ -170,13 +188,39 @@ export class AuthService {
           passwordHash,
           role: UserRole.USER,
           clientId: null,
+          firstName: dto.firstName?.trim() || undefined,
+          lastName: dto.lastName?.trim() || undefined,
+          fullName: fullNameFromParts(dto.firstName, dto.lastName),
+          country: dto.registeredCountry?.trim() || undefined,
         },
       });
+      const addr1 = dto.registeredAddressLine1?.trim();
+      const rcity = dto.registeredCity?.trim();
+      const rstate = dto.registeredState?.trim();
+      const rpost = dto.registeredPostcode?.trim();
+      const rcountry = dto.registeredCountry?.trim();
+      const onboardingComplete =
+        Boolean(addr1 && addr1.length >= 3) &&
+        Boolean(rcity && rcity.length >= 2) &&
+        Boolean(rstate && rstate.length >= 1) &&
+        Boolean(rpost && rpost.length >= 2) &&
+        Boolean(rcountry && rcountry.length >= 2);
+
       const client = await tx.client.create({
         data: {
           name: clientName,
           slug,
           ownerId: owner.id,
+          industry: dto.industry?.trim() || null,
+          companySize: dto.companySize?.trim() || null,
+          registeredAddressLine1: addr1 || null,
+          registeredCity: rcity || null,
+          registeredState: rstate || null,
+          registeredPostcode: rpost || null,
+          registeredCountry: rcountry || null,
+          companyPhone: dto.companyPhone?.trim() || null,
+          tradingName: dto.tradingName?.trim() || null,
+          onboardingCompletedAt: onboardingComplete ? now : null,
         },
       });
       await tx.user.update({
@@ -212,13 +256,16 @@ export class AuthService {
     });
 
     const tokens = await this.issueTokens(user);
+    const welcomePayload = {
+      to: email,
+      subject: 'Welcome to Portal360',
+      template: 'welcome' as const,
+      payload: { email, clientName },
+    };
     if (this.emailQueue) {
-      await this.emailQueue.add('welcome', {
-        to: email,
-        subject: 'Welcome to Portal360',
-        template: 'welcome',
-        payload: { email, clientName },
-      });
+      await this.emailQueue.add('welcome', welcomePayload);
+    } else {
+      await this.emailService.sendTemplateEmail(welcomePayload);
     }
     return {
       user: this.toPublicUser(user),
@@ -253,13 +300,16 @@ export class AuthService {
     const key = `${REDIS_KEY_PW_RESET}:${tokenHash}`;
     await this.redis.setex(key, RESET_TTL_SECONDS, user.id);
 
+    const forgotPayload = {
+      to: email,
+      subject: 'Reset your Portal360 password',
+      template: 'forgot_password' as const,
+      payload: { token: rawToken, expiresInMinutes: RESET_TTL_SECONDS / 60 },
+    };
     if (this.emailQueue) {
-      await this.emailQueue.add('forgot_password', {
-        to: email,
-        subject: 'Reset your Portal360 password',
-        template: 'forgot_password',
-        payload: { token: rawToken, expiresInMinutes: RESET_TTL_SECONDS / 60 },
-      });
+      await this.emailQueue.add('forgot_password', forgotPayload);
+    } else {
+      await this.emailService.sendTemplateEmail(forgotPayload);
     }
     return { requested: true };
   }
@@ -352,13 +402,16 @@ export class AuthService {
     const attemptsKey = `${REDIS_KEY_OTP_ATTEMPTS}:${email}`;
     await this.redis.setex(otpKey, OTP_TTL_SECONDS, codeHash);
     await this.redis.setex(attemptsKey, OTP_TTL_SECONDS, '0');
+    const otpPayload = {
+      to: email,
+      subject: 'Your Portal360 login code',
+      template: 'auth_otp' as const,
+      payload: { code, expiresInMinutes: OTP_TTL_SECONDS / 60 },
+    };
     if (this.emailQueue) {
-      await this.emailQueue.add('auth_otp', {
-        to: email,
-        subject: 'Your Portal360 login code',
-        template: 'auth_otp',
-        payload: { code, expiresInMinutes: OTP_TTL_SECONDS / 60 },
-      });
+      await this.emailQueue.add('auth_otp', otpPayload);
+    } else {
+      await this.emailService.sendTemplateEmail(otpPayload);
     }
     return { sent: true };
   }
@@ -414,17 +467,24 @@ export class AuthService {
     const attemptsKey = `${REDIS_SIGNUP_OTP_ATTEMPTS}:${email}`;
     await this.redis.setex(otpKey, OTP_TTL_SECONDS, codeHash);
     await this.redis.setex(attemptsKey, OTP_TTL_SECONDS, '0');
+    const otpPayload = {
+      to: email,
+      subject: 'Your Portal360 verification code',
+      template: 'auth_otp' as const,
+      payload: { code, expiresInMinutes: OTP_TTL_SECONDS / 60 },
+    };
     if (this.emailQueue) {
-      await this.emailQueue.add('auth_otp', {
-        to: email,
-        subject: 'Your Portal360 verification code',
-        template: 'auth_otp',
-        payload: { code, expiresInMinutes: OTP_TTL_SECONDS / 60 },
-      });
+      await this.emailQueue.add('auth_otp', otpPayload);
     } else {
-      this.logger.warn('Email queue unavailable; signup OTP not emailed');
+      await this.emailService.sendTemplateEmail(otpPayload);
+      this.logger.log(
+        'Signup OTP email queued via EmailService (Bull email queue not configured)',
+      );
     }
-    return { sent: true };
+    return {
+      sent: true,
+      emailDeliveryConfigured: this.emailService.isDeliveryConfigured(),
+    };
   }
 
   /** Verify signup OTP and mark email verified in Redis (required before register when enforced). */
@@ -481,6 +541,10 @@ export class AuthService {
           role: UserRole.CLIENT,
           memberKind: invite.memberKind,
           clientId: invite.clientId,
+          firstName: dto.firstName?.trim() || undefined,
+          lastName: dto.lastName?.trim() || undefined,
+          fullName: fullNameFromParts(dto.firstName, dto.lastName),
+          country: dto.registeredCountry?.trim() || undefined,
         },
       });
       await tx.teamInvite.delete({ where: { id: invite.id } });
@@ -632,12 +696,10 @@ export class AuthService {
       );
     }
     const generatedPassword = randomBytes(24).toString('hex');
-    return this.register({
-      email,
-      password: generatedPassword,
-      clientName: dto.clientName,
-      planId: dto.planId,
-    });
+    return this.register(
+      { email, password: generatedPassword, clientName: dto.clientName, planId: dto.planId },
+      { skipEmailVerification: true },
+    );
   }
 
   async enableTwoFactor(userId: string) {

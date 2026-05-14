@@ -5,6 +5,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import {
   Prisma,
   StoredAssetResourceType,
@@ -23,6 +24,7 @@ export class ClientService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly storage: StorageService,
+    private readonly config: ConfigService,
   ) {}
 
   async getMe(user: AuthenticatedUser) {
@@ -59,7 +61,7 @@ export class ClientService {
         where: { id: client.id },
         data: { logo },
       });
-      return this.prisma.client.findUniqueOrThrow({
+      const refreshed = await this.prisma.client.findUniqueOrThrow({
         where: { id: client.id },
         include: {
           owner: {
@@ -75,8 +77,9 @@ export class ClientService {
           subscription: { include: { plan: { include: { features: true } } } },
         },
       });
+      return this.withRequiresStripeCheckout(refreshed);
     }
-    return client;
+    return this.withRequiresStripeCheckout(client);
   }
 
   async create(user: AuthenticatedUser, dto: CreateClientDto) {
@@ -147,7 +150,7 @@ export class ClientService {
       });
     });
 
-    return client;
+    return this.withRequiresStripeCheckout(client);
   }
 
   async updateCompany(actor: AuthenticatedUser, dto: UpdateClientDto) {
@@ -199,8 +202,30 @@ export class ClientService {
     if (dto.website !== undefined) {
       data.website = dto.website.trim() || null;
     }
+    if (dto.registeredAddressLine1 !== undefined) {
+      data.registeredAddressLine1 =
+        dto.registeredAddressLine1.trim() || null;
+    }
+    if (dto.registeredCity !== undefined) {
+      data.registeredCity = dto.registeredCity.trim() || null;
+    }
+    if (dto.registeredState !== undefined) {
+      data.registeredState = dto.registeredState.trim() || null;
+    }
+    if (dto.registeredPostcode !== undefined) {
+      data.registeredPostcode = dto.registeredPostcode.trim() || null;
+    }
+    if (dto.registeredCountry !== undefined) {
+      data.registeredCountry = dto.registeredCountry.trim() || null;
+    }
+    if (dto.companyPhone !== undefined) {
+      data.companyPhone = dto.companyPhone.trim() || null;
+    }
+    if (dto.tradingName !== undefined) {
+      data.tradingName = dto.tradingName.trim() || null;
+    }
 
-    const updated = await this.prisma.client.update({
+    let updated = await this.prisma.client.update({
       where: { id: existing.id },
       data,
       include: {
@@ -215,6 +240,30 @@ export class ClientService {
         subscription: { include: { plan: { include: { features: true } } } },
       },
     });
+
+    const addrOk =
+      Boolean(updated.registeredAddressLine1?.trim()) &&
+      Boolean(updated.registeredCity?.trim()) &&
+      Boolean(updated.registeredState?.trim()) &&
+      Boolean(updated.registeredPostcode?.trim()) &&
+      Boolean(updated.registeredCountry?.trim());
+    if (addrOk && !updated.onboardingCompletedAt) {
+      updated = await this.prisma.client.update({
+        where: { id: existing.id },
+        data: { onboardingCompletedAt: new Date() },
+        include: {
+          owner: {
+            select: {
+              id: true,
+              email: true,
+              fullName: true,
+              role: true,
+            },
+          },
+          subscription: { include: { plan: { include: { features: true } } } },
+        },
+      });
+    }
     if (
       dto.logo !== undefined &&
       existing.logo &&
@@ -222,7 +271,7 @@ export class ClientService {
     ) {
       await this.storage.deactivateAssetByUrl(existing.logo);
     }
-    return updated;
+    return this.withRequiresStripeCheckout(updated);
   }
 
   async uploadLogo(actor: AuthenticatedUser, file: Express.Multer.File) {
@@ -260,5 +309,29 @@ export class ClientService {
     });
     await this.storage.deactivateAssetByUrl(existing.logo);
     return this.getMe(actor);
+  }
+
+  private withRequiresStripeCheckout<
+    T extends {
+      subscription?: {
+        stripeSubscriptionId?: string | null;
+        plan?: { priceCents?: number } | null;
+      } | null;
+    },
+  >(client: T): T & { requiresStripeCheckout: boolean } {
+    const stripeSecret = (this.config.get<string>('stripe.secretKey') ?? '').trim();
+    const stripeConfigured = Boolean(
+      stripeSecret && stripeSecret.startsWith('sk_'),
+    );
+    const sub = client.subscription;
+    const priceCents = sub?.plan?.priceCents ?? 0;
+    const stripeSubId = sub?.stripeSubscriptionId;
+    const requiresStripeCheckout =
+      stripeConfigured &&
+      Boolean(sub) &&
+      priceCents > 0 &&
+      !(typeof stripeSubId === 'string' && stripeSubId.trim().length > 0);
+
+    return { ...client, requiresStripeCheckout };
   }
 }

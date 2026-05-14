@@ -59,6 +59,11 @@ export class EmailService {
     }
   }
 
+  /** True when `SENDGRID_API_KEY` is set — OTP and transactional mail can be sent. */
+  isDeliveryConfigured(): boolean {
+    return this.isConfigured;
+  }
+
   async sendWelcomeEmail(email: string, name: string): Promise<void> {
     const inner = `
       <p style="margin:0 0 16px;font-size:16px;line-height:1.5;color:#0f172a;">Hi ${this.escapeHtml(name)},</p>

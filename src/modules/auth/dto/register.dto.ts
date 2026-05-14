@@ -53,4 +53,76 @@ export class RegisterDto {
   @MinLength(10)
   @MaxLength(40)
   planId?: string;
+
+  // --- Optional owner + company profile (stored on User / Client at signup) ---
+
+  @ApiPropertyOptional({ example: 'Jane' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  firstName?: string;
+
+  @ApiPropertyOptional({ example: 'Doe' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  lastName?: string;
+
+  @ApiPropertyOptional({ example: '123 Main St' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  registeredAddressLine1?: string;
+
+  @ApiPropertyOptional({ example: 'Sydney' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  registeredCity?: string;
+
+  @ApiPropertyOptional({ example: 'NSW' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  registeredState?: string;
+
+  @ApiPropertyOptional({ example: '2000' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(32)
+  registeredPostcode?: string;
+
+  @ApiPropertyOptional({ example: 'Australia' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  registeredCountry?: string;
+
+  @ApiPropertyOptional({ example: '+61 2 0000 0000' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  companyPhone?: string;
+
+  @ApiPropertyOptional({
+    description: 'Trading or workspace display name',
+    example: 'Acme Advisory',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  tradingName?: string;
+
+  @ApiPropertyOptional({ example: 'Accounting' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  industry?: string;
+
+  @ApiPropertyOptional({ example: '2-10' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  companySize?: string;
+
 }

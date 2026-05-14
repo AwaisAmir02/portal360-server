@@ -28,9 +28,12 @@ export default () => {
         process.env.ENABLE_GOOGLE_AUTH !== 'false' &&
         process.env.ENABLE_GOOGLE_AUTH !== '0',
       resetPasswordBaseUrl: process.env.RESET_PASSWORD_BASE_URL ?? '',
-      /** When true, POST /auth/register (without invite) requires prior POST /auth/signup/verify-otp. */
-      requireSignupEmailVerification:
-        process.env.REQUIRE_SIGNUP_EMAIL_VERIFICATION === 'true',
+      /** When false, POST /auth/register (without invite) skips prior signup OTP. Default is true (secure); set REQUIRE_SIGNUP_EMAIL_VERIFICATION=false for local dev only. */
+      requireSignupEmailVerification: (() => {
+        const v = process.env.REQUIRE_SIGNUP_EMAIL_VERIFICATION?.trim().toLowerCase();
+        if (v === 'false' || v === '0' || v === 'no' || v === 'off') return false;
+        return true;
+      })(),
       /** Public URL for invite links in emails (e.g. https://app.example.com). */
       appPublicUrl: (process.env.APP_PUBLIC_URL ?? process.env.NEXT_PUBLIC_APP_URL ?? '').replace(
         /\/+$/,
