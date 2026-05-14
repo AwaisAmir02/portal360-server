@@ -94,7 +94,8 @@ export class EmailAccountsService {
           accessTokenEnc: connection.accessTokenEnc,
           refreshTokenEnc: connection.refreshTokenEnc,
           tokenExpiresAt: connection.tokenExpiresAt,
-          status: EmailAccountStatus.ACTIVE,
+          // Do NOT touch status here — if the user manually disconnected the
+          // account we must respect that. ACTIVE is only set on first create.
           lastSyncError: null,
         },
       });
