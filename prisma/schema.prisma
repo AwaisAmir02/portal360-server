@@ -257,6 +257,17 @@ model Client {
   companySize               String?
   logo                      String?
   website                   String?
+  /// Primary street / building line (registered office or trading address).
+  registeredAddressLine1    String?
+  registeredCity            String?
+  registeredState           String?
+  registeredPostcode        String?
+  registeredCountry         String?
+  /// Main company phone (distinct from owner user.phone when needed).
+  companyPhone              String?
+  /// Trading / workspace display name when different from legal `name`.
+  tradingName               String?
+  onboardingCompletedAt     DateTime?
   stripeCustomerId          String?
   ownerId                   String                       @unique
   owner                     User                         @relation("ClientOwner", fields: [ownerId], references: [id], onDelete: Cascade)

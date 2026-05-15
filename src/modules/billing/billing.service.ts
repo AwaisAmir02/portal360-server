@@ -165,6 +165,21 @@ export class BillingService {
     return this.stripeBilling.createCheckoutSession(actor.clientId, dto);
   }
 
+  async syncCheckoutSession(
+    actor: AuthenticatedUser,
+    dto: { sessionId: string },
+  ) {
+    if (actor.role !== UserRole.USER || !actor.clientId) {
+      throw new ForbiddenException(
+        'Only client owner can sync checkout session',
+      );
+    }
+    return this.stripeBilling.syncCheckoutSessionForClient(
+      actor.clientId,
+      dto.sessionId.trim(),
+    );
+  }
+
   async stripeWebhook(event: {
     rawBody?: Buffer;
     signature?: string;

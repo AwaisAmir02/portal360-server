@@ -23,6 +23,7 @@ import { BillingService } from './billing.service';
 import { PlanLimitsService } from './plan-limits.service';
 import { AddAddonDto } from './dto/add-addon.dto';
 import { CreateCheckoutSessionDto } from './dto/create-checkout-session.dto';
+import { SyncCheckoutSessionDto } from './dto/sync-checkout-session.dto';
 import { RemoveAddonDto } from './dto/remove-addon.dto';
 import { SelectPlanDto } from './dto/select-plan.dto';
 import type { Request } from 'express';
@@ -136,6 +137,20 @@ export class BillingController {
     @Body() dto: CreateCheckoutSessionDto,
   ) {
     return this.billingService.createCheckoutSession(user, dto);
+  }
+
+  @Post('stripe/sync-checkout-session')
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.USER)
+  @ApiOperation({
+    summary:
+      'Confirm Checkout after redirect (when webhook is delayed); activates subscription',
+  })
+  syncCheckout(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: SyncCheckoutSessionDto,
+  ) {
+    return this.billingService.syncCheckoutSession(user, dto);
   }
 
   @Public()

@@ -38,6 +38,7 @@ import { UpdateCrmV2ContactDto } from './dto/update-crm-v2-contact.dto';
 import type { UpdateCrmClientRecordDto } from './dto/update-crm-client-record.dto';
 import { UpdateCrmV2EntityDto } from './dto/update-crm-v2-entity.dto';
 import { mapJsonToXeroInvoiceMapped } from '../integrations/mapping/xero/xero-invoice.mapper';
+import { parseAbrSearchByAbnXml } from './abr-search-xml.util';
 
 function resolvePortalPublicAssetUrl(
   pathOrUrl: string | null | undefined,
@@ -2273,14 +2274,59 @@ export class CrmV2Service {
       throw new BadRequestException('ABN checksum is invalid');
     }
 
-    const guid = process.env.ABR_GUID?.trim();
-    if (guid) {
-      const url = new URL('https://abr.business.gov.au/json/AbnDetails.aspx');
-      url.searchParams.set('abn', cleanAbn);
-      url.searchParams.set('guid', guid);
+    /** Official ABR identifier (same value as SOAP `authenticationGuid`). Prefer this name in `.env`. */
+    const authGuid =
+      process.env.ABR_AUTHENTICATION_GUID?.trim() ||
+      process.env.ABR_GUID?.trim();
+
+    if (authGuid) {
+      const xmlUrl = new URL(
+        'https://abr.business.gov.au/abrxmlsearch/AbrXmlSearch.asmx/ABRSearchByABN',
+      );
+      xmlUrl.searchParams.set('searchString', cleanAbn);
+      xmlUrl.searchParams.set('includeHistoricalDetails', 'y');
+      xmlUrl.searchParams.set('authenticationGuid', authGuid);
+
       try {
-        const response = await fetch(url, {
+        const xmlResponse = await fetch(xmlUrl.toString(), {
+          headers: { Accept: 'application/xml,text/xml,*/*' },
+          signal: AbortSignal.timeout(20_000),
+        });
+        if (xmlResponse.ok) {
+          const xmlText = await xmlResponse.text();
+          const parsed = parseAbrSearchByAbnXml(xmlText);
+          if (parsed) {
+            return {
+              abn: parsed.abn,
+              entityName: parsed.entityName,
+              tradingName: parsed.tradingName,
+              entityType: parsed.entityType,
+              entityStatusCode: parsed.entityStatusCode,
+              entityTypeCode: parsed.entityTypeCode,
+              entityTypeDescription: parsed.entityTypeDescription,
+              gstRegistered: parsed.gstRegistered,
+              acn: parsed.acn,
+              state: parsed.state ?? '',
+              postcode: parsed.postcode ?? '',
+              country: 'Australia',
+              physicalAddresses: parsed.physicalAddresses,
+              source: parsed.source,
+            };
+          }
+        }
+      } catch (e) {
+        this.logger.warn(
+          `ABR XML lookup failed for ${cleanAbn}: ${e instanceof Error ? e.message : String(e)}`,
+        );
+      }
+
+      const jsonUrl = new URL('https://abr.business.gov.au/json/AbnDetails.aspx');
+      jsonUrl.searchParams.set('abn', cleanAbn);
+      jsonUrl.searchParams.set('guid', authGuid);
+      try {
+        const response = await fetch(jsonUrl, {
           headers: { Accept: 'application/json,text/javascript,*/*' },
+          signal: AbortSignal.timeout(20_000),
         });
         if (response.ok) {
           const text = await response.text();
@@ -2293,6 +2339,11 @@ export class CrmV2Service {
             String(payload.MainName ?? '').trim();
           if (entityName) {
             const entityTypeName = String(payload.EntityTypeName ?? '').toLowerCase();
+            const acnRaw = String(
+              payload.Acn ?? payload.ACN ?? payload.AustralianCompanyNumber ?? '',
+            ).replace(/\D/g, '');
+            const acn =
+              acnRaw.length >= 9 ? acnRaw.slice(-9) : acnRaw || undefined;
             return {
               abn: cleanAbn,
               entityName,
@@ -2302,20 +2353,23 @@ export class CrmV2Service {
                   ? 'Company'
                   : entityTypeName.includes('partnership')
                     ? 'Partnership'
-                    : entityTypeName.includes('individual') || entityTypeName.includes('sole')
+                    : entityTypeName.includes('individual') ||
+                        entityTypeName.includes('sole')
                       ? 'SoleTrader'
                       : 'Company',
               status: String(payload.EntityStatusCode ?? payload.AbnStatus ?? 'Active') || 'Active',
               gstRegistered: Boolean(payload.Gst),
               state: String(payload.AddressState ?? ''),
               postcode: String(payload.AddressPostcode ?? ''),
-              source: 'ABR',
+              country: 'Australia',
+              acn,
+              source: 'ABR_JSON',
             };
           }
         }
       } catch (e) {
         this.logger.warn(
-          `ABR lookup failed for ${cleanAbn}: ${e instanceof Error ? e.message : String(e)}`,
+          `ABR JSON lookup failed for ${cleanAbn}: ${e instanceof Error ? e.message : String(e)}`,
         );
       }
     }
@@ -2323,13 +2377,15 @@ export class CrmV2Service {
     return {
       abn: cleanAbn,
       entityName: '',
-      entityType: 'Company',
+      entityType: 'Company' as const,
       status: 'Valid ABN',
       gstRegistered: false,
       state: '',
       postcode: '',
+      country: 'Australia',
       source: 'local-validation',
-      message: 'ABN is valid. Configure ABR_GUID to auto-fill official registry details.',
+      message:
+        'ABN is valid. Set ABR_AUTHENTICATION_GUID (or legacy ABR_GUID) in the backend environment to auto-fill from the Australian Business Register.',
     };
   }
 
