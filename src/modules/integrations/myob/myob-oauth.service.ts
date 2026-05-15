@@ -46,7 +46,7 @@ export class MyobOAuthService {
       redirect_uri: redirectUri,
       scope: scopes,
       state,
-      prompt: 'consent',
+      prompt: 'login consent',
     });
     return `${MYOB_AUTH}?${params.toString().replace(/\+/g, '%20')}`;
   }

@@ -94,4 +94,8 @@ export class XeroRepository {
   findSyncedRecordsAll(clientId: string, resourceType: string) {
     return this.integrations.findSyncedRecordsAll(clientId, 'XERO', resourceType);
   }
+
+  updateLastSync(clientId: string) {
+    return this.integrations.updateManyLastSync(clientId, 'XERO', { lastSyncAt: new Date() });
+  }
 }

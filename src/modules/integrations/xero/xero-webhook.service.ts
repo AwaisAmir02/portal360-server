@@ -1,10 +1,15 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../../../prisma/prisma.service';
+import { RedisService } from '../../../redis/redis.service';
 import { XeroRepository } from './xero.repository';
 import { XeroOAuthService } from './xero-oauth.service';
 import { XeroLoggerService } from './xero-logger.service';
 import { IntegrationTokenService } from '../integration-token.service';
 import { IntegrationSyncLogService } from '../integration-sync-log.service';
+
+// TTL for webhook event deduplication keys (24 hours).
+// Xero may redeliver events for up to several hours after a timeout.
+const WEBHOOK_DEDUP_TTL_SEC = 86_400;
 
 export interface XeroWebhookEvent {
   resourceUrl: string;
@@ -32,6 +37,7 @@ export class XeroWebhookService {
 
   constructor(
     private readonly prisma: PrismaService,
+    private readonly redis: RedisService,
     private readonly xeroRepo: XeroRepository,
     private readonly xeroOAuth: XeroOAuthService,
     private readonly tokens: IntegrationTokenService,
@@ -45,6 +51,23 @@ export class XeroWebhookService {
     for (const event of events) {
       try {
         if (!SUPPORTED_CATEGORIES.has(event.eventCategory)) continue;
+
+        // Deduplicate redelivered events using a short-lived Redis key per eventId.
+        // setNxEx returns false when the key already exists, meaning we already
+        // processed this delivery — skip it to prevent double-writes.
+        if (event.eventId) {
+          const dedupKey = `xero:webhook:dedup:${event.tenantId}:${event.eventId}`;
+          const isNew = await this.redis.setNxEx(dedupKey, WEBHOOK_DEDUP_TTL_SEC, '1');
+          if (!isNew) {
+            this.logger.debug({
+              msg: 'xero_webhook_duplicate_skipped',
+              eventId: event.eventId,
+              eventCategory: event.eventCategory,
+            });
+            continue;
+          }
+        }
+
         if (event.eventType === 'DELETE') {
           await this.handleDeleteEvent(event);
         } else {
