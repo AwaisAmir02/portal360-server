@@ -93,7 +93,7 @@ export class AuthController {
   @ApiOperation({
     summary: 'Register',
     description:
-      'Creates a **USER** (tenant owner), **Client**, and **Subscription** for the selected `planId` in one atomic transaction. Paid plans start as **TRIALING**; free (`priceCents` 0) as **ACTIVE**. Or completes signup as **CLIENT** when `inviteToken` is provided.',
+      'Creates a **USER** (tenant owner), **Client**, and **Subscription** for the selected `planId` in one atomic transaction. Paid plans start as **TRIALING** until Stripe Checkout completes; free (`priceCents` 0) as **ACTIVE**. When Stripe is configured, the owner must finish Checkout (card on Stripe) before other APIs unlock. Or completes signup as **CLIENT** when `inviteToken` is provided.',
   })
   @ApiBody({ type: RegisterDto })
   @ApiResponse({
@@ -228,6 +228,17 @@ export class AuthController {
   })
   verifyOtp(@Body() dto: VerifyOtpDto) {
     return this.authService.verifyOtp(dto);
+  }
+
+  @Public()
+  @Get('signup/config')
+  @ApiOperation({
+    summary: 'Signup public config',
+    description:
+      'Returns flags for the signup UI. `requireEmailVerification` mirrors REQUIRE_SIGNUP_EMAIL_VERIFICATION on the server — keep NEXT_PUBLIC_REQUIRE_SIGNUP_EMAIL_VERIFICATION in sync or rely on this endpoint.',
+  })
+  signupPublicConfig() {
+    return this.authService.getSignupPublicConfig();
   }
 
   @Public()

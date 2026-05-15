@@ -45,4 +45,46 @@ export class UpdateClientDto {
   @IsUrl({ require_protocol: true })
   @MaxLength(2048)
   website?: string;
+
+  @ApiPropertyOptional({ example: '123 George St' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  registeredAddressLine1?: string;
+
+  @ApiPropertyOptional({ example: 'Sydney' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  registeredCity?: string;
+
+  @ApiPropertyOptional({ example: 'NSW' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  registeredState?: string;
+
+  @ApiPropertyOptional({ example: '2000' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(32)
+  registeredPostcode?: string;
+
+  @ApiPropertyOptional({ example: 'Australia' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  registeredCountry?: string;
+
+  @ApiPropertyOptional({ example: '+61 2 0000 0000' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  companyPhone?: string;
+
+  @ApiPropertyOptional({ description: 'Trading / workspace display name' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  tradingName?: string;
 }

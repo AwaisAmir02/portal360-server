@@ -121,6 +121,19 @@ class EnvironmentVariables {
   @IsString()
   STRIPE_MODE?: string;
 
+  /**
+   * Australian Business Register (ABR) web services authentication GUID.
+   * Used for ABN lookup (ABRSearchByABN HTTP GET + JSON fallback). Same value as ABR_GUID.
+   */
+  @IsOptional()
+  @IsString()
+  ABR_AUTHENTICATION_GUID?: string;
+
+  /** @deprecated Use ABR_AUTHENTICATION_GUID — kept for backward compatibility. */
+  @IsOptional()
+  @IsString()
+  ABR_GUID?: string;
+
   /** 64 hex chars — encrypts Xero/MYOB/QBO tokens in DB */
   @IsOptional()
   @IsString()
