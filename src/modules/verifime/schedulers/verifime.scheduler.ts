@@ -202,42 +202,52 @@ export class VerifimeScheduler {
       verificationItems.push({ type: p.type, label: p.label, price, quantity: 1 });
     }
 
-    if (totalAmount === 0) {
-      this.logger.warn(`Auto-trigger skipped for schedule ${schedule.id}: total is zero`);
-      return;
-    }
-
-    const org = await this.prisma.client.findUnique({ where: { id: clientId } });
     const referenceId = this.core.buildReferenceId(clientId);
-    const idempotencyKey = `charge_${referenceId}`;
 
+    // ── PAYMENT BYPASS ─────────────────────────────────────────────────────────
+    // Stripe auto-charge is currently disabled (VERIFIME_PAYMENT_ENABLED != 'true').
+    // Skip the Stripe payment step and proceed directly to order + invite dispatch.
+    // To re-enable: set VERIFIME_PAYMENT_ENABLED=true in the environment.
     let paymentIntentId: string;
-    try {
-      const pi = await this.core.createPaymentIntent({
-        amountCents: Math.round(totalAmount * 100),
-        currency: 'aud',
-        customerId: org?.stripeCustomerId ?? null,
-        description: `VerifiMe Auto Check — ${schedule.clientName ?? schedule.clientEmail} (${referenceId})`,
-        metadata: {
-          portalReference: referenceId,
-          crmEntityId: schedule.crmEntityId,
-          organisationId: clientId,
-          type: 'verifime_order',
-          trigger: 'auto',
-        },
-        idempotencyKey,
-      });
-
-      if (pi.status !== 'succeeded') {
-        this.logger.warn(`Auto-trigger payment not immediately succeeded for schedule ${schedule.id}: ${pi.status}. Skipping.`);
+    if (!this.core.isPaymentEnabled()) {
+      paymentIntentId = 'payment_bypassed';
+      totalAmount = 0; // no charge when payment is bypassed
+    } else {
+      if (totalAmount === 0) {
+        this.logger.warn(`Auto-trigger skipped for schedule ${schedule.id}: total is zero`);
         return;
       }
 
-      paymentIntentId = pi.id;
-    } catch (err) {
-      this.logger.error(`Auto-trigger Stripe charge failed for schedule ${schedule.id}: ${err instanceof Error ? err.message : String(err)}`);
-      return;
+      const org = await this.prisma.client.findUnique({ where: { id: clientId } });
+      const idempotencyKey = `charge_${referenceId}`;
+      try {
+        const pi = await this.core.createPaymentIntent({
+          amountCents: Math.round(totalAmount * 100),
+          currency: 'aud',
+          customerId: org?.stripeCustomerId ?? null,
+          description: `VerifiMe Auto Check — ${schedule.clientName ?? schedule.clientEmail} (${referenceId})`,
+          metadata: {
+            portalReference: referenceId,
+            crmEntityId: schedule.crmEntityId,
+            organisationId: clientId,
+            type: 'verifime_order',
+            trigger: 'auto',
+          },
+          idempotencyKey,
+        });
+
+        if (pi.status !== 'succeeded') {
+          this.logger.warn(`Auto-trigger payment not immediately succeeded for schedule ${schedule.id}: ${pi.status}. Skipping.`);
+          return;
+        }
+
+        paymentIntentId = pi.id;
+      } catch (err) {
+        this.logger.error(`Auto-trigger Stripe charge failed for schedule ${schedule.id}: ${err instanceof Error ? err.message : String(err)}`);
+        return;
+      }
     }
+    // ── END PAYMENT BYPASS ─────────────────────────────────────────────────────
 
     const order = await this.prisma.verifimeOrder.create({
       data: {

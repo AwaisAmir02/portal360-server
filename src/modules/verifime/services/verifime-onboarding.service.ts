@@ -280,6 +280,19 @@ export class VerifimeOnboardingService {
       );
     }
 
+    // ── PAYMENT BYPASS ───────────────────────────────────────────────────────
+    // Stripe onboarding fee (AUD $29) is currently disabled.
+    // Auto-advance onboarding status to PAYMENT_DONE without charging.
+    // To re-enable: set VERIFIME_PAYMENT_ENABLED=true in the environment.
+    if (!this.core.isPaymentEnabled()) {
+      await this.prisma.verifimeConnection.update({
+        where: { clientId },
+        data: { onboardingStatus: VerifimeOnboardingStatus.PAYMENT_DONE },
+      });
+      return { success: true, paymentBypassed: true, status: VerifimeOnboardingStatus.PAYMENT_DONE };
+    }
+    // ── END PAYMENT BYPASS ───────────────────────────────────────────────────
+
     // Idempotency: already paid
     if (conn.onboardingPaymentStatus === VerifimeStripePaymentStatus.SUCCEEDED) {
       await this.prisma.verifimeConnection.update({
@@ -328,6 +341,14 @@ export class VerifimeOnboardingService {
   }
 
   async confirmOnboardingPayment(actor: AuthenticatedUser, paymentIntentId: string) {
+    // ── PAYMENT BYPASS ───────────────────────────────────────────────────────
+    // 3D Secure confirmation is skipped because payment is currently disabled.
+    // To re-enable: set VERIFIME_PAYMENT_ENABLED=true in the environment.
+    if (!this.core.isPaymentEnabled()) {
+      return { success: true, paymentBypassed: true, status: VerifimeOnboardingStatus.PAYMENT_DONE };
+    }
+    // ── END PAYMENT BYPASS ───────────────────────────────────────────────────
+
     const clientId = this.core.requireClientId(actor);
     const conn = await this.requireConnection(clientId);
 

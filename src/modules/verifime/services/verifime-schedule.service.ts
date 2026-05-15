@@ -17,6 +17,7 @@ import { VerifimeNotificationService } from './verifime-notification.service';
 import type { AuthenticatedUser } from '../../../common/interfaces/authenticated-user.interface';
 import type { UpsertScheduleDto, ListSchedulesQueryDto } from '../dto/schedule.dto';
 import type { RunCheckDto, ListResultsQueryDto } from '../dto/run-check.dto';
+import type { RunBulkDto } from '../dto/run-bulk.dto';
 
 const FREQ_MAP: Record<string, VerifimeFrequency> = {
   one_time: VerifimeFrequency.ONE_TIME,
@@ -151,6 +152,16 @@ export class VerifimeScheduleService {
     dto: RunCheckDto,
     triggeredBy: VerifimeTriggerSource = VerifimeTriggerSource.MANUAL,
   ) {
+    // Route multi-level scopes to dedicated handlers
+    if (dto.scope === 'all_contacts') {
+      return this.runForAllContacts(actor, crmEntityId, dto, triggeredBy);
+    }
+    if (dto.scope === 'single_contact') {
+      if (!dto.contactId) throw new BadRequestException('contactId is required when scope is "single_contact"');
+      return this.runForSingleContact(actor, crmEntityId, dto.contactId, dto, triggeredBy);
+    }
+
+    // Default path: entity-level (existing behaviour)
     const clientId = this.core.requireClientId(actor);
     const conn = await this.core.requireActiveConnection(clientId);
 
@@ -183,6 +194,28 @@ export class VerifimeScheduleService {
       totalAmount += price;
       verificationItems.push({ type: p.type, label: p.label, price, quantity: 1 });
     }
+
+    // ── PAYMENT BYPASS ─────────────────────────────────────────────────────────
+    // Stripe per-check charging is currently disabled. Skip payment and proceed
+    // directly to order creation and VerifiMe invite dispatch.
+    // To re-enable: set VERIFIME_PAYMENT_ENABLED=true in the environment.
+    if (!this.core.isPaymentEnabled()) {
+      const referenceId = this.core.buildReferenceId(clientId);
+      return this.createOrderAfterPayment({
+        clientId,
+        crmEntityId,
+        actor,
+        conn,
+        schedule,
+        verificationItems,
+        totalAmount: 0, // no charge when payment is bypassed
+        poaItems,
+        referenceId,
+        paymentIntentId: 'payment_bypassed',
+        triggeredBy,
+      });
+    }
+    // ── END PAYMENT BYPASS ─────────────────────────────────────────────────────
 
     if (totalAmount === 0) {
       throw new BadRequestException('Total amount is zero (all selected checks are POA). Cannot charge Stripe.');
@@ -245,6 +278,14 @@ export class VerifimeScheduleService {
     paymentIntentId: string,
     triggeredBy: VerifimeTriggerSource = VerifimeTriggerSource.MANUAL,
   ) {
+    // ── PAYMENT BYPASS ─────────────────────────────────────────────────────────
+    // Payment is disabled — 3D Secure confirmation flow is not applicable.
+    // This endpoint is a no-op while VERIFIME_PAYMENT_ENABLED != 'true'.
+    if (!this.core.isPaymentEnabled()) {
+      return { message: 'Payment is currently disabled. No confirmation required.', paymentBypassed: true };
+    }
+    // ── END PAYMENT BYPASS ─────────────────────────────────────────────────────
+
     const clientId = this.core.requireClientId(actor);
     const conn = await this.core.requireActiveConnection(clientId);
 
@@ -470,6 +511,284 @@ export class VerifimeScheduleService {
     if (!order) throw new BadRequestException('Order not found');
     const result = await this.prisma.verifimeCheckResult.findUnique({ where: { orderId } });
     return { order, result };
+  }
+
+  async listOrdersByClientRecord(actor: AuthenticatedUser, clientRecordId: string) {
+    const clientId = this.core.requireClientId(actor);
+    await this.core.requireActiveConnection(clientId);
+    return this.prisma.verifimeOrder.findMany({
+      where: { clientId, clientRecordId },
+      orderBy: { createdAt: 'desc' },
+    });
+  }
+
+  // ─── Multi-level run: contact scope ──────────────────────────────────────
+
+  async runForSingleContact(
+    actor: AuthenticatedUser,
+    crmEntityId: string,
+    contactId: string,
+    dto: RunCheckDto,
+    triggeredBy: VerifimeTriggerSource = VerifimeTriggerSource.MANUAL,
+    clientRecordId?: string,
+  ) {
+    const clientId = this.core.requireClientId(actor);
+    const conn = await this.core.requireActiveConnection(clientId);
+
+    const contact = await this.prisma.crmContactV2.findFirst({ where: { id: contactId, clientId } });
+    if (!contact) throw new BadRequestException('Contact not found');
+    if (!contact.email) throw new BadRequestException('Contact has no email address');
+
+    const checkTypes = await this.resolveCheckTypes(clientId, dto.checkTypes);
+    const { verificationItems } = await this.buildVerificationItems(clientId, checkTypes);
+
+    const result = await this.dispatchContactOrder({
+      clientId,
+      crmEntityId,
+      crmContactId: contact.id,
+      clientRecordId: clientRecordId ?? null,
+      actor,
+      conn,
+      email: contact.email,
+      name: `${contact.firstName} ${contact.lastName}`.trim(),
+      phone: contact.phone ?? null,
+      verificationItems,
+      triggeredBy,
+    });
+
+    return result;
+  }
+
+  async runForAllContacts(
+    actor: AuthenticatedUser,
+    crmEntityId: string,
+    dto: RunCheckDto,
+    triggeredBy: VerifimeTriggerSource = VerifimeTriggerSource.MANUAL,
+    clientRecordId?: string,
+  ) {
+    const clientId = this.core.requireClientId(actor);
+    const conn = await this.core.requireActiveConnection(clientId);
+
+    const contacts = await this.prisma.crmContactV2.findMany({
+      where: { entityId: crmEntityId, clientId },
+    });
+    if (!contacts.length) throw new BadRequestException('No contacts found under this entity');
+
+    const checkTypes = await this.resolveCheckTypes(clientId, dto.checkTypes);
+    const { verificationItems } = await this.buildVerificationItems(clientId, checkTypes);
+
+    const results: object[] = [];
+    for (const contact of contacts) {
+      if (!contact.email) {
+        results.push({ contactId: contact.id, skipped: true, reason: 'no_email' });
+        continue;
+      }
+      try {
+        const r = await this.dispatchContactOrder({
+          clientId,
+          crmEntityId,
+          crmContactId: contact.id,
+          clientRecordId: clientRecordId ?? null,
+          actor,
+          conn,
+          email: contact.email,
+          name: `${contact.firstName} ${contact.lastName}`.trim(),
+          phone: contact.phone ?? null,
+          verificationItems: [...verificationItems] as object[],
+          triggeredBy,
+        });
+        results.push({ contactId: contact.id, ...r });
+      } catch (err) {
+        results.push({ contactId: contact.id, error: err instanceof Error ? err.message : String(err) });
+      }
+    }
+
+    return { crmEntityId, totalContacts: contacts.length, results };
+  }
+
+  // ─── Bulk run: client record level ───────────────────────────────────────
+
+  async runBulk(actor: AuthenticatedUser, dto: RunBulkDto) {
+    const clientId = this.core.requireClientId(actor);
+    const conn = await this.core.requireActiveConnection(clientId);
+
+    const entityLinks = await this.prisma.crmClientRecordEntityLinkV2.findMany({
+      where: { clientId, recordId: dto.clientRecordId },
+      include: { entity: { select: { id: true, entityName: true, email: true } } },
+    });
+    if (!entityLinks.length) throw new BadRequestException('No entities found under this client record');
+
+    const checkTypes = await this.resolveCheckTypes(clientId, dto.checkTypes);
+    const { verificationItems } = await this.buildVerificationItems(clientId, checkTypes);
+
+    const allResults: object[] = [];
+
+    for (const link of entityLinks) {
+      const entity = link.entity;
+      const contacts = await this.prisma.crmContactV2.findMany({
+        where: { entityId: entity.id, clientId },
+      });
+
+      if (!contacts.length) {
+        // No contacts → fall back to entity-level if entity has an email
+        if (!entity.email) {
+          allResults.push({ entityId: entity.id, skipped: true, reason: 'no_email_and_no_contacts' });
+          continue;
+        }
+        try {
+          const r = await this.dispatchContactOrder({
+            clientId,
+            crmEntityId: entity.id,
+            crmContactId: null,
+            clientRecordId: dto.clientRecordId,
+            actor,
+            conn,
+            email: entity.email,
+            name: entity.entityName,
+            phone: null,
+            verificationItems: [...verificationItems] as object[],
+            triggeredBy: VerifimeTriggerSource.MANUAL,
+          });
+          allResults.push({ entityId: entity.id, contactId: null, ...r });
+        } catch (err) {
+          allResults.push({ entityId: entity.id, error: err instanceof Error ? err.message : String(err) });
+        }
+        continue;
+      }
+
+      for (const contact of contacts) {
+        if (!contact.email) {
+          allResults.push({ entityId: entity.id, contactId: contact.id, skipped: true, reason: 'no_email' });
+          continue;
+        }
+        try {
+          const r = await this.dispatchContactOrder({
+            clientId,
+            crmEntityId: entity.id,
+            crmContactId: contact.id,
+            clientRecordId: dto.clientRecordId,
+            actor,
+            conn,
+            email: contact.email,
+            name: `${contact.firstName} ${contact.lastName}`.trim(),
+            phone: contact.phone ?? null,
+            verificationItems: [...verificationItems] as object[],
+            triggeredBy: VerifimeTriggerSource.MANUAL,
+          });
+          allResults.push({ entityId: entity.id, contactId: contact.id, ...r });
+        } catch (err) {
+          allResults.push({ entityId: entity.id, contactId: contact.id, error: err instanceof Error ? err.message : String(err) });
+        }
+      }
+    }
+
+    return {
+      clientRecordId: dto.clientRecordId,
+      totalEntities: entityLinks.length,
+      results: allResults,
+    };
+  }
+
+  // ─── Private helpers ──────────────────────────────────────────────────────
+
+  private async resolveCheckTypes(clientId: string, dtoCheckTypes?: string[]): Promise<string[]> {
+    if (dtoCheckTypes?.length) return dtoCheckTypes;
+    const settings = await this.prisma.verifimeSettings.findUnique({ where: { clientId } });
+    return settings?.defaultChecks ?? [];
+  }
+
+  private async buildVerificationItems(
+    clientId: string,
+    checkTypes: string[],
+  ): Promise<{ verificationItems: object[]; poaItems: string[] }> {
+    if (!checkTypes.length) throw new BadRequestException('No verification checks selected');
+    const pricing = await this.core.getPricing();
+    const priceMap = new Map(pricing.map((p) => [p.type, p]));
+    const verificationItems: object[] = [];
+    const poaItems: string[] = [];
+    for (const type of checkTypes) {
+      const p = priceMap.get(type);
+      if (!p) throw new BadRequestException(`Unknown check type: ${type}`);
+      if (p.isPOA || p.price === null) { poaItems.push(type); continue; }
+      verificationItems.push({ type: p.type, label: p.label, price: Number(p.price), quantity: 1 });
+    }
+    return { verificationItems, poaItems };
+  }
+
+  private async dispatchContactOrder(params: {
+    clientId: string;
+    crmEntityId: string;
+    crmContactId: string | null;
+    clientRecordId: string | null;
+    actor: AuthenticatedUser;
+    conn: { verifimeOrgCode: string | null };
+    email: string;
+    name: string | null;
+    phone: string | null;
+    verificationItems: object[];
+    triggeredBy: VerifimeTriggerSource;
+  }) {
+    const { clientId, crmEntityId, crmContactId, clientRecordId, actor, conn, email, name, phone, verificationItems, triggeredBy } = params;
+    const orgCode = conn.verifimeOrgCode ?? this.core.getDefaultOrgCode();
+    const referenceId = this.core.buildReferenceId(clientId);
+
+    // ── PAYMENT BYPASS ───────────────────────────────────────────────────────
+    // Multi-level contact runs always bypass Stripe (payment disabled).
+    // To re-enable payment here: set VERIFIME_PAYMENT_ENABLED=true and add
+    // Stripe charge logic before order creation.
+    // ── END PAYMENT BYPASS ───────────────────────────────────────────────────
+
+    const order = await this.prisma.verifimeOrder.create({
+      data: {
+        clientId,
+        crmEntityId,
+        crmContactId: crmContactId ?? undefined,
+        clientRecordId: clientRecordId ?? undefined,
+        createdByUserId: actor.userId,
+        endClientEmail: email,
+        endClientName: name,
+        endClientPhone: phone,
+        verificationItems: verificationItems as object,
+        totalAmount: 0,
+        stripePaymentIntentId: 'payment_bypassed',
+        stripePaymentStatus: VerifimeStripePaymentStatus.SUCCEEDED,
+        verifimeReferenceId: referenceId,
+        verifimeStatus: VerifimeOrderStatus.PENDING_INVITE,
+        triggeredBy,
+      },
+    });
+
+    const checkResult = await this.prisma.verifimeCheckResult.create({
+      data: {
+        orderId: order.id,
+        clientId,
+        crmEntityId,
+        triggeredBy,
+        overallStatus: 'PROCESSING',
+      },
+    });
+
+    let inviteId: string | null = null;
+    try {
+      inviteId = await this.core.sendVerificationInvite({ orgCode, email, referenceId });
+      await this.prisma.verifimeOrder.update({
+        where: { id: order.id },
+        data: { verifimeInviteId: inviteId, verifimeStatus: VerifimeOrderStatus.INVITE_SENT, inviteSentAt: new Date() },
+      });
+    } catch (err) {
+      this.logger.warn(`Contact invite failed for order ${order.id}: ${err instanceof Error ? err.message : String(err)}`);
+      await this.prisma.verifimeOrder.update({
+        where: { id: order.id },
+        data: { verifimeStatus: VerifimeOrderStatus.FAILED },
+      });
+    }
+
+    await this.prisma.verifimeConnection.update({
+      where: { clientId },
+      data: { totalOrders: { increment: 1 } },
+    });
+
+    return { orderId: order.id, checkResultId: checkResult.id, referenceId, inviteId, inviteSent: !!inviteId };
   }
 
   // ─── Next due date ────────────────────────────────────────────────────────

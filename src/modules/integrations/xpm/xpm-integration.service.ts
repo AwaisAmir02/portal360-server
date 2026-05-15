@@ -25,7 +25,7 @@ export class XpmIntegrationService {
     private readonly repo: XpmRepository,
     private readonly sync: XpmSyncService,
     private readonly oAuthState: IntegrationOAuthStateService,
-  ) {}
+  ) { }
 
   private requireOwner(actor: AuthenticatedUser): string {
     if (!actor.clientId) throw new ForbiddenException('Client owner context required');
@@ -51,6 +51,7 @@ export class XpmIntegrationService {
       clientId,
       userId: actor.userId,
       provider: 'XPM',
+      codeVerifier,
     });
     const url = this.oAuth.buildAuthorizeUrl(state, codeChallenge);
 
@@ -58,7 +59,7 @@ export class XpmIntegrationService {
     // If no connection exists yet, caller must pass codeVerifier back via completeOAuth.
     await this.repo
       .patchMetadata(clientId, { pkceVerifier: codeVerifier })
-      .catch(() => {});
+      .catch(() => { });
 
     return { url, state, codeVerifier };
   }
@@ -74,8 +75,10 @@ export class XpmIntegrationService {
     }
     const { clientId, userId } = payload;
 
-    // Resolve PKCE verifier: from parameter → connection metadata
     let verifier = codeVerifier ?? '';
+    if (!verifier) {
+      verifier = payload.codeVerifier ?? '';
+    }
     if (!verifier) {
       const existingConn = await this.repo.findConnection(clientId);
       const meta = existingConn?.metadata as Record<string, unknown> | null;

@@ -13,6 +13,12 @@ export class VerifimeService {
   private readonly apiUrl: string;
   private readonly defaultOrgCode: string;
 
+  // ── PAYMENT FEATURE FLAG ─────────────────────────────────────────────────────
+  // Set VERIFIME_PAYMENT_ENABLED=true in the environment to re-enable Stripe
+  // charging for onboarding fees and per-check payments. When false (default),
+  // all payment steps are bypassed while verification flow remains fully active.
+  private readonly paymentEnabled: boolean;
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly config: ConfigService,
@@ -26,6 +32,11 @@ export class VerifimeService {
     this.apiUrl =
       process.env.VERIFIME_API_URL ?? 'https://api.stage.verifime.com';
     this.defaultOrgCode = process.env.VERIFIME_ORG_CODE ?? '';
+    this.paymentEnabled = process.env.VERIFIME_PAYMENT_ENABLED === 'true';
+  }
+
+  isPaymentEnabled(): boolean {
+    return this.paymentEnabled;
   }
 
   // ─── Pricing ─────────────────────────────────────────────────────────────

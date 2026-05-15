@@ -2569,6 +2569,10 @@ model VerifimeOrder {
   clientId              String
   client                Client                      @relation(fields: [clientId], references: [id], onDelete: Cascade)
   crmEntityId           String
+  /// Contact this order is for (null = entity-level verification)
+  crmContactId          String?
+  /// Client record group ID — set when order is created via a bulk run
+  clientRecordId        String?
   createdByUserId       String
   createdBy             User                        @relation("VerifimeOrderCreator", fields: [createdByUserId], references: [id], onDelete: Restrict)
   endClientEmail        String
@@ -2597,6 +2601,8 @@ model VerifimeOrder {
 
   @@index([clientId, verifimeStatus])
   @@index([clientId, crmEntityId])
+  @@index([clientId, crmContactId])
+  @@index([clientId, clientRecordId])
   @@index([verifimeReferenceId])
   @@index([createdByUserId])
 }
@@ -2709,6 +2715,8 @@ model VerifimeClientSchedule {
   clientId                  String
   client                    Client               @relation(fields: [clientId], references: [id], onDelete: Cascade)
   crmEntityId               String
+  /// Client record group this schedule belongs to (set during bulk runs)
+  clientRecordId            String?
   createdByUserId           String
   createdBy                 User                 @relation("VerifimeScheduleCreator", fields: [createdByUserId], references: [id], onDelete: Restrict)
   clientEmail               String
@@ -2730,6 +2738,7 @@ model VerifimeClientSchedule {
   @@unique([clientId, crmEntityId])
   @@index([nextDueDate, status])
   @@index([clientId])
+  @@index([clientId, clientRecordId])
 }
 
 model VerifimeCheckResult {
