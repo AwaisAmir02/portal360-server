@@ -19,6 +19,7 @@ import { VerifimeService } from '../services/verifime.service';
 import { VerifimeScheduleService } from '../services/verifime-schedule.service';
 import { CalculatePriceDto } from '../dto/calculate-price.dto';
 import { RunCheckDto, ListResultsQueryDto } from '../dto/run-check.dto';
+import { RunBulkDto } from '../dto/run-bulk.dto';
 
 @ApiTags('VerifiMe')
 @ApiBearerAuth('access-token')
@@ -100,6 +101,28 @@ export class VerifimeController {
     // Returns AI-suggested verifications without saving
     const clientId = this.core.requireClientId(actor);
     return { clientId, crmEntityId: body.crmEntityId, file: file?.originalname ?? null };
+  }
+
+  @Post('run-bulk')
+  @ApiOperation({
+    summary:
+      'Bulk run — verify all entities + contacts under a client record group. ' +
+      'Creates one order and invite per contact.',
+  })
+  runBulk(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Body() dto: RunBulkDto,
+  ) {
+    return this.schedule.runBulk(actor, dto);
+  }
+
+  @Get('orders/record/:clientRecordId')
+  @ApiOperation({ summary: 'List all orders created under a client record group (bulk run history)' })
+  listOrdersByClientRecord(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('clientRecordId') clientRecordId: string,
+  ) {
+    return this.schedule.listOrdersByClientRecord(actor, clientRecordId);
   }
 
   @Post('force-verify/:inviteId')

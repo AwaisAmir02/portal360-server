@@ -56,6 +56,7 @@ export class XpmOAuthService {
       state,
       code_challenge: codeChallenge,
       code_challenge_method: 'S256',
+      prompt: 'login',
     });
     return `${XERO_AUTH_URL}?${params.toString()}`;
   }

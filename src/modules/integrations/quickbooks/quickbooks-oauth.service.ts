@@ -44,7 +44,9 @@ export class QuickbooksOAuthService {
           'offline_access',
         ].join(' ');
 
-    return client.authorizeUri({ scope, state });
+    const url = client.authorizeUri({ scope, state });
+    // Intuit supports prompt=login to force account selection on every connect attempt
+    return `${url}&prompt=login`;
   }
 
   // ─── Exchange authorization code for tokens ───────────────────────────────────

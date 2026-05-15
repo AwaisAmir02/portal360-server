@@ -10,6 +10,7 @@ import { InjectQueue } from '@nestjs/bullmq';
 import { IntegrationProvider } from '@prisma/client';
 import { Queue } from 'bullmq';
 import { randomUUID } from 'crypto';
+import { PrismaService } from '../../../prisma/prisma.service';
 import { encryptIntegrationSecret, decryptIntegrationSecret } from '../../../common/crypto/integration-token.crypto';
 import type { AuthenticatedUser } from '../../../common/interfaces/authenticated-user.interface';
 import { QUEUE_INTEGRATION_SYNC } from '../../../queue/queue.constants';
@@ -38,6 +39,7 @@ export class XeroIntegrationService {
     private readonly xeroRepo: XeroRepository,
     private readonly companyRepo: XeroCompanyRepository,
     private readonly xeroLogger: XeroLoggerService,
+    private readonly prisma: PrismaService,
     @Optional()
     @InjectQueue(QUEUE_INTEGRATION_SYNC)
     private readonly syncQueue?: Queue<IntegrationSyncJobData>,
@@ -99,15 +101,15 @@ export class XeroIntegrationService {
     }
     const encryptionKey = this.getEncryptionKey();
 
-    // Resolve verifier: from parameter, or from state payload, or from existing connection metadata
-    let verifier = codeVerifier ?? (payload as any).codeVerifier ?? '';
+    // Resolve verifier from the explicit param first, then from the Redis state payload.
+    // The state payload always contains codeVerifier (set in buildAuthorizeResponse).
+    // If both are absent the OAuth session has expired — fail hard rather than sending
+    // an empty verifier to Xero (which would produce a cryptic 400 from the token endpoint).
+    const verifier = codeVerifier ?? (payload as any).codeVerifier ?? '';
     if (!verifier) {
-      const existingConn = await this.repo.findConnectionByClientProvider(
-        payload.clientId,
-        IntegrationProvider.XERO,
+      throw new BadRequestException(
+        'OAuth session expired — PKCE verifier not found. Please restart the Xero connection flow.',
       );
-      const meta = existingConn?.metadata as Record<string, unknown> | null;
-      verifier = (meta?.pkceVerifier as string) ?? '';
     }
 
     const tokenData = await this.xeroOAuth.exchangeCodeForTokens(code, verifier);
@@ -187,6 +189,13 @@ export class XeroIntegrationService {
       const refreshPlain = decryptIntegrationSecret(conn.refreshTokenEnc, encryptionKey);
       await this.xeroOAuth.revokeToken(refreshPlain);
     }
+
+    // Mark entity mappings as requiring re-sync so push operations recreate them
+    // on reconnect rather than trying to update stale Xero IDs.
+    await this.prisma.integrationEntityMapping.updateMany({
+      where: { clientId, provider: IntegrationProvider.XERO },
+      data: { syncStatus: 'error' },
+    });
 
     await this.repo.deleteConnections(clientId, IntegrationProvider.XERO);
     await this.companyRepo.deactivateAll(clientId);
@@ -570,7 +579,9 @@ export class XeroIntegrationService {
   private async scheduleInitialSync(clientId: string, userId: string): Promise<void> {
     try {
       if (this.syncQueue) {
-        const jobId = `XERO:${clientId}:${randomUUID()}`;
+        // Stable jobId: BullMQ will not enqueue a second job while one with the
+        // same ID is already waiting or active, preventing cron + manual overlap.
+        const jobId = `XERO:${clientId}:full`;
         await this.syncQueue.add(
           'sync_XERO',
           {

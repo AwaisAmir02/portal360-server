@@ -43,7 +43,7 @@ export class XpmController {
     private readonly push: XpmPushService,
     private readonly groups: XpmGroupsService,
     private readonly syncLogSvc: IntegrationSyncLogService,
-  ) {}
+  ) { }
 
   // ─── OAuth / Connection ───────────────────────────────────────────────────
 
@@ -380,23 +380,28 @@ export class XpmController {
 
   @ApiBearerAuth('access-token')
   @Roles(UserRole.USER)
-  @Get('groups/:type')
-  @ApiOperation({ summary: 'List cached XPM groups (Client | Staff | Job)' })
-  @ApiParam({ name: 'type', enum: ['Client', 'Staff', 'Job'] })
-  @ApiQuery({ name: 'page', required: false, type: Number })
-  @ApiQuery({ name: 'pageSize', required: false, type: Number })
-  getGroups(
+  @Get('groups')
+  async getGroups(
     @CurrentUser() actor: AuthenticatedUser,
-    @Param('type') type: string,
+    @Query('type') type: string,
     @Query('page') page = '1',
     @Query('pageSize') pageSize = '50',
   ) {
-    const validTypes = ['Client', 'Staff', 'Job'];
-    if (!validTypes.includes(type)) throw new BadRequestException('type must be Client, Staff or Job');
-    return this.repo.findSyncedPage(actor.clientId!, `${type}Groups`, +page, +pageSize);
-  }
+    const typeMap: Record<string, string> = {
+      client: 'ClientGroups',
+      staff: 'StaffGroups',
+      task: 'TaskGroups',
+      job: 'JobGroups',
+    };
 
-  // ─── Groups: Push (Portal360 → XPM) ──────────────────────────────────────────
+    const resourceType = typeMap[type?.toLowerCase()];
+    if (!resourceType) {
+      throw new BadRequestException('type must be client, staff, or task');
+    }
+
+    const result = await this.repo.findSyncedPage(actor.clientId!, resourceType, 1, 200);
+    return result.data;
+  }
 
   @ApiBearerAuth('access-token')
   @Roles(UserRole.USER)

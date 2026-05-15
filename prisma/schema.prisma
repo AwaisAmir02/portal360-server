@@ -1584,6 +1584,10 @@ model CrmEntityV2 {
   clientAlert           String?
   /// Xero Accounting API ContactID when this entity was created from a synced Xero contact (idempotent imports + invoice matching).
   xeroContactId         String?
+  /// MYOB AccountRight/Essentials Customer UID when this entity was created from a synced MYOB customer record.
+  myobCustomerId        String?
+  /// QuickBooks Online Customer Id when this entity was created from a synced QuickBooks customer record.
+  quickbooksCustomerId  String?
   engagements           EngagementService[]
   leadsConvertedHere    CrmLead[]               @relation("LeadConvertedToEntity")
   primaryForClientRecords CrmClientRecordV2[]
@@ -1596,6 +1600,8 @@ model CrmEntityV2 {
   @@index([clientId, entityName])
   @@index([clientId, parentEntityId])
   @@index([clientId, xeroContactId])
+  @@index([clientId, myobCustomerId])
+  @@index([clientId, quickbooksCustomerId])
   @@index([abn])
   @@index([acn])
 }
@@ -2572,6 +2578,10 @@ model VerifimeOrder {
   clientId              String
   client                Client                      @relation(fields: [clientId], references: [id], onDelete: Cascade)
   crmEntityId           String
+  /// Contact this order is for (null = entity-level verification)
+  crmContactId          String?
+  /// Client record group ID — set when order is created via a bulk run
+  clientRecordId        String?
   createdByUserId       String
   createdBy             User                        @relation("VerifimeOrderCreator", fields: [createdByUserId], references: [id], onDelete: Restrict)
   endClientEmail        String
@@ -2600,6 +2610,8 @@ model VerifimeOrder {
 
   @@index([clientId, verifimeStatus])
   @@index([clientId, crmEntityId])
+  @@index([clientId, crmContactId])
+  @@index([clientId, clientRecordId])
   @@index([verifimeReferenceId])
   @@index([createdByUserId])
 }
@@ -2712,6 +2724,8 @@ model VerifimeClientSchedule {
   clientId                  String
   client                    Client               @relation(fields: [clientId], references: [id], onDelete: Cascade)
   crmEntityId               String
+  /// Client record group this schedule belongs to (set during bulk runs)
+  clientRecordId            String?
   createdByUserId           String
   createdBy                 User                 @relation("VerifimeScheduleCreator", fields: [createdByUserId], references: [id], onDelete: Restrict)
   clientEmail               String
@@ -2733,6 +2747,7 @@ model VerifimeClientSchedule {
   @@unique([clientId, crmEntityId])
   @@index([nextDueDate, status])
   @@index([clientId])
+  @@index([clientId, clientRecordId])
 }
 
 model VerifimeCheckResult {

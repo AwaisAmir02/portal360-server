@@ -2,37 +2,61 @@
  * Central Xero OAuth scope resolution.
  * Set XERO_SCOPES to override entirely.
  * Set XERO_INCLUDE_PM_SCOPES=true to append Practice Manager scopes.
+ * Set XERO_INCLUDE_WRITE_SCOPES=false to strip write scopes (read-only mode).
+ *
+ * Scope justification (required for Xero Marketplace certification):
+ *
+ * openid / email / profile   — Sign In with Xero user identification
+ * offline_access             — Enables refresh tokens for long-lived connections
+ *
+ * accounting.contacts.read   — Sync: Contacts, ContactGroups (inbound)
+ * accounting.contacts        — Push: create/update Contacts in Xero (outbound)
+ *
+ * accounting.transactions.read — Sync: Invoices, BankTransactions, Payments,
+ *                                CreditNotes, Overpayments, Prepayments,
+ *                                LinkedTransactions, BatchPayments,
+ *                                ManualJournals, Quotes, RepeatingInvoices
+ * accounting.transactions      — Push: create/update Invoices, record Payments (outbound)
+ *
+ * accounting.settings.read   — Sync: Accounts, Items, Organisation, TaxRates,
+ *                              Users, TrackingCategories, Currencies, Employees
+ *
+ * accounting.reports.read    — Sync: BalanceSheet, ProfitAndLoss, TrialBalance, Budgets
+ *
+ * accounting.journals.read   — Sync: Journals
+ *
+ * accounting.attachments.read — Sync: Receipts
+ *
+ * Removed scopes (not used, would cause Marketplace rejection):
+ *   accounting.settings       — write; Portal360 never modifies Xero settings
+ *   accounting.attachments    — write; Portal360 never pushes attachments
+ *   assets / assets.read      — Xero Assets module not implemented
+ *   projects / projects.read  — Xero Projects module not implemented
+ *   payroll.*                 — Xero Payroll module not implemented
  */
 
-export const ALL_XERO_ACCOUNTING_SCOPES = [
+// Write scopes are separated so they can be excluded for read-only installs.
+const XERO_WRITE_SCOPES = [
+  'accounting.contacts',      // Push: create/update Contacts
+  'accounting.transactions',  // Push: create/update Invoices, record Payments
+];
+
+const XERO_READ_SCOPES = [
   'openid',
   'email',
   'profile',
   'offline_access',
-  'accounting.transactions',
-  'accounting.transactions.read',
-  'accounting.contacts',
   'accounting.contacts.read',
-  'accounting.settings',
+  'accounting.transactions.read',
   'accounting.settings.read',
   'accounting.reports.read',
   'accounting.journals.read',
-  'accounting.attachments',
   'accounting.attachments.read',
-  'assets',
-  'assets.read',
-  'projects',
-  'projects.read',
-  'payroll.employees',
-  'payroll.employees.read',
-  'payroll.payruns',
-  'payroll.payruns.read',
-  'payroll.payslip',
-  'payroll.payslip.read',
-  'payroll.timesheets',
-  'payroll.timesheets.read',
-  'payroll.settings',
-  'payroll.settings.read',
+];
+
+export const ALL_XERO_ACCOUNTING_SCOPES = [
+  ...XERO_READ_SCOPES,
+  ...XERO_WRITE_SCOPES,
 ];
 
 export const PM_READ_SCOPES = [
@@ -45,9 +69,14 @@ export const PM_READ_SCOPES = [
 export function resolveXeroScopesString(): string {
   const explicit = process.env.XERO_SCOPES?.trim();
   if (explicit) return explicit;
+
+  // Default: include write scopes (push contact/invoice/payment).
+  // Set XERO_INCLUDE_WRITE_SCOPES=false for read-only installs.
+  const includeWrite = process.env.XERO_INCLUDE_WRITE_SCOPES?.trim() !== 'false';
+  const base = includeWrite ? ALL_XERO_ACCOUNTING_SCOPES : XERO_READ_SCOPES;
+
   const includePm = process.env.XERO_INCLUDE_PM_SCOPES?.trim() === 'true';
-  const base = ALL_XERO_ACCOUNTING_SCOPES.join(' ');
-  return includePm ? `${base} ${PM_READ_SCOPES.join(' ')}` : base;
+  return includePm ? `${base.join(' ')} ${PM_READ_SCOPES.join(' ')}` : base.join(' ');
 }
 
 export function resolveXeroScopesArray(): string[] {

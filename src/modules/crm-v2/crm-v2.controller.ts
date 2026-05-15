@@ -20,6 +20,8 @@ import type { AuthenticatedUser } from '../../common/interfaces/authenticated-us
 import { CreateAddClientWizardDto } from './dto/create-add-client-wizard.dto';
 import { CreateCrmClientRecordDto } from './dto/create-crm-client-record.dto';
 import { CreateEntityFromXeroSyncedContactDto } from './dto/create-entity-from-xero-synced-contact.dto';
+import { CreateEntityFromMyobSyncedContactDto } from './dto/create-entity-from-myob-synced-contact.dto';
+import { CreateEntityFromQuickbooksSyncedContactDto } from './dto/create-entity-from-quickbooks-synced-contact.dto';
 import { CreateCrmV2ContactDto } from './dto/create-crm-v2-contact.dto';
 import { ListCrmV2EntitiesDto } from './dto/list-crm-v2-entities.dto';
 import { SendCrmClientRecordInviteDto } from './dto/send-crm-client-record-invite.dto';
@@ -156,6 +158,24 @@ export class CrmV2Controller {
     @Body() dto: CreateEntityFromXeroSyncedContactDto,
   ) {
     return this.crmV2Service.createEntityFromXeroSyncedContact(user, dto);
+  }
+
+  @Roles(UserRole.USER)
+  @Post('entities/from-myob-synced-contact')
+  createEntityFromMyobSyncedContact(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: CreateEntityFromMyobSyncedContactDto,
+  ) {
+    return this.crmV2Service.createEntityFromMyobSyncedContact(user, dto);
+  }
+
+  @Roles(UserRole.USER)
+  @Post('entities/from-quickbooks-synced-contact')
+  createEntityFromQuickbooksSyncedContact(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: CreateEntityFromQuickbooksSyncedContactDto,
+  ) {
+    return this.crmV2Service.createEntityFromQuickbooksSyncedContact(user, dto);
   }
 
   @Roles(UserRole.USER)
