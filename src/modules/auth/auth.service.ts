@@ -191,6 +191,7 @@ export class AuthService {
           firstName: dto.firstName?.trim() || undefined,
           lastName: dto.lastName?.trim() || undefined,
           fullName: fullNameFromParts(dto.firstName, dto.lastName),
+          profileImage: dto.profileImage?.trim() || undefined,
           country: dto.registeredCountry?.trim() || undefined,
         },
       });
@@ -544,6 +545,7 @@ export class AuthService {
           firstName: dto.firstName?.trim() || undefined,
           lastName: dto.lastName?.trim() || undefined,
           fullName: fullNameFromParts(dto.firstName, dto.lastName),
+          profileImage: dto.profileImage?.trim() || undefined,
           country: dto.registeredCountry?.trim() || undefined,
         },
       });
@@ -680,12 +682,48 @@ export class AuthService {
     const payload = ticket.getPayload();
     const email = payload?.email?.trim().toLowerCase();
     if (!email) throw new BadRequestException('Google email missing in token');
+    const googlePicture =
+      typeof payload?.picture === 'string' && payload.picture.trim()
+        ? payload.picture.trim()
+        : undefined;
+    const googleFirstName =
+      typeof payload?.given_name === 'string' && payload.given_name.trim()
+        ? payload.given_name.trim()
+        : undefined;
+    const googleLastName =
+      typeof payload?.family_name === 'string' && payload.family_name.trim()
+        ? payload.family_name.trim()
+        : undefined;
+    const googleFullName =
+      typeof payload?.name === 'string' && payload.name.trim()
+        ? payload.name.trim()
+        : fullNameFromParts(googleFirstName, googleLastName);
 
     const existing = await this.prisma.user.findUnique({ where: { email } });
     if (existing) {
-      const tokens = await this.issueTokens(existing);
+      const updateData: Partial<User> = {};
+      if (googlePicture && existing.profileImage !== googlePicture) {
+        updateData.profileImage = googlePicture;
+      }
+      if (googleFirstName && !existing.firstName?.trim()) {
+        updateData.firstName = googleFirstName;
+      }
+      if (googleLastName && !existing.lastName?.trim()) {
+        updateData.lastName = googleLastName;
+      }
+      if (googleFullName && !existing.fullName?.trim()) {
+        updateData.fullName = googleFullName;
+      }
+      const hydratedUser =
+        Object.keys(updateData).length > 0
+          ? await this.prisma.user.update({
+              where: { id: existing.id },
+              data: updateData,
+            })
+          : existing;
+      const tokens = await this.issueTokens(hydratedUser);
       return {
-        user: this.toPublicUser(existing),
+        user: this.toPublicUser(hydratedUser),
         accessToken: tokens.accessToken,
         refreshToken: tokens.refreshToken,
       };
@@ -697,7 +735,15 @@ export class AuthService {
     }
     const generatedPassword = randomBytes(24).toString('hex');
     return this.register(
-      { email, password: generatedPassword, clientName: dto.clientName, planId: dto.planId },
+      {
+        email,
+        password: generatedPassword,
+        clientName: dto.clientName,
+        planId: dto.planId,
+        firstName: googleFirstName,
+        lastName: googleLastName,
+        profileImage: googlePicture,
+      },
       { skipEmailVerification: true },
     );
   }
@@ -1375,7 +1421,10 @@ export class AuthService {
       role: user.role,
       clientId: user.clientId,
       profileCompleted: user.profileCompleted,
+      firstName: user.firstName,
+      lastName: user.lastName,
       fullName: user.fullName,
+      profileImage: user.profileImage,
       ...(user.role === UserRole.CLIENT
         ? {
             memberKind: user.memberKind ?? TenantMemberKind.STAFF,

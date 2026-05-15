@@ -44,6 +44,7 @@ import {
   CreateSharedMailboxDto,
 } from './dto/create-shared-mailbox.dto';
 import { ListEmailMessagesDto } from './dto/list-email-messages.dto';
+import { SaveDraftDto } from './dto/save-draft.dto';
 import { SendMessageDto } from './dto/send-message.dto';
 import { BulkUpdateMessagesDto, UpdateMessageDto } from './dto/update-message.dto';
 import { EmailAccountsService } from './email-accounts.service';
@@ -198,6 +199,33 @@ export class EmailCenterController {
     @Query() query: ListEmailMessagesDto,
   ) {
     return this.messagesService.list(actor, query);
+  }
+
+  @Roles(UserRole.USER, UserRole.CLIENT)
+  @Get('messages/scheduled')
+  @ApiOperation({ summary: 'List scheduled email sends' })
+  listScheduledMessages(@CurrentUser() actor: AuthenticatedUser) {
+    return this.syncService.listScheduledEmails(actor);
+  }
+
+  @Roles(UserRole.USER, UserRole.CLIENT)
+  @Delete('messages/scheduled/:id')
+  @ApiOperation({ summary: 'Cancel a scheduled email send' })
+  cancelScheduledMessage(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('id') id: string,
+  ) {
+    return this.syncService.cancelScheduledEmail(actor, id);
+  }
+
+  @Roles(UserRole.USER, UserRole.CLIENT)
+  @Post('messages/drafts')
+  @ApiOperation({ summary: 'Create or update a draft email' })
+  saveDraft(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Body() dto: SaveDraftDto,
+  ) {
+    return this.messagesService.saveDraft(actor, dto);
   }
 
   @Roles(UserRole.USER, UserRole.CLIENT)

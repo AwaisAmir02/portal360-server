@@ -1300,15 +1300,18 @@ model Feedback {
 
 /// Tenant-wide chat history (roomKey default `general`; realtime still via Socket.IO `/chat`).
 model TenantChatMessage {
-  id        String     @id @default(cuid())
-  clientId  String
-  client    Client     @relation(fields: [clientId], references: [id], onDelete: Cascade)
-  userId    String
-  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
-  roomKey   String     @default("general")
-  body      String
-  createdAt DateTime   @default(now())
-  reminders Reminder[]
+  id          String              @id @default(cuid())
+  clientId    String
+  client      Client              @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  userId      String
+  user        User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  roomKey     String              @default("general")
+  body        String
+  replyToId   String?
+  replyTo     TenantChatMessage?  @relation("ChatReplyTo", fields: [replyToId], references: [id], onDelete: SetNull)
+  replies     TenantChatMessage[] @relation("ChatReplyTo")
+  createdAt   DateTime            @default(now())
+  reminders   Reminder[]
 
   @@index([clientId, roomKey, createdAt])
 }

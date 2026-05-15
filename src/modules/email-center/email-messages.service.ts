@@ -11,10 +11,12 @@ import {
   SharedMailboxType,
   TaskStatus,
 } from '@prisma/client';
+import { randomUUID } from 'crypto';
 import type { AuthenticatedUser } from '../../common/interfaces/authenticated-user.interface';
 import { PrismaService } from '../../prisma/prisma.service';
 import { WorkflowAutomationService } from '../workflow-automation/workflow-automation.service';
 import { ListEmailMessagesDto } from './dto/list-email-messages.dto';
+import { SaveDraftDto } from './dto/save-draft.dto';
 import { BulkUpdateMessagesDto, UpdateMessageDto } from './dto/update-message.dto';
 
 const MESSAGE_SELECT = {
@@ -83,10 +85,42 @@ export class EmailMessagesService {
     };
   }
 
+  private async requireManageableMessage(
+    actor: AuthenticatedUser,
+    messageId: string,
+  ) {
+    const clientId = this.requireClient(actor);
+    const message = await this.prisma.emailMessage.findFirst({
+      where: {
+        AND: [{ id: messageId }, { clientId }, this.visibleMessageScope(actor)],
+      },
+      select: { id: true, externalId: true, receivedAt: true, crmEntityId: true },
+    });
+    if (!message) throw new NotFoundException('Message not found');
+    return message;
+  }
+
+  private normalizeAddresses(addresses?: string[]) {
+    return [...new Set((addresses ?? []).map((value) => value.trim()).filter(Boolean))];
+  }
+
+  private stripHtml(html?: string | null) {
+    if (!html) return '';
+    return html
+      .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+      .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/&nbsp;/gi, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
   async list(actor: AuthenticatedUser, dto: ListEmailMessagesDto) {
     const clientId = this.requireClient(actor);
     const skip = ((dto.page ?? 1) - 1) * (dto.pageSize ?? 30);
     const take = dto.pageSize ?? 30;
+    const orderByField = dto.sortBy ?? 'receivedAt';
+    const orderByDirection = dto.sortDir ?? 'desc';
     const and: Prisma.EmailMessageWhereInput[] = [
       { clientId },
       { folder: dto.folder ?? EmailFolder.INBOX },
@@ -124,7 +158,7 @@ export class EmailMessagesService {
       this.prisma.emailMessage.findMany({
         where,
         select: MESSAGE_SELECT,
-        orderBy: { receivedAt: 'desc' },
+        orderBy: { [orderByField]: orderByDirection },
         skip,
         take,
       }),
@@ -177,11 +211,7 @@ export class EmailMessagesService {
   }
 
   async update(actor: AuthenticatedUser, messageId: string, dto: UpdateMessageDto) {
-    const clientId = this.requireClient(actor);
-    const message = await this.prisma.emailMessage.findFirst({
-      where: { id: messageId, clientId, account: { userId: actor.userId } },
-    });
-    if (!message) throw new NotFoundException('Message not found');
+    await this.requireManageableMessage(actor, messageId);
 
     const updated = await this.prisma.emailMessage.update({
       where: { id: messageId },
@@ -225,10 +255,7 @@ export class EmailMessagesService {
 
   async addTag(actor: AuthenticatedUser, messageId: string, tagId: string) {
     const clientId = this.requireClient(actor);
-    const message = await this.prisma.emailMessage.findFirst({
-      where: { id: messageId, clientId, account: { userId: actor.userId } },
-    });
-    if (!message) throw new NotFoundException('Message not found');
+    await this.requireManageableMessage(actor, messageId);
     const tag = await this.prisma.emailTag.findFirst({
       where: { id: tagId, clientId },
     });
@@ -243,13 +270,93 @@ export class EmailMessagesService {
   }
 
   async removeTag(actor: AuthenticatedUser, messageId: string, tagId: string) {
-    const clientId = this.requireClient(actor);
-    const message = await this.prisma.emailMessage.findFirst({
-      where: { id: messageId, clientId, account: { userId: actor.userId } },
-    });
-    if (!message) throw new NotFoundException('Message not found');
+    await this.requireManageableMessage(actor, messageId);
     await this.prisma.emailMessageTag.deleteMany({ where: { messageId, tagId } });
     return { success: true };
+  }
+
+  async saveDraft(actor: AuthenticatedUser, dto: SaveDraftDto) {
+    const clientId = this.requireClient(actor);
+    const account = await this.prisma.emailAccount.findFirst({
+      where: {
+        id: dto.accountId,
+        clientId,
+        OR: [{ userId: actor.userId }, { allowOrgSend: true }, { orgVisible: true }],
+      },
+      select: {
+        id: true,
+        emailAddress: true,
+        displayName: true,
+      },
+    });
+    if (!account) throw new NotFoundException('Email account not found');
+
+    const toAddresses = this.normalizeAddresses(dto.to);
+    const ccAddresses = this.normalizeAddresses(dto.cc);
+    const bccAddresses = this.normalizeAddresses(dto.bcc);
+    const bodyHtml = dto.bodyHtml?.trim() || null;
+    const bodyText = dto.bodyText?.trim() || this.stripHtml(bodyHtml) || null;
+    const attachments = [
+      ...(dto.attachmentUrls ?? []).map((fileUrl) => ({
+        kind: 'file-center',
+        id: `fc:${fileUrl}`,
+        fileUrl,
+      })),
+      ...(dto.attachmentFiles ?? []).map((file) => ({
+        kind: 'local',
+        ...file,
+      })),
+    ];
+    const subject = dto.subject?.trim() || '(no subject)';
+    const snippet = (bodyText ?? this.stripHtml(bodyHtml)).slice(0, 240) || null;
+
+    if (dto.draftId) {
+      const existing = await this.requireManageableMessage(actor, dto.draftId);
+      const updated = await this.prisma.emailMessage.update({
+        where: { id: existing.id },
+        data: {
+          accountId: account.id,
+          subject,
+          snippet,
+          fromName: account.displayName,
+          fromAddress: account.emailAddress,
+          toAddresses: toAddresses as Prisma.InputJsonValue,
+          ccAddresses: ccAddresses as Prisma.InputJsonValue,
+          bccAddresses: bccAddresses as Prisma.InputJsonValue,
+          bodyHtml,
+          bodyText,
+          folder: EmailFolder.DRAFT,
+          isRead: true,
+          hasAttachments: attachments.length > 0,
+          attachments: attachments as Prisma.InputJsonValue,
+        },
+        select: { id: true },
+      });
+      return updated;
+    }
+
+    return this.prisma.emailMessage.create({
+      data: {
+        clientId,
+        accountId: account.id,
+        externalId: `draft_${randomUUID()}`,
+        subject,
+        snippet,
+        fromName: account.displayName,
+        fromAddress: account.emailAddress,
+        toAddresses: toAddresses as Prisma.InputJsonValue,
+        ccAddresses: ccAddresses as Prisma.InputJsonValue,
+        bccAddresses: bccAddresses as Prisma.InputJsonValue,
+        bodyHtml,
+        bodyText,
+        folder: EmailFolder.DRAFT,
+        isRead: true,
+        receivedAt: new Date(),
+        hasAttachments: attachments.length > 0,
+        attachments: attachments as Prisma.InputJsonValue,
+      },
+      select: { id: true },
+    });
   }
 
   async getUnreadCountByFolder(actor: AuthenticatedUser, accountId?: string) {

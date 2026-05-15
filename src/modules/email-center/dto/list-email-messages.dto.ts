@@ -3,6 +3,7 @@ import { EmailFolder } from '@prisma/client';
 import { Transform, Type } from 'class-transformer';
 import {
   IsBoolean,
+  IsIn,
   IsEnum,
   IsInt,
   IsOptional,
@@ -53,6 +54,16 @@ export class ListEmailMessagesDto {
   @Transform(({ value }) => value === 'true' || value === true)
   @IsBoolean()
   starredOnly?: boolean;
+
+  @ApiPropertyOptional({ enum: ['receivedAt', 'fromAddress', 'subject'] })
+  @IsOptional()
+  @IsIn(['receivedAt', 'fromAddress', 'subject'])
+  sortBy?: 'receivedAt' | 'fromAddress' | 'subject';
+
+  @ApiPropertyOptional({ enum: ['asc', 'desc'] })
+  @IsOptional()
+  @IsIn(['asc', 'desc'])
+  sortDir?: 'asc' | 'desc';
 
   @ApiPropertyOptional({ default: 1 })
   @IsOptional()

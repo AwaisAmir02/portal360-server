@@ -65,6 +65,11 @@ export class SendMessageDto {
   @IsString()
   replyToMessageId?: string;
 
+  @ApiPropertyOptional({ description: 'CRM entity required for scheduled sends' })
+  @IsOptional()
+  @IsString()
+  crmEntityId?: string;
+
   @ApiPropertyOptional({ description: 'Signature id to append' })
   @IsOptional()
   @IsString()

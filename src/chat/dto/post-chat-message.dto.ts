@@ -66,4 +66,12 @@ export class PostChatMessageDto {
   @IsString()
   @MaxLength(64)
   roomKey?: string;
+
+  @ApiPropertyOptional({
+    description: 'ID of the message being replied to (for threaded replies).',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(36)
+  replyToId?: string;
 }

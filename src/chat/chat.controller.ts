@@ -1,4 +1,5 @@
-import { Body, Controller, Get, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, Post, Query, Res } from '@nestjs/common';
+import type { Response } from 'express';
 import {
   ApiBearerAuth,
   ApiOperation,
@@ -42,5 +43,24 @@ export class ChatController {
     @Body() dto: PostChatMessageDto,
   ) {
     return this.chatService.post(user, dto);
+  }
+
+  @Roles(UserRole.USER)
+  @Get('export')
+  @ApiOperation({ summary: 'Export chat messages as CSV' })
+  @ApiResponse({ status: 200 })
+  async exportCsv(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query() query: ListChatQueryDto,
+    @Res() res: Response,
+  ) {
+    const csv = await this.chatService.exportCsv(user, query);
+    const roomKey = query.roomKey?.trim() || 'general';
+    res.setHeader('Content-Type', 'text/csv');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="chat-${roomKey}-${Date.now()}.csv"`,
+    );
+    res.send(csv);
   }
 }
