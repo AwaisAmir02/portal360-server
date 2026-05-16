@@ -1,8 +1,16 @@
-import { Injectable, Logger } from '@nestjs/common';
-import { Cron, CronExpression } from '@nestjs/schedule';
+import { Injectable, Logger, Optional } from '@nestjs/common';
+import { Cron } from '@nestjs/schedule';
+import { InjectQueue } from '@nestjs/bullmq';
+import { IntegrationProvider } from '@prisma/client';
+import { Queue } from 'bullmq';
 import { PrismaService } from '../../../prisma/prisma.service';
+import { RedisService } from '../../../redis/redis.service';
+import { QUEUE_INTEGRATION_SYNC } from '../../../queue/queue.constants';
+import type { IntegrationSyncJobData } from '../../../queue/processors/integration-sync.processor';
 import { XeroSyncService, SyncFrequency } from './xero-sync.service';
 import { XeroLoggerService } from './xero-logger.service';
+
+const CRON_LOCK_TTL_SEC = 300;
 
 @Injectable()
 export class XeroCronService {
@@ -12,6 +20,10 @@ export class XeroCronService {
     private readonly prisma: PrismaService,
     private readonly syncService: XeroSyncService,
     private readonly xeroLogger: XeroLoggerService,
+    private readonly redis: RedisService,
+    @Optional()
+    @InjectQueue(QUEUE_INTEGRATION_SYNC)
+    private readonly syncQueue?: Queue<IntegrationSyncJobData>,
   ) {}
 
   /** Every 30 minutes — Contacts, Invoices, Organisation */
@@ -67,15 +79,47 @@ export class XeroCronService {
 
     let success = 0;
     let failed = 0;
+    let skipped = 0;
 
-    for (const { clientId, connectedByUserId } of connections) {
+    for (let i = 0; i < connections.length; i++) {
+      const { clientId, connectedByUserId } = connections[i];
+
+      if (this.syncQueue) {
+        // Enqueue with staggered delay to spread load across Xero's API limits.
+        // Stable jobId prevents duplicate queueing if the cron fires while a job is still pending.
+        const jobId = `XERO:${clientId}:cron:${frequency}`;
+        await this.syncQueue.add(
+          'sync_XERO',
+          {
+            clientId,
+            provider: IntegrationProvider.XERO,
+            jobType: 'incremental',
+            requestedByUserId: connectedByUserId ?? undefined,
+            cronFrequency: frequency,
+          } satisfies IntegrationSyncJobData,
+          { jobId, delay: i * 2000, removeOnComplete: 500, removeOnFail: 1000 },
+        );
+        success++;
+        continue;
+      }
+
+      // Fallback: inline sync with Redis lock when BullMQ is unavailable.
+      const lockKey = `xero:sync:lock:${clientId}`;
+      const token = `cron:${Date.now()}`;
+      const acquired = await this.redis.setNxEx(lockKey, CRON_LOCK_TTL_SEC, token);
+      if (!acquired) {
+        skipped++;
+        this.logger.debug({ msg: 'xero_cron_lock_skip', clientId, frequency });
+        continue;
+      }
+
       try {
         await this.xeroLogger.logEvent({
           clientId,
           userId: connectedByUserId ?? undefined,
           event: 'SYNC_START',
           status: 'info',
-          meta: { triggeredBy: 'cron', cronFrequency: frequency, cronJobName: `xero_${frequency.toLowerCase()}` },
+          meta: { triggeredBy: 'cron', cronFrequency: frequency },
         });
 
         await this.syncService.syncByFrequency(clientId, frequency);
@@ -87,7 +131,7 @@ export class XeroCronService {
           event: 'SYNC_SUCCESS',
           status: 'success',
           syncStats: { durationMs: Date.now() - startedAt },
-          meta: { triggeredBy: 'cron', cronFrequency: frequency, cronJobName: `xero_${frequency.toLowerCase()}` },
+          meta: { triggeredBy: 'cron', cronFrequency: frequency },
         });
       } catch (err) {
         failed++;
@@ -104,8 +148,10 @@ export class XeroCronService {
           status: 'failed',
           error: err,
           syncStats: { durationMs: Date.now() - startedAt },
-          meta: { triggeredBy: 'cron', cronFrequency: frequency, cronJobName: `xero_${frequency.toLowerCase()}` },
+          meta: { triggeredBy: 'cron', cronFrequency: frequency },
         });
+      } finally {
+        await this.redis.compareAndDelete(lockKey, token).catch(() => undefined);
       }
     }
 
@@ -113,6 +159,7 @@ export class XeroCronService {
       msg: `xero_cron_${frequency}_done`,
       success,
       failed,
+      skipped,
       durationMs: Date.now() - startedAt,
     });
   }

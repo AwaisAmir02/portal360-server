@@ -175,6 +175,10 @@ async function bootstrap() {
     bufferLogs: true,
     rawBody: true,
   });
+
+  // Confirm rawBody is enabled — required for Xero webhook HMAC verification.
+  // NestFactory.create() sets this globally when rawBody:true is passed above.
+  boot.log('rawBody middleware: enabled (required for /integrations/xero/webhook HMAC)');
   app.useLogger(app.get(WINSTON_MODULE_NEST_PROVIDER));
   app.enableShutdownHooks();
 

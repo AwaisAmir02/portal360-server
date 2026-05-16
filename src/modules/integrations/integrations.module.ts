@@ -61,12 +61,17 @@ import { XeroLoggerService } from './xero/xero-logger.service';
 import { XeroWebhookService } from './xero/xero-webhook.service';
 import { XeroTokenGuard } from './xero/guards/xero-token.guard';
 import { XeroPushService } from './xero/xero-push.service';
+import { XeroDashboardController } from './xero/xero-dashboard.controller';
+import { XeroDashboardService } from './xero/xero-dashboard.service';
+import { XeroConfigService } from './xero/xero-config.service';
+import { IntegrationNotificationService } from './integration-notification.service';
 
 @Module({
   controllers: [
     IntegrationsController,
     XeroOAuthRootController,
     XeroIntegrationController,
+    XeroDashboardController,
     XeroWebhookController,
     MyobIntegrationController,
     QuickbooksIntegrationController,
@@ -85,6 +90,7 @@ import { XeroPushService } from './xero/xero-push.service';
     IntegrationSyncLogService,
     IntegrationEntityMappingService,
     // Xero
+    XeroConfigService,
     XeroIntegrationService,
     XeroOAuthService,
     XeroRepository,
@@ -96,6 +102,7 @@ import { XeroPushService } from './xero/xero-push.service';
     XeroWebhookService,
     XeroTokenGuard,
     XeroPushService,
+    XeroDashboardService,
     // MYOB
     MyobIntegrationService,
     MyobOAuthService,
@@ -127,6 +134,7 @@ import { XeroPushService } from './xero/xero-push.service';
     XpmPushService,
     XpmGroupsService,
     // Other
+    IntegrationNotificationService,
     VerifymyService,
     IntegrationOAuthStateService,
     IntegrationTokenService,

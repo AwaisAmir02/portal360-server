@@ -6,6 +6,7 @@ import {
   encryptIntegrationSecret,
 } from '../../common/crypto/integration-token.crypto';
 import { IntegrationsRepository } from './integrations.repository';
+import { IntegrationNotificationService } from './integration-notification.service';
 import { GmailOAuthService } from './email/gmail-oauth.service';
 import { OutlookOAuthService } from './email/outlook-oauth.service';
 import { MyobOAuthService } from './myob/myob-oauth.service';
@@ -28,6 +29,7 @@ export class IntegrationTokenService {
     private readonly gmailOAuth: GmailOAuthService,
     private readonly outlookOAuth: OutlookOAuthService,
     private readonly xpmOAuth: XpmOAuthService,
+    private readonly notifications: IntegrationNotificationService,
   ) {}
 
   private encryptionKey(): string {
@@ -52,6 +54,12 @@ export class IntegrationTokenService {
       t = await this.xeroOAuth.refreshAccessToken(refreshPlain);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
+      await this.integrations.updateConnectionStatus(conn.id, 'needs_reauth').catch(() => undefined);
+      await this.notifications.notifyReauthRequired(
+        conn.clientId,
+        'Xero',
+        'Your Xero connection needs to be reconnected.',
+      );
       throw new Error(`xero_reconnect_required:${message}`);
     }
     access = t.access_token;
@@ -200,6 +208,12 @@ export class IntegrationTokenService {
       t = await this.xpmOAuth.refreshAccessToken(refreshPlain);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
+      await this.integrations.updateConnectionStatus(conn.id, 'needs_reauth').catch(() => undefined);
+      await this.notifications.notifyReauthRequired(
+        conn.clientId,
+        'XPM',
+        'Your XPM connection needs to be reconnected.',
+      );
       throw new Error(`xpm_reconnect_required:${message}`);
     }
     access = t.access_token;

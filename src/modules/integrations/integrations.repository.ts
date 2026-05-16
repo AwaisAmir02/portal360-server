@@ -230,11 +230,19 @@ export class IntegrationsRepository {
     return rows.length;
   }
 
+  updateConnectionStatus(id: string, status: string) {
+    return this.prisma.integrationConnection.update({
+      where: { id },
+      data: { status },
+    });
+  }
+
   /** Connections that should be refreshed before `horizon` (typically now + 24h). */
   findManyConnectionsForProactiveTokenRefresh(horizon: Date) {
     return this.prisma.integrationConnection.findMany({
       where: {
         refreshTokenEnc: { not: null },
+        status: { notIn: ['disconnected', 'needs_reauth'] },
         OR: [{ tokenExpiresAt: null }, { tokenExpiresAt: { lte: horizon } }],
       },
     });

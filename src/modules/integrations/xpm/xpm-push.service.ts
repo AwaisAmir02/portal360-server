@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, InternalServerErrorException, Logger } from '@nestjs/common';
 import { IntegrationTokenService } from '../integration-token.service';
 import { IntegrationSyncLogService } from '../integration-sync-log.service';
 import { IntegrationEntityMappingService } from '../integration-entity-mapping.service';
@@ -76,9 +76,9 @@ export class XpmPushService {
 
   // ─── Client Push ─────────────────────────────────────────────────────────────
 
-  async pushClient(clientId: string, payload: XpmClientPayload): Promise<{ xpmId: string } | null> {
+  async pushClient(clientId: string, payload: XpmClientPayload): Promise<{ xpmId: string }> {
     const conn = await this.repo.findConnection(clientId);
-    if (!conn?.externalOrgId) return null;
+    if (!conn?.externalOrgId) throw new InternalServerErrorException('XPM is not connected');
 
     const access = await this.tokens.ensureXpmAccessToken(conn);
     const tenantId = conn.externalOrgId;
@@ -93,13 +93,11 @@ export class XpmPushService {
       let operation: 'CREATE' | 'UPDATE';
 
       if (existingMapping?.externalId) {
-        // UPDATE existing XPM client
         xpmId = existingMapping.externalId;
         operation = 'UPDATE';
         const xml = this.buildClientXml(payload, xpmId);
         await this.postXml(access, tenantId, `${PM_BASE}/client.api/update`, xml);
       } else {
-        // CREATE new XPM client
         operation = 'CREATE';
         const xml = this.buildClientXml(payload);
         const responseXml = await this.postXml(access, tenantId, `${PM_BASE}/client.api/add`, xml);
@@ -132,15 +130,15 @@ export class XpmPushService {
       });
       await this.entityMapping.markError(clientId, 'XPM', 'Client', payload.portalId, { error: msg });
       this.logger.warn({ msg: 'xpm_push_client_failed', clientId, portalId: payload.portalId, error: msg });
-      return null;
+      throw new InternalServerErrorException(`XPM client push failed: ${msg}`);
     }
   }
 
   // ─── Job Push ─────────────────────────────────────────────────────────────────
 
-  async pushJob(clientId: string, payload: XpmJobPayload): Promise<{ xpmId: string } | null> {
+  async pushJob(clientId: string, payload: XpmJobPayload): Promise<{ xpmId: string }> {
     const conn = await this.repo.findConnection(clientId);
-    if (!conn?.externalOrgId) return null;
+    if (!conn?.externalOrgId) throw new InternalServerErrorException('XPM is not connected');
 
     const access = await this.tokens.ensureXpmAccessToken(conn);
     const tenantId = conn.externalOrgId;
@@ -190,16 +188,17 @@ export class XpmPushService {
         status: 'error', errorMessage: msg, triggeredBy: 'manual',
         requestPayload: payload, durationMs: Date.now() - start,
       });
+      await this.entityMapping.markError(clientId, 'XPM', 'Task', payload.portalId, { error: msg });
       this.logger.warn({ msg: 'xpm_push_job_failed', clientId, portalId: payload.portalId, error: msg });
-      return null;
+      throw new InternalServerErrorException(`XPM job push failed: ${msg}`);
     }
   }
 
   // ─── Staff Push ───────────────────────────────────────────────────────────────
 
-  async pushStaff(clientId: string, payload: XpmStaffPayload): Promise<{ xpmId: string } | null> {
+  async pushStaff(clientId: string, payload: XpmStaffPayload): Promise<{ xpmId: string }> {
     const conn = await this.repo.findConnection(clientId);
-    if (!conn?.externalOrgId) return null;
+    if (!conn?.externalOrgId) throw new InternalServerErrorException('XPM is not connected');
 
     const access = await this.tokens.ensureXpmAccessToken(conn);
     const tenantId = conn.externalOrgId;
@@ -249,16 +248,17 @@ export class XpmPushService {
         status: 'error', errorMessage: msg, triggeredBy: 'manual',
         requestPayload: payload, durationMs: Date.now() - start,
       });
+      await this.entityMapping.markError(clientId, 'XPM', 'Staff', payload.portalId, { error: msg });
       this.logger.warn({ msg: 'xpm_push_staff_failed', clientId, portalId: payload.portalId, error: msg });
-      return null;
+      throw new InternalServerErrorException(`XPM staff push failed: ${msg}`);
     }
   }
 
   // ─── Task Push ────────────────────────────────────────────────────────────────
 
-  async pushTask(clientId: string, payload: XpmTaskPayload): Promise<{ xpmId: string } | null> {
+  async pushTask(clientId: string, payload: XpmTaskPayload): Promise<{ xpmId: string }> {
     const conn = await this.repo.findConnection(clientId);
-    if (!conn?.externalOrgId) return null;
+    if (!conn?.externalOrgId) throw new InternalServerErrorException('XPM is not connected');
 
     const access = await this.tokens.ensureXpmAccessToken(conn);
     const tenantId = conn.externalOrgId;
@@ -308,16 +308,17 @@ export class XpmPushService {
         status: 'error', errorMessage: msg, triggeredBy: 'manual',
         requestPayload: payload, durationMs: Date.now() - start,
       });
+      await this.entityMapping.markError(clientId, 'XPM', 'TaskType', payload.portalId, { error: msg });
       this.logger.warn({ msg: 'xpm_push_task_failed', clientId, portalId: payload.portalId, error: msg });
-      return null;
+      throw new InternalServerErrorException(`XPM task push failed: ${msg}`);
     }
   }
 
   // ─── Timesheet Push ──────────────────────────────────────────────────────────
 
-  async pushTimesheet(clientId: string, payload: XpmTimesheetPayload): Promise<{ xpmId: string } | null> {
+  async pushTimesheet(clientId: string, payload: XpmTimesheetPayload): Promise<{ xpmId: string }> {
     const conn = await this.repo.findConnection(clientId);
-    if (!conn?.externalOrgId) return null;
+    if (!conn?.externalOrgId) throw new InternalServerErrorException('XPM is not connected');
 
     const access = await this.tokens.ensureXpmAccessToken(conn);
     const tenantId = conn.externalOrgId;
@@ -353,8 +354,9 @@ export class XpmPushService {
         status: 'error', errorMessage: msg, triggeredBy: 'manual',
         requestPayload: payload, durationMs: Date.now() - start,
       });
+      await this.entityMapping.markError(clientId, 'XPM', 'Timesheet', payload.portalId, { error: msg });
       this.logger.warn({ msg: 'xpm_push_timesheet_failed', clientId, portalId: payload.portalId, error: msg });
-      return null;
+      throw new InternalServerErrorException(`XPM timesheet push failed: ${msg}`);
     }
   }
 

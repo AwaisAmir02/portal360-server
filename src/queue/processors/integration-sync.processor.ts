@@ -14,6 +14,8 @@ export type IntegrationSyncJobData = {
   requestedByUserId?: string;
   resourceScope?: string;
   cursorCheckpoint?: string;
+  /** When set (Xero cron path), the orchestrator calls syncByFrequency instead of syncFull/syncIncremental. */
+  cronFrequency?: string;
 };
 
 /**
