@@ -112,22 +112,63 @@ export class XeroIntegrationService {
     }
 
     const tokenData = await this.xeroOAuth.exchangeCodeForTokens(code, verifier);
-    const tenants = await this.xeroOAuth.fetchAllTenants(tokenData.access_token);
+    return this.connectFromOAuthTokens({
+      clientId: payload.clientId,
+      userId: payload.userId,
+      accessToken: tokenData.access_token,
+      refreshToken: tokenData.refresh_token,
+      expiresIn: tokenData.expires_in,
+      connectNote: 'Connected via marketplace OAuth',
+    });
+  }
+
+  /**
+   * Persist Xero OAuth tokens as a marketplace connection (used by marketplace OAuth
+   * and Sign in with Xero after login/signup).
+   */
+  async connectFromOAuthTokens(params: {
+    clientId: string;
+    userId: string;
+    accessToken: string;
+    refreshToken?: string;
+    expiresIn?: number;
+    connectNote?: string;
+  }): Promise<{
+    provider: 'XERO';
+    tenantName: string;
+    totalOrganisations: number;
+  }> {
+    this.ensureXeroMarketplaceEnabled();
+    const encryptionKey = this.getEncryptionKey();
+    const tenants = await this.xeroOAuth.fetchAllTenants(params.accessToken);
+    if (!tenants.length) {
+      throw new BadRequestException(
+        'No Xero organisations found for this account. Connect a Xero organisation in Xero first.',
+      );
+    }
     const primary = tenants[0];
-    const expiresAt = new Date(Date.now() + (tokenData.expires_in ?? 1800) * 1000);
-    const accessEnc = encryptIntegrationSecret(tokenData.access_token, encryptionKey);
-    const refreshEnc = tokenData.refresh_token
-      ? encryptIntegrationSecret(tokenData.refresh_token, encryptionKey)
+    const expiresAt = new Date(
+      Date.now() + (params.expiresIn ?? 1800) * 1000,
+    );
+    const accessEnc = encryptIntegrationSecret(
+      params.accessToken,
+      encryptionKey,
+    );
+    const refreshEnc = params.refreshToken
+      ? encryptIntegrationSecret(params.refreshToken, encryptionKey)
       : null;
 
     await this.repo.upsertConnection({
       where: {
-        clientId_provider: { clientId: payload.clientId, provider: 'XERO' },
+        clientId_provider: {
+          clientId: params.clientId,
+          provider: 'XERO',
+        },
       },
       create: {
-        clientId: payload.clientId,
+        clientId: params.clientId,
         provider: 'XERO',
-        connectedByUserId: payload.userId,
+        connectedByUserId: params.userId,
         status: 'connected',
         externalOrgId: primary.tenantId,
         externalOrgName: primary.tenantName,
@@ -137,7 +178,7 @@ export class XeroIntegrationService {
         metadata: { connectedAt: new Date().toISOString() },
       },
       update: {
-        connectedByUserId: payload.userId,
+        connectedByUserId: params.userId,
         status: 'connected',
         externalOrgId: primary.tenantId,
         externalOrgName: primary.tenantName,
@@ -149,27 +190,32 @@ export class XeroIntegrationService {
       },
     });
 
-    // Save all tenants to XeroCompanyConnection
-    await this.companyRepo.upsertTenants(payload.clientId, payload.userId, tenants);
+    await this.companyRepo.upsertTenants(
+      params.clientId,
+      params.userId,
+      tenants,
+    );
 
     await this.xeroLogger.logEvent({
-      clientId: payload.clientId,
-      userId: payload.userId,
+      clientId: params.clientId,
+      userId: params.userId,
       event: 'CONNECT',
       status: 'success',
       meta: {
         triggeredBy: 'user',
-        note: `Connected ${tenants.length} organisations`,
+        note:
+          params.connectNote ??
+          `Connected ${tenants.length} organisations`,
       },
     });
 
     this.logger.log({
       msg: 'xero_connected',
-      clientId: payload.clientId,
+      clientId: params.clientId,
       tenants: tenants.map((t) => t.tenantId),
     });
 
-    void this.scheduleInitialSync(payload.clientId, payload.userId);
+    void this.scheduleInitialSync(params.clientId, params.userId);
 
     return {
       provider: 'XERO' as const,

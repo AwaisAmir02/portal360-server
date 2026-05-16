@@ -200,7 +200,7 @@ async function bootstrap() {
       { path: 'livez', method: RequestMethod.GET },
       { path: 'readyz', method: RequestMethod.GET },
       { path: 'xero-callback', method: RequestMethod.GET },
-      { path: 'xero/login-callback', method: RequestMethod.GET },
+      { path: 'xero/login-callback', method: RequestMethod.GET }, // Sign in with Xero (auth)
     ],
   });
   app.useGlobalPipes(

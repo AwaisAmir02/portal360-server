@@ -32,21 +32,4 @@ export class XeroOAuthRootController {
     });
   }
 
-  @Public()
-  @Get('xero/login-callback')
-  @ApiOperation({ summary: 'Xero login OAuth redirect (browser)' })
-  async xeroLoginCallback(
-    @Res({ passthrough: false }) res: Response,
-    @Query('code') code?: string,
-    @Query('state') state?: string,
-    @Query('error') oauthError?: string,
-    @Query('error_description') oauthErrorDesc?: string,
-  ) {
-    await handleXeroOAuthBrowserCallback(res, this.xero, {
-      code,
-      state,
-      oauthError,
-      oauthErrorDesc,
-    });
-  }
 }

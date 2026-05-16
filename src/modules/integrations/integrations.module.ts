@@ -33,7 +33,10 @@ import { ScheduledMessageDispatchJob } from './email/scheduled-message-dispatch.
 import { GmailIntegrationController } from './email/gmail.controller';
 import { GmailIntegrationService } from './email/gmail-integration.service';
 import { GmailOAuthService } from './email/gmail-oauth.service';
-import { LegacyV2EmailOAuthController } from './email/legacy-v2-email-oauth.controller';
+import {
+  LegacyV2EmailOAuthController,
+  LegacyV2EmailOAuthLowerController,
+} from './email/legacy-v2-email-oauth.controller';
 import { OutlookIntegrationController } from './email/outlook.controller';
 import { OutlookIntegrationService } from './email/outlook-integration.service';
 import { OutlookOAuthService } from './email/outlook-oauth.service';
@@ -78,6 +81,7 @@ import { IntegrationNotificationService } from './integration-notification.servi
     QuickbooksWebhookController,
     GmailIntegrationController,
     LegacyV2EmailOAuthController,
+    LegacyV2EmailOAuthLowerController,
     OutlookIntegrationController,
     EmailSendController,
     EmailInboxController,
@@ -155,6 +159,7 @@ import { IntegrationNotificationService } from './integration-notification.servi
     XeroLoggerService,
     IntegrationSyncLogService,
     IntegrationEntityMappingService,
+    XeroIntegrationService,
   ],
 })
 export class IntegrationsModule { }
