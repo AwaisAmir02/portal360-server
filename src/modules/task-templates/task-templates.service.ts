@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ForbiddenException,
   Injectable,
   NotFoundException,
@@ -7,6 +8,29 @@ import { AuthenticatedUser } from '../../common/interfaces/authenticated-user.in
 import { PrismaService } from '../../prisma/prisma.service';
 import { CreateTaskTemplateDto } from './dto/create-task-template.dto';
 import { UpdateTaskTemplateDto } from './dto/update-task-template.dto';
+
+const TEMPLATE_SELECT = {
+  id: true,
+  name: true,
+  title: true,
+  description: true,
+  priority: true,
+  billingMode: true,
+  billingRate: true,
+  checklistTemplateId: true,
+  createdAt: true,
+  updatedAt: true,
+  assignees: {
+    select: {
+      userId: true,
+      user: { select: { id: true, firstName: true, lastName: true, email: true } },
+    },
+  },
+  subtasks: {
+    orderBy: { orderIndex: 'asc' as const },
+    select: { id: true, title: true, priority: true, orderIndex: true },
+  },
+} as const;
 
 @Injectable()
 export class TaskTemplatesService {
@@ -18,25 +42,33 @@ export class TaskTemplatesService {
     return actor.clientId;
   }
 
+  private async validateAssignees(
+    assigneeIds: string[],
+    clientId: string,
+  ): Promise<void> {
+    if (!assigneeIds.length) return;
+    const found = await this.prisma.user.count({
+      where: { id: { in: assigneeIds }, clientId },
+    });
+    if (found !== assigneeIds.length) {
+      throw new BadRequestException(
+        'One or more assigneeIds are invalid or do not belong to this workspace',
+      );
+    }
+  }
+
   async list(actor: AuthenticatedUser) {
     const clientId = this.requireClient(actor);
     return this.prisma.taskTemplate.findMany({
       where: { clientId },
       orderBy: { updatedAt: 'desc' },
-      select: {
-        id: true,
-        name: true,
-        title: true,
-        description: true,
-        checklistTemplateId: true,
-        createdAt: true,
-        updatedAt: true,
-      },
+      select: TEMPLATE_SELECT,
     });
   }
 
   async create(actor: AuthenticatedUser, dto: CreateTaskTemplateDto) {
     const clientId = this.requireClient(actor);
+
     let checklistTemplateId: string | null = null;
     if (dto.checklistTemplateId?.trim()) {
       const ct = await this.prisma.checklistTemplate.findFirst({
@@ -45,24 +77,38 @@ export class TaskTemplatesService {
       if (!ct) throw new NotFoundException('Checklist template not found');
       checklistTemplateId = ct.id;
     }
-    return this.prisma.taskTemplate.create({
-      data: {
-        clientId,
-        name: dto.name.trim(),
-        title: dto.title.trim(),
-        description: dto.description?.trim() || null,
-        checklistTemplateId,
-        createdBy: actor.userId,
-      },
-      select: {
-        id: true,
-        name: true,
-        title: true,
-        description: true,
-        checklistTemplateId: true,
-        createdAt: true,
-        updatedAt: true,
-      },
+
+    const assigneeIds = dto.assigneeIds ?? [];
+    await this.validateAssignees(assigneeIds, clientId);
+
+    return this.prisma.$transaction(async (tx) => {
+      const template = await tx.taskTemplate.create({
+        data: {
+          clientId,
+          name: dto.name.trim(),
+          title: dto.title.trim(),
+          description: dto.description?.trim() || null,
+          priority: dto.priority ?? 'MEDIUM',
+          billingMode: dto.billingMode ?? 'time',
+          billingRate: dto.billingRate != null ? dto.billingRate : null,
+          checklistTemplateId,
+          createdBy: actor.userId,
+          assignees: assigneeIds.length
+            ? { create: assigneeIds.map((userId) => ({ userId })) }
+            : undefined,
+          subtasks: dto.subtasks?.length
+            ? {
+                create: dto.subtasks.map((s, i) => ({
+                  title: s.title.trim(),
+                  priority: s.priority ?? 'MEDIUM',
+                  orderIndex: s.orderIndex ?? i,
+                })),
+              }
+            : undefined,
+        },
+        select: TEMPLATE_SELECT,
+      });
+      return template;
     });
   }
 
@@ -85,27 +131,53 @@ export class TaskTemplatesService {
       }
     }
 
-    return this.prisma.taskTemplate.update({
-      where: { id },
-      data: {
-        ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
-        ...(dto.title !== undefined ? { title: dto.title.trim() } : {}),
-        ...(dto.description !== undefined
-          ? { description: dto.description.trim() || null }
-          : {}),
-        ...(checklistTemplateId !== undefined
-          ? { checklistTemplateId }
-          : {}),
-      },
-      select: {
-        id: true,
-        name: true,
-        title: true,
-        description: true,
-        checklistTemplateId: true,
-        createdAt: true,
-        updatedAt: true,
-      },
+    if (dto.assigneeIds) {
+      await this.validateAssignees(dto.assigneeIds, clientId);
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      // Replace assignees if provided
+      if (dto.assigneeIds !== undefined) {
+        await tx.taskTemplateAssignee.deleteMany({ where: { templateId: id } });
+        if (dto.assigneeIds.length) {
+          await tx.taskTemplateAssignee.createMany({
+            data: dto.assigneeIds.map((userId) => ({ templateId: id, userId })),
+          });
+        }
+      }
+
+      // Replace subtasks if provided
+      if (dto.subtasks !== undefined) {
+        await tx.taskTemplateSubtask.deleteMany({ where: { templateId: id } });
+        if (dto.subtasks.length) {
+          await tx.taskTemplateSubtask.createMany({
+            data: dto.subtasks.map((s, i) => ({
+              templateId: id,
+              title: s.title.trim(),
+              priority: s.priority ?? 'MEDIUM',
+              orderIndex: s.orderIndex ?? i,
+            })),
+          });
+        }
+      }
+
+      return tx.taskTemplate.update({
+        where: { id },
+        data: {
+          ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
+          ...(dto.title !== undefined ? { title: dto.title.trim() } : {}),
+          ...(dto.description !== undefined
+            ? { description: dto.description.trim() || null }
+            : {}),
+          ...(dto.priority !== undefined ? { priority: dto.priority } : {}),
+          ...(dto.billingMode !== undefined ? { billingMode: dto.billingMode } : {}),
+          ...(dto.billingRate !== undefined
+            ? { billingRate: dto.billingRate != null ? dto.billingRate : null }
+            : {}),
+          ...(checklistTemplateId !== undefined ? { checklistTemplateId } : {}),
+        },
+        select: TEMPLATE_SELECT,
+      });
     });
   }
 
