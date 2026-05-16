@@ -4,9 +4,11 @@ const REQUIRED_ENV_VARS = [
   'XERO_CLIENT_ID',
   'XERO_CLIENT_SECRET',
   'XERO_REDIRECT_URI',
-  'XERO_WEBHOOK_KEY',
   'INTEGRATION_ENCRYPTION_KEY',
 ] as const;
+
+/** Optional — only needed for inbound Xero webhooks (`/api/integrations/xero/webhook`). */
+const OPTIONAL_ENV_VARS = ['XERO_WEBHOOK_KEY'] as const;
 
 /**
  * Validates all required Xero env vars at module startup — fatal if any are missing.
@@ -28,6 +30,14 @@ export class XeroConfigService implements OnModuleInit {
       const msg = `[XeroConfigService] FATAL: missing required env vars: ${missing.join(', ')}. Set these before starting the server.`;
       this.logger.error(msg);
       throw new Error(msg);
+    }
+
+    for (const key of OPTIONAL_ENV_VARS) {
+      if (!process.env[key]?.trim()) {
+        this.logger.warn(
+          `[XeroConfigService] ${key} is unset — Xero inbound webhooks will be rejected until configured.`,
+        );
+      }
     }
 
     this.logger.log('Xero environment configuration validated OK');
