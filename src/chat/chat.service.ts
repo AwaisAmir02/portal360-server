@@ -34,7 +34,7 @@ export class ChatService {
     private readonly redis: RedisService,
     @Inject(forwardRef(() => WorkflowAutomationService))
     private readonly workflowAutomation: WorkflowAutomationService,
-  ) {}
+  ) { }
 
   private requireClient(actor: AuthenticatedUser): string {
     if (!actor.clientId) {
