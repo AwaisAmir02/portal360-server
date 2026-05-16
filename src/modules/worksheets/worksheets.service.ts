@@ -6,6 +6,7 @@ import {
 import { TenantMemberKind, UserRole } from '@prisma/client';
 import { AuthenticatedUser } from '../../common/interfaces/authenticated-user.interface';
 import { resolveTenantMemberKind } from '../../common/utils/tenant-member-policy.util';
+import { PlanLimitsService } from '../billing/plan-limits.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CreateWorksheetDto } from './dto/create-worksheet.dto';
 import { UpdateWorksheetDto } from './dto/update-worksheet.dto';
@@ -14,6 +15,7 @@ import { UpdateWorksheetDto } from './dto/update-worksheet.dto';
 export class WorksheetsService {
   constructor(
     private readonly prisma: PrismaService,
+    private readonly planLimits: PlanLimitsService,
   ) {}
 
   private requireClient(actor: AuthenticatedUser): string {
@@ -27,6 +29,7 @@ export class WorksheetsService {
     if (actor.role !== UserRole.USER) {
       throw new ForbiddenException('Only USER can create worksheets');
     }
+    await this.planLimits.assertCanCreateWorksheet(clientId);
     return this.prisma.worksheet.create({
       data: {
         name: dto.name.trim(),

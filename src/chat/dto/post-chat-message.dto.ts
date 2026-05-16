@@ -2,10 +2,10 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
   IsArray,
   IsIn,
+  IsInt,
   IsOptional,
   IsString,
   MaxLength,
-  MinLength,
   ValidateNested,
 } from 'class-validator';
 import { Type } from 'class-transformer';
@@ -29,13 +29,14 @@ class ChatAttachmentDto {
 
   @ApiPropertyOptional({ example: 283749 })
   @IsOptional()
+  @IsInt()
+  @Type(() => Number)
   sizeBytes?: number;
 }
 
 export class PostChatMessageDto {
   @ApiProperty({ example: 'Hello team' })
   @IsString()
-  @MinLength(1)
   @MaxLength(4000)
   body!: string;
 

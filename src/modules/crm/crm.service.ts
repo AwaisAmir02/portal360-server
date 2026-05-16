@@ -23,10 +23,14 @@ import { ReorderCrmLeadsDto } from './dto/reorder-crm-leads.dto';
 import { UpdateCrmContactDto } from './dto/update-crm-contact.dto';
 import { UpdateCrmCustomFieldDto } from './dto/update-crm-custom-field.dto';
 import { UpdateCrmLeadDto } from './dto/update-crm-lead.dto';
+import { PlanLimitsService } from '../billing/plan-limits.service';
 
 @Injectable()
 export class CrmService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly planLimits: PlanLimitsService,
+  ) {}
 
   private requireClient(actor: AuthenticatedUser): string {
     if (!actor.clientId) {
@@ -338,6 +342,7 @@ export class CrmService {
       'CRM is not available for client portal accounts',
     );
     const clientId = this.requireClient(actor);
+    await this.planLimits.assertCanCreateLead(clientId);
     const status = dto.status ?? CrmLeadStatus.NEW;
     const maxPos = await this.prisma.crmLead.aggregate({
       where: { clientId, status },

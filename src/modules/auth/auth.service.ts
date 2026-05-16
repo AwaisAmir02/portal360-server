@@ -36,6 +36,7 @@ import { slugify } from '../../common/utils/slug.util';
 import { PrismaService } from '../../prisma/prisma.service';
 import { QUEUE_EMAIL } from '../../queue/queue.constants';
 import type { EmailJobData } from '../../queue/processors/email.processor';
+import { PlanLimitsService } from '../billing/plan-limits.service';
 import { RedisService } from '../../redis/redis.service';
 import { ChangePasswordDto } from './dto/change-password.dto';
 import { ForgotPasswordDto } from './dto/forgot-password.dto';
@@ -103,6 +104,7 @@ export class AuthService {
     private readonly jwt: JwtService,
     private readonly config: ConfigService,
     private readonly redis: RedisService,
+    private readonly planLimits: PlanLimitsService,
     private readonly sms: SmsService,
     private readonly emailService: EmailService,
     @Optional()
@@ -548,6 +550,8 @@ export class AuthService {
     if (!invite || invite.email !== email || invite.expiresAt <= new Date()) {
       throw new BadRequestException('Invalid or expired invite for this email');
     }
+
+    await this.planLimits.assertCanCreateUser(invite.clientId);
 
     const passwordHash = await bcrypt.hash(dto.password, 12);
 

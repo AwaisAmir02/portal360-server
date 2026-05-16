@@ -32,6 +32,7 @@
     "db:repair-crm-drafts-migration": "node ./node_modules/prisma/build/index.js db execute --file ./scripts/repair-20260331093847-crm-drafts-partial.sql --config ./prisma.config.ts",
     "db:repair-crm-v2-existing": "node ./node_modules/prisma/build/index.js db execute --file ./scripts/repair-20260401-crm-v2-for-existing-db.sql --config ./prisma.config.ts",
     "db:repair-portal-call-log": "node ./node_modules/prisma/build/index.js db execute --file ./scripts/repair-portal-call-log-table.sql --config ./prisma.config.ts",
+    "db:repair-chat-reply-to": "node ./node_modules/prisma/build/index.js db execute --file ./scripts/repair-chat-reply-to.sql --config ./prisma.config.ts",
     "db:import:neon-to-azure": "bash scripts/import-neon-to-azure.sh",
     "prisma:studio": "node ./node_modules/prisma/build/index.js studio --config ./prisma.config.ts",
     "prisma:seed": "prisma db seed",

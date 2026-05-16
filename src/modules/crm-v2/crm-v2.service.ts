@@ -775,6 +775,9 @@ export class CrmV2Service {
     const existing = await db.user.findUnique({
       where: { email: emailNorm },
     });
+    if (!existing) {
+      await this.planLimits.assertCanCreateUser(params.clientId);
+    }
     if (existing) {
       if (existing.clientId !== params.clientId) {
         throw new ConflictException(
@@ -903,6 +906,9 @@ export class CrmV2Service {
       };
     }
 
+    await this.planLimits.assertCanCreateEntity(clientId);
+    await this.planLimits.assertCanCreateContact(clientId);
+
     const { firstName, lastName, contactEmail } = this.splitXeroContactNames(mapped);
     const entityLabel = mapped.name.trim() || 'Xero contact';
 
@@ -984,6 +990,9 @@ export class CrmV2Service {
         alreadyLinked: true as const,
       };
     }
+
+    await this.planLimits.assertCanCreateEntity(clientId);
+    await this.planLimits.assertCanCreateContact(clientId);
 
     const blank = '-';
     const displayName =
@@ -1075,6 +1084,9 @@ export class CrmV2Service {
         alreadyLinked: true as const,
       };
     }
+
+    await this.planLimits.assertCanCreateEntity(clientId);
+    await this.planLimits.assertCanCreateContact(clientId);
 
     const blank = '-';
     const displayName =
@@ -1185,6 +1197,15 @@ export class CrmV2Service {
     const resolvedEntityKind = entityTypeMap[dto.entity.entityType];
     if (resolvedEntityKind === 'INDIVIDUAL' && dto.contacts.length > 1) {
       throw new BadRequestException('Individual entities may only have one linked contact');
+    }
+
+    let contactsToCreate = dto.contacts.length;
+    if (resolvedEntityKind === 'INDIVIDUAL' && contactsToCreate === 0) {
+      contactsToCreate = 1;
+    }
+    await this.planLimits.assertCanCreateEntity(clientId);
+    if (contactsToCreate > 0) {
+      await this.planLimits.assertCanCreateContact(clientId, contactsToCreate);
     }
 
     const parentIdRaw = dto.entity.parentEntityId?.trim();
@@ -1457,11 +1478,14 @@ export class CrmV2Service {
         ? this.applyMask(row.accountNumber)
         : row.accountNumber,
       ausKey: protectedEntityFields.has('ausKey') ? this.applyMask(row.ausKey) : row.ausKey,
-      contacts: row.contacts.map((c) => ({
-        ...c,
-        tfn: protectedContactFields.has('tfn') ? this.applyMask(c.tfn) : c.tfn,
-        din: protectedContactFields.has('din') ? this.applyMask(c.din) : c.din,
-      })),
+      contacts: row.contacts.map((c) => {
+        const { portalPassword: _pw, ...safe } = c;
+        return {
+          ...safe,
+          tfn: protectedContactFields.has('tfn') ? this.applyMask(c.tfn) : c.tfn,
+          din: protectedContactFields.has('din') ? this.applyMask(c.din) : c.din,
+        };
+      }),
     }));
     return { rows: maskedRows, total, page, pageSize };
   }
@@ -1799,6 +1823,10 @@ export class CrmV2Service {
   async createStandaloneContact(actor: AuthenticatedUser, dto: CreateCrmV2ContactDto) {
     await assertNotClientPortal(actor, this.prisma);
     const clientId = this.requireClient(actor);
+    await this.planLimits.assertCanCreateContact(clientId);
+    if (dto.hasPortalAccess) {
+      await this.planLimits.assertCanEnablePortalAccess(clientId);
+    }
     const portalHash =
       dto.hasPortalAccess && dto.portalPassword ? await hash(dto.portalPassword, 10) : null;
     const created = await this.prisma.crmContactV2.create({
@@ -1848,6 +1876,11 @@ export class CrmV2Service {
           'Individual entities support only one contact. Edit or remove the existing contact.',
         );
       }
+    }
+
+    await this.planLimits.assertCanCreateContact(clientId);
+    if (dto.hasPortalAccess) {
+      await this.planLimits.assertCanEnablePortalAccess(clientId);
     }
 
     const portalHash =
@@ -1933,10 +1966,21 @@ export class CrmV2Service {
 
     const nextPortalAccess =
       dto.hasPortalAccess !== undefined ? dto.hasPortalAccess : existing.hasPortalAccess;
+
+    const enablingPortal =
+      nextPortalAccess && !existing.hasPortalAccess;
+    if (enablingPortal) {
+      await this.planLimits.assertCanEnablePortalAccess(clientId);
+    }
+
     if (dto.portalPassword !== undefined) {
+      const raw = dto.portalPassword?.trim() ?? '';
+      const looksHashed = /^\$2[aby]\$\d{2}\$/.test(raw);
       data.portalPassword =
-        nextPortalAccess && dto.portalPassword?.trim()
-          ? await hash(dto.portalPassword.trim(), 10)
+        nextPortalAccess && raw
+          ? looksHashed
+            ? raw
+            : await hash(raw, 10)
           : null;
     } else if (dto.hasPortalAccess === false) {
       data.portalPassword = null;
@@ -1961,6 +2005,33 @@ export class CrmV2Service {
           where: { id: portalLogin.id },
           data: { email: newNorm },
         });
+      }
+    }
+
+    if (
+      updated.hasPortalAccess &&
+      !updated.portalPassword &&
+      !updated.email.trim()
+    ) {
+      throw new BadRequestException(
+        'Portal access requires a contact email for sign-in.',
+      );
+    }
+
+    if (updated.hasPortalAccess && !updated.portalPassword) {
+      const priorLogin = await this.prisma.user.findFirst({
+        where: {
+          clientId,
+          email: updated.email.trim().toLowerCase(),
+          memberKind: TenantMemberKind.CLIENT_PORTAL,
+          isActive: true,
+        },
+        select: { id: true },
+      });
+      if (!priorLogin) {
+        throw new BadRequestException(
+          'Set a portal password when enabling client portal access, or save a password and use Sync portal login on the entity.',
+        );
       }
     }
 

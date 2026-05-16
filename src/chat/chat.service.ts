@@ -72,6 +72,13 @@ export class ChatService {
       throw new ForbiddenException('Platform admin has no tenant chat');
     }
 
+    const hasAttachments = (dto.attachments ?? []).some(
+      (a) => a.fileName?.trim() && a.fileUrl?.trim(),
+    );
+    if (!dto.body?.trim() && !hasAttachments) {
+      throw new BadRequestException('Message body or attachment is required');
+    }
+
     const roomKey = dto.roomKey?.trim() || 'general';
     const encodedBody = this.encodeMessageBody(dto);
     const row = await this.prisma.tenantChatMessage.create({
@@ -129,18 +136,29 @@ export class ChatService {
   }
 
   private encodeMessageBody(dto: PostChatMessageDto): string {
-    const body = dto.body.trim();
+    const body = (dto.body ?? '').trim();
     const attachments = (dto.attachments ?? [])
       .map((a) => ({
         fileName: a.fileName?.trim() || '',
         fileUrl: a.fileUrl?.trim() || '',
         mimeType: a.mimeType?.trim() || null,
-        sizeBytes: typeof a.sizeBytes === 'number' ? a.sizeBytes : null,
+        sizeBytes:
+          typeof a.sizeBytes === 'number' && Number.isFinite(a.sizeBytes)
+            ? a.sizeBytes
+            : null,
       }))
       .filter((a) => a.fileName && a.fileUrl)
       .slice(0, 5);
-    const messageType = dto.messageType ?? 'text';
+    const messageType =
+      dto.messageType === 'file' || dto.messageType === 'voice'
+        ? dto.messageType
+        : attachments.length > 0
+          ? 'file'
+          : 'text';
     if (attachments.length === 0 && messageType === 'text') {
+      if (!body) {
+        throw new BadRequestException('Message body is required');
+      }
       return body;
     }
     return `${CHAT_RICH_PREFIX}${JSON.stringify({

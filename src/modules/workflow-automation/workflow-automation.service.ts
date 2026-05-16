@@ -25,6 +25,7 @@ import { AzureOpenAiService } from '../../common/services/azure-openai.service';
 import { assertNotClientPortal } from '../../common/utils/tenant-member-policy.util';
 import { PrismaService } from '../../prisma/prisma.service';
 import { EmailSendService } from '../integrations/email/email-send.service';
+import { PlanLimitsService } from '../billing/plan-limits.service';
 import { MeetingsService } from '../meetings/meetings.service';
 import { CreateWorkflowDto } from './dto/create-workflow.dto';
 import { GenerateWorkflowFromPromptDto } from './dto/generate-workflow-from-prompt.dto';
@@ -125,6 +126,7 @@ export class WorkflowAutomationService {
     private readonly emailSendService: EmailSendService,
     private readonly meetingsService: MeetingsService,
     private readonly conditionEvaluator: ConditionEvaluatorService,
+    private readonly planLimits: PlanLimitsService,
   ) {}
 
   private async assertWorkspaceMember(
@@ -1313,6 +1315,7 @@ export class WorkflowAutomationService {
         existing: true,
       };
     }
+    await this.planLimits.assertCanCreateEntity(clientId);
     const created = await this.prisma.crmEntityV2.create({
       data: {
         clientId,
@@ -1356,6 +1359,7 @@ export class WorkflowAutomationService {
     if (existing) {
       return { kind: 'worksheet', ...existing, existing: true };
     }
+    await this.planLimits.assertCanCreateWorksheet(clientId);
     const created = await this.prisma.worksheet.create({
       data: {
         name,

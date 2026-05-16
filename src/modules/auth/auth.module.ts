@@ -13,11 +13,13 @@ import { JwtAccessStrategy } from './strategies/jwt-access.strategy';
 import { SmsService } from '../../common/services/sms.service';
 import { EmailModule } from '../../email/email.module';
 import { RedisModule } from '../../redis/redis.module';
+import { BillingModule } from '../billing/billing.module';
 
 @Module({
   imports: [
     EmailModule,
     RedisModule,
+    BillingModule,
     IntegrationsModule,
     PassportModule.register({ defaultStrategy: 'jwt' }),
     JwtModule.registerAsync({

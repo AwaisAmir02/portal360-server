@@ -40,7 +40,7 @@ export class PlanLimitsService {
   /**
    * Parses plan.limits values like 50, "1-5" (→5), "Unlimited", "5 per workspace" (→5).
    */
-  private parseNumericPlanLimit(raw: unknown): number | null {
+  parseNumericPlanLimit(raw: unknown): number | null {
     if (raw == null) return null;
     if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
     if (typeof raw === 'string') {
@@ -58,10 +58,15 @@ export class PlanLimitsService {
     return null;
   }
 
-  /** Max worksheets: numeric cap, or (N per workspace) × workspace slots from plan. */
-  private workspaceCapFromLimits(limits: PlanLimits): number | null {
+  /** CRM client records (household / client groups) — plan `workspaces` / `maxWorkspaces`. */
+  private clientRecordCapFromLimits(limits: PlanLimits): number | null {
     const raw = limits['workspaces'] ?? limits['maxWorkspaces'];
-    if (raw == null) return null;
+    return this.parseNumericPlanLimit(raw);
+  }
+
+  /** Productivity Centre worksheets — plan `worksheets` / `maxWorksheets`. */
+  private worksheetCapFromLimits(limits: PlanLimits): number | null {
+    const raw = limits['worksheets'] ?? limits['maxWorksheets'];
     return this.parseNumericPlanLimit(raw);
   }
 
@@ -70,10 +75,14 @@ export class PlanLimitsService {
     return Math.min(100, Math.round((used / limit) * 100));
   }
 
-  /** Parse plan.limits.storage like "1GB", "500MB", or numeric fileStorageMB. */
+  /** Parse plan storage: `storageGB`, `storage`, `fileStorage`, or `fileStorageMB`. */
   parseStorageLimitBytes(limits: PlanLimits): number | null {
+    const storageGb = this.parseNumericPlanLimit(limits['storageGB']);
+    if (storageGb != null) return Math.round(storageGb * 1024 ** 3);
+
     const mbOnly = this.normalizeLimit(limits['fileStorageMB']);
     if (mbOnly != null) return Math.round(mbOnly * 1024 * 1024);
+
     const raw = limits['storage'] ?? limits['fileStorage'];
     if (raw == null) return null;
     if (typeof raw === 'number') {
@@ -131,7 +140,8 @@ export class PlanLimitsService {
     }
     const limits = (sub.plan.limits ?? {}) as PlanLimits;
     const limitBytes = this.parseStorageLimitBytes(limits);
-    const rawStorage = limits['storage'];
+    const rawStorage =
+      limits['storageGB'] ?? limits['storage'] ?? limits['fileStorage'];
     const limitLabel =
       typeof rawStorage === 'string'
         ? rawStorage.trim()
@@ -149,7 +159,7 @@ export class PlanLimitsService {
   }
 
   /**
-   * One payload for shell / billing UI: storage, seats, worksheets, CRM contacts/entities, tasks.
+   * Aggregated usage for billing UI — each meter maps to catalog plan.limits keys.
    */
   async getTenantUsageSnapshot(clientId: string): Promise<{
     planName: string | null;
@@ -163,6 +173,7 @@ export class PlanLimitsService {
     };
     users: { used: number; limit: number | null; percentUsed: number | null };
     worksheets: { used: number; limit: number | null; percentUsed: number | null };
+    clientRecords: { used: number; limit: number | null; percentUsed: number | null };
     contacts: { used: number; limit: number | null; percentUsed: number | null };
     crmEntities: { used: number; limit: number | null; percentUsed: number | null };
     tasks: { used: number; limit: number | null; percentUsed: number | null };
@@ -170,16 +181,18 @@ export class PlanLimitsService {
     const [
       usedBytes,
       userUsed,
-      workspaceUsed,
+      worksheetUsed,
+      clientRecordUsed,
       contactUsed,
-      leadUsed,
+      entityUsed,
       taskUsed,
     ] = await Promise.all([
       this.sumTenantPersonalFileBytes(clientId),
       this.prisma.user.count({ where: { clientId, isActive: true } }),
+      this.prisma.worksheet.count({ where: { clientId, isDeleted: false } }),
       this.prisma.crmClientRecordV2.count({ where: { clientId } }),
-      this.prisma.crmContact.count({ where: { clientId } }),
-      this.prisma.crmLead.count({ where: { clientId } }),
+      this.prisma.crmContactV2.count({ where: { clientId } }),
+      this.prisma.crmEntityV2.count({ where: { clientId } }),
       this.prisma.task.count({ where: { clientId, isDeleted: false } }),
     ]);
 
@@ -188,13 +201,11 @@ export class PlanLimitsService {
       include: { plan: true },
     });
 
-    const emptyMeters = {
-      users: { used: userUsed, limit: null, percentUsed: null },
-      worksheets: { used: workspaceUsed, limit: null, percentUsed: null },
-      contacts: { used: contactUsed, limit: null, percentUsed: null },
-      crmEntities: { used: leadUsed, limit: null, percentUsed: null },
-      tasks: { used: taskUsed, limit: null, percentUsed: null },
-    };
+    const emptyMeter = (used: number) => ({
+      used,
+      limit: null as number | null,
+      percentUsed: null as number | null,
+    });
 
     if (!sub) {
       return {
@@ -207,13 +218,19 @@ export class PlanLimitsService {
           percentUsed: null,
           limitLabel: null,
         },
-        ...emptyMeters,
+        users: emptyMeter(userUsed),
+        worksheets: emptyMeter(worksheetUsed),
+        clientRecords: emptyMeter(clientRecordUsed),
+        contacts: emptyMeter(contactUsed),
+        crmEntities: emptyMeter(entityUsed),
+        tasks: emptyMeter(taskUsed),
       };
     }
 
     const limits = (sub.plan.limits ?? {}) as PlanLimits;
     const limitBytes = this.parseStorageLimitBytes(limits);
-    const rawStorage = limits['storage'];
+    const rawStorage =
+      limits['storageGB'] ?? limits['storage'] ?? limits['fileStorage'];
     const limitLabel =
       typeof rawStorage === 'string'
         ? rawStorage.trim()
@@ -225,9 +242,10 @@ export class PlanLimitsService {
     const userLimit = this.parseNumericPlanLimit(
       limits['users'] ?? limits['maxUsers'],
     );
-    const workspaceLimit = this.workspaceCapFromLimits(limits);
+    const worksheetLimit = this.worksheetCapFromLimits(limits);
+    const clientRecordLimit = this.clientRecordCapFromLimits(limits);
     const contactLimit = this.parseNumericPlanLimit(limits['contacts']);
-    const clientsLimit = this.parseNumericPlanLimit(
+    const entityLimit = this.parseNumericPlanLimit(
       limits['clients'] ?? limits['maxClients'],
     );
     const taskLimit = this.parseNumericPlanLimit(
@@ -250,9 +268,14 @@ export class PlanLimitsService {
         percentUsed: this.meterPct(userUsed, userLimit),
       },
       worksheets: {
-        used: workspaceUsed,
-        limit: workspaceLimit,
-        percentUsed: this.meterPct(workspaceUsed, workspaceLimit),
+        used: worksheetUsed,
+        limit: worksheetLimit,
+        percentUsed: this.meterPct(worksheetUsed, worksheetLimit),
+      },
+      clientRecords: {
+        used: clientRecordUsed,
+        limit: clientRecordLimit,
+        percentUsed: this.meterPct(clientRecordUsed, clientRecordLimit),
       },
       contacts: {
         used: contactUsed,
@@ -260,9 +283,9 @@ export class PlanLimitsService {
         percentUsed: this.meterPct(contactUsed, contactLimit),
       },
       crmEntities: {
-        used: leadUsed,
-        limit: clientsLimit,
-        percentUsed: this.meterPct(leadUsed, clientsLimit),
+        used: entityUsed,
+        limit: entityLimit,
+        percentUsed: this.meterPct(entityUsed, entityLimit),
       },
       tasks: {
         used: taskUsed,
@@ -316,51 +339,154 @@ export class PlanLimitsService {
     if (sub.status === 'EXPIRED' || sub.status === 'CANCELED') {
       throw new ForbiddenException('Subscription is not active');
     }
-    const limits = (sub.plan.limits ?? {}) as PlanLimits;
-    return limits;
+    return (sub.plan.limits ?? {}) as PlanLimits;
   }
 
-  async assertCanCreateUser(clientId: string): Promise<void> {
+  private async assertCapacity(
+    clientId: string,
+    current: number,
+    additional: number,
+    max: number | null,
+    resourceLabel: string,
+  ): Promise<void> {
+    if (max == null) return;
+    if (current + additional > max) {
+      throw new ForbiddenException(
+        `Plan limit exceeded: max ${resourceLabel} is ${max}`,
+      );
+    }
+  }
+
+  async assertCanCreateUser(clientId: string, additional = 1): Promise<void> {
     const limits = await this.getPlanLimits(clientId);
     const maxUsers = this.parseNumericPlanLimit(
       limits['users'] ?? limits['maxUsers'],
     );
-    if (maxUsers == null) return;
     const current = await this.prisma.user.count({
       where: { clientId, isActive: true },
     });
-    if (current >= maxUsers) {
-      throw new ForbiddenException(
-        `Plan limit exceeded: max users is ${maxUsers}`,
-      );
-    }
+    await this.assertCapacity(
+      clientId,
+      current,
+      additional,
+      maxUsers,
+      'users',
+    );
   }
 
-  async assertCanCreateWorkspace(clientId: string): Promise<void> {
+  /** CRM client record (client group / household). */
+  async assertCanCreateWorkspace(
+    clientId: string,
+    additional = 1,
+  ): Promise<void> {
     const limits = await this.getPlanLimits(clientId);
-    const max = this.workspaceCapFromLimits(limits);
-    if (max == null) return;
-    const current = await this.prisma.crmClientRecordV2.count({ where: { clientId } });
-    if (current >= max) {
-      throw new ForbiddenException(
-        `Plan limit exceeded: max workspaces is ${max}`,
-      );
-    }
+    const max = this.clientRecordCapFromLimits(limits);
+    const current = await this.prisma.crmClientRecordV2.count({
+      where: { clientId },
+    });
+    await this.assertCapacity(
+      clientId,
+      current,
+      additional,
+      max,
+      'client workspaces',
+    );
   }
 
-  async assertCanCreateTask(clientId: string): Promise<void> {
+  /** Productivity Centre worksheet. */
+  async assertCanCreateWorksheet(
+    clientId: string,
+    additional = 1,
+  ): Promise<void> {
+    const limits = await this.getPlanLimits(clientId);
+    const max = this.worksheetCapFromLimits(limits);
+    const current = await this.prisma.worksheet.count({
+      where: { clientId, isDeleted: false },
+    });
+    await this.assertCapacity(
+      clientId,
+      current,
+      additional,
+      max,
+      'worksheets',
+    );
+  }
+
+  /** CRM entity (company, trust, individual, etc.). */
+  async assertCanCreateEntity(
+    clientId: string,
+    additional = 1,
+  ): Promise<void> {
+    const limits = await this.getPlanLimits(clientId);
+    const max = this.parseNumericPlanLimit(
+      limits['clients'] ?? limits['maxClients'],
+    );
+    const current = await this.prisma.crmEntityV2.count({ where: { clientId } });
+    await this.assertCapacity(
+      clientId,
+      current,
+      additional,
+      max,
+      'entities',
+    );
+  }
+
+  /** Contacts with client portal login enabled (`maxClientsWithPortalAccess` on plan). */
+  async assertCanEnablePortalAccess(
+    clientId: string,
+    additional = 1,
+  ): Promise<void> {
+    const limits = await this.getPlanLimits(clientId);
+    const max = this.parseNumericPlanLimit(
+      limits['clientsWithPortalAccess'] ??
+        limits['maxClientsWithPortalAccess'],
+    );
+    const current = await this.prisma.crmContactV2.count({
+      where: { clientId, hasPortalAccess: true },
+    });
+    await this.assertCapacity(
+      clientId,
+      current,
+      additional,
+      max,
+      'clients with portal access',
+    );
+  }
+
+  async assertCanCreateContact(
+    clientId: string,
+    additional = 1,
+  ): Promise<void> {
+    const limits = await this.getPlanLimits(clientId);
+    const max = this.parseNumericPlanLimit(limits['contacts']);
+    const current = await this.prisma.crmContactV2.count({ where: { clientId } });
+    await this.assertCapacity(
+      clientId,
+      current,
+      additional,
+      max,
+      'contacts',
+    );
+  }
+
+  async assertCanCreateLead(clientId: string, additional = 1): Promise<void> {
+    const limits = await this.getPlanLimits(clientId);
+    const max = this.parseNumericPlanLimit(
+      limits['leads'] ?? limits['maxLeads'],
+    );
+    if (max == null) return;
+    const current = await this.prisma.crmLead.count({ where: { clientId } });
+    await this.assertCapacity(clientId, current, additional, max, 'leads');
+  }
+
+  async assertCanCreateTask(clientId: string, additional = 1): Promise<void> {
     const limits = await this.getPlanLimits(clientId);
     const max = this.parseNumericPlanLimit(
       limits['tasks'] ?? limits['maxTasks'],
     );
-    if (max == null) return;
     const current = await this.prisma.task.count({
       where: { clientId, isDeleted: false },
     });
-    if (current >= max) {
-      throw new ForbiddenException(
-        `Plan limit exceeded: max tasks is ${max}`,
-      );
-    }
+    await this.assertCapacity(clientId, current, additional, max, 'tasks');
   }
 }

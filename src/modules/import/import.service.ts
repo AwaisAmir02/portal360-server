@@ -1,6 +1,7 @@
 import { Injectable, BadRequestException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AzureOpenAiService } from '../../common/services/azure-openai.service';
+import { PlanLimitsService } from '../billing/plan-limits.service';
 import type { AuthenticatedUser } from '../../common/interfaces/authenticated-user.interface';
 import { ImportResourceType } from './dto/import-csv.dto';
 import { parse } from 'csv-parse/sync';
@@ -92,7 +93,15 @@ export class ImportService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly openai: AzureOpenAiService,
+    private readonly planLimits: PlanLimitsService,
   ) {}
+
+  private requireClientId(user: AuthenticatedUser): string {
+    if (!user.clientId) {
+      throw new BadRequestException('Client scope is required');
+    }
+    return user.clientId;
+  }
 
   // ─── Field definitions ───────────────────────────────────────────────────
 
@@ -262,6 +271,7 @@ Rules:
         if (n(row.notes)) data['notes'] = n(row.notes);
         if (n(row.clientAlert)) data['clientAlert'] = n(row.clientAlert);
         if (n(row.hourlyRate)) data['hourlyRate'] = parseFloat(row.hourlyRate);
+        await this.planLimits.assertCanCreateEntity(this.requireClientId(user));
         await this.prisma.crmEntityV2.create({ data: data as any });
         results.success++;
       } catch (e: unknown) {
@@ -310,6 +320,7 @@ Rules:
           residentialCountry: n(row.residentialCountry),
         };
         if (n(row.notes)) contactData['notes'] = n(row.notes);
+        await this.planLimits.assertCanCreateContact(this.requireClientId(user));
         await this.prisma.crmContactV2.create({ data: contactData as any });
         results.success++;
       } catch (e: unknown) {
@@ -336,6 +347,7 @@ Rules:
           });
           assignedUserId = u?.id;
         }
+        await this.planLimits.assertCanCreateLead(this.requireClientId(user));
         await this.prisma.crmLead.create({
           data: {
             clientId: user.clientId!,
@@ -389,6 +401,7 @@ Rules:
         }
         const status = VALID_STATUS.includes(row.status?.toUpperCase()) ? (row.status.toUpperCase() as any) : 'TODO';
         const priority = VALID_PRIORITY.includes(row.priority?.toUpperCase()) ? (row.priority.toUpperCase() as any) : 'MEDIUM';
+        await this.planLimits.assertCanCreateTask(this.requireClientId(user));
         const task = await this.prisma.task.create({
           data: {
             clientId: user.clientId!,
@@ -423,6 +436,7 @@ Rules:
       try {
         const existing = await this.prisma.user.findFirst({ where: { clientId: user.clientId!, email } });
         if (existing) { results.skipped++; continue; }
+        await this.planLimits.assertCanCreateUser(this.requireClientId(user));
         const tempPw = Math.random().toString(36).slice(-10);
         const passwordHash = await bcrypt.hash(tempPw, 10);
         await this.prisma.user.create({
