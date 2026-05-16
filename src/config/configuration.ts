@@ -27,6 +27,21 @@ export default () => {
       googleAuthEnabled:
         process.env.ENABLE_GOOGLE_AUTH !== 'false' &&
         process.env.ENABLE_GOOGLE_AUTH !== '0',
+      xeroAuthEnabled:
+        process.env.ENABLE_XERO_AUTH !== 'false' &&
+        process.env.ENABLE_XERO_AUTH !== '0',
+      xeroAuth: {
+        clientId: process.env.XERO_CLIENT_ID ?? '',
+        clientSecret: process.env.XERO_CLIENT_SECRET ?? '',
+        redirectUri:
+          process.env.XERO_AUTH_REDIRECT_URI?.trim() ||
+          'http://localhost:8080/xero/login-callback',
+        browserRedirectBase:
+          process.env.XERO_AUTH_BROWSER_REDIRECT_BASE?.trim() ||
+          process.env.XERO_OAUTH_BROWSER_REDIRECT_BASE?.trim() ||
+          process.env.APP_PUBLIC_URL?.trim() ||
+          'http://localhost:3000',
+      },
       resetPasswordBaseUrl: process.env.RESET_PASSWORD_BASE_URL ?? '',
       /** When false, POST /auth/register (without invite) skips prior signup OTP. Default is true (secure); set REQUIRE_SIGNUP_EMAIL_VERIFICATION=false for local dev only. */
       requireSignupEmailVerification: (() => {
@@ -123,10 +138,12 @@ export default () => {
         scopes: process.env.OUTLOOK_OAUTH_SCOPES ?? '',
       },
     },
-    /** After Gmail/Outlook OAuth, browser redirect (e.g. `https://app.example.com`). Falls back to XERO_OAUTH_BROWSER_REDIRECT_BASE. */
+    /** After Gmail/Outlook OAuth, browser redirect (e.g. `https://app.example.com`). */
     oauthBrowserRedirectBase:
-      process.env.INTEGRATION_OAUTH_BROWSER_REDIRECT_BASE ??
-      process.env.XERO_OAUTH_BROWSER_REDIRECT_BASE ??
+      process.env.INTEGRATION_OAUTH_BROWSER_REDIRECT_BASE?.trim() ||
+      process.env.OAUTH_BROWSER_REDIRECT_BASE?.trim() ||
+      process.env.XERO_OAUTH_BROWSER_REDIRECT_BASE?.trim() ||
+      process.env.APP_PUBLIC_URL?.trim() ||
       '',
     storage: {
       accountName: process.env.AZURE_STORAGE_ACCOUNT ?? '',

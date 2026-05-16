@@ -397,6 +397,8 @@ export class EmailMessagesService {
     attachments?: object[];
     providerLabels?: string[];
     threadId?: string;
+    /** Explicit CRM link (e.g. after send or manual mapping). Overrides shared-mailbox mapping only when set. */
+    crmEntityId?: string | null;
   }) {
     const account = await this.prisma.emailAccount.findFirst({
       where: { id: data.accountId, clientId: data.clientId },
@@ -419,9 +421,11 @@ export class EmailMessagesService {
     });
     const sharedMailbox = account?.sharedMailbox;
     const mappedClientId =
-      sharedMailbox?.mailboxType === SharedMailboxType.CLIENT
-        ? sharedMailbox.crmEntityId
-        : null;
+      data.crmEntityId !== undefined
+        ? data.crmEntityId
+        : sharedMailbox?.mailboxType === SharedMailboxType.CLIENT
+          ? sharedMailbox.crmEntityId
+          : null;
 
     const existedBefore = await this.prisma.emailMessage.findUnique({
       where: {

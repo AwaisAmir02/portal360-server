@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -8,6 +9,7 @@ import {
   Param,
   Patch,
   Post,
+  Query,
 } from '@nestjs/common';
 import {
   ApiBearerAuth,
@@ -20,6 +22,7 @@ import { Public } from '../../common/decorators/public.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import type { AuthenticatedUser } from '../../common/interfaces/authenticated-user.interface';
 import { AuthService } from './auth.service';
+import { AuthXeroService } from './auth-xero.service';
 import { ChangePasswordDto } from './dto/change-password.dto';
 import { ForgotPasswordDto } from './dto/forgot-password.dto';
 import { Login2faDto } from './dto/login-2fa.dto';
@@ -85,7 +88,10 @@ const authTokensExample = {
 @ApiTags('Auth')
 @Controller('auth')
 export class AuthController {
-  constructor(private readonly authService: AuthService) {}
+  constructor(
+    private readonly authService: AuthService,
+    private readonly authXero: AuthXeroService,
+  ) {}
 
   @Public()
   @Post('register')
@@ -275,6 +281,41 @@ export class AuthController {
       return { message: 'Google authentication is temporarily disabled' };
     }
     return this.authService.googleLogin(dto);
+  }
+
+  @Public()
+  @Get('xero/authorize')
+  @ApiOperation({
+    summary: 'Start Sign in with Xero',
+    description:
+      'Returns the Xero authorize URL (PKCE). Redirect the browser to `url`. Use mode=signup with planId and clientName for registration.',
+  })
+  xeroAuthorize(
+    @Query('mode') mode?: string,
+    @Query('next') next?: string,
+    @Query('planId') planId?: string,
+    @Query('clientName') clientName?: string,
+  ) {
+    return this.authXero.buildAuthorizeResponse({
+      mode,
+      next,
+      planId,
+      clientName,
+    });
+  }
+
+  @Public()
+  @Get('xero/session')
+  @ApiOperation({
+    summary: 'Redeem Xero sign-in ticket',
+    description:
+      'One-time exchange after browser callback. Returns JWT access and refresh tokens.',
+  })
+  xeroSession(@Query('ticket') ticket?: string) {
+    if (!ticket?.trim()) {
+      throw new BadRequestException('ticket is required');
+    }
+    return this.authXero.redeemSessionTicket(ticket.trim());
   }
 
   @Post('2fa/enable')

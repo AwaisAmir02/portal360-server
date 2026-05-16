@@ -376,6 +376,8 @@ model User {
   timezone                   String?
   profileCompleted           Boolean                     @default(false)
   isActive                   Boolean                     @default(true)
+  /// How this user first registered: GOOGLE | XERO | EMAIL (null = legacy accounts).
+  signupAuthProvider         String?
   role                       UserRole
   /// Set for tenant members with role CLIENT: internal staff vs external client portal (legacy-style split).
   memberKind                 TenantMemberKind?

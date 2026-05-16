@@ -9,6 +9,11 @@ import {
 } from '@prisma/client';
 import { decryptIntegrationSecret } from '../../common/crypto/integration-token.crypto';
 import { PrismaService } from '../../prisma/prisma.service';
+import { randomUUID } from 'crypto';
+import {
+  parseEmailAddressList,
+  parseEmailAddresses,
+} from '../../common/utils/parse-email-addresses';
 import { EmailAccountsService } from './email-accounts.service';
 import { EmailMessagesService } from './email-messages.service';
 
@@ -134,6 +139,7 @@ export class EmailSyncService {
       const subject = getHeader('Subject') || '(no subject)';
       const from = getHeader('From');
       const to = getHeader('To');
+      const cc = getHeader('Cc');
       const date = getHeader('Date');
       const labelIds = (msg.labelIds as string[]) ?? [];
 
@@ -166,7 +172,8 @@ export class EmailSyncService {
         snippet: msg.snippet as string | undefined,
         fromName,
         fromAddress,
-        toAddresses: to ? [to] : [],
+        toAddresses: parseEmailAddresses(to),
+        ccAddresses: parseEmailAddresses(cc),
         folder,
         isRead,
         receivedAt: date ? new Date(date) : new Date(),
@@ -426,12 +433,115 @@ export class EmailSyncService {
 
     const accessToken = this.decryptToken(account.accessTokenEnc);
 
+    let result: { success: boolean; messageId?: string };
     if (account.provider === EmailAccountProvider.GMAIL) {
-      return this.sendViaGmail(accessToken, dto);
+      result = await this.sendViaGmail(accessToken, dto);
     } else if (account.provider === EmailAccountProvider.OUTLOOK) {
-      return this.sendViaOutlook(accessToken, dto);
+      result = await this.sendViaOutlook(accessToken, dto);
+    } else {
+      throw new Error('Unsupported provider for sending');
     }
-    throw new Error('Unsupported provider for sending');
+
+    await this.persistSentMessage(account, dto, result.messageId);
+    void this.syncAccount(account.id).catch((err: unknown) => {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.logger.warn({ msg: 'post_send_sync_failed', accountId: account.id, error: msg });
+    });
+
+    return result;
+  }
+
+  private stripHtml(html?: string | null): string {
+    if (!html) return '';
+    return html
+      .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+      .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/&nbsp;/gi, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  private async resolveCrmEntityIdForSend(
+    clientId: string,
+    dto: import('./dto/send-message.dto').SendMessageDto,
+  ): Promise<string | null> {
+    const explicit = dto.crmEntityId?.trim();
+    if (explicit) return explicit;
+
+    if (dto.replyToMessageId) {
+      const source = await this.prisma.emailMessage.findFirst({
+        where: { id: dto.replyToMessageId, clientId },
+        select: { crmEntityId: true },
+      });
+      if (source?.crmEntityId) return source.crmEntityId;
+    }
+
+    const recipients = parseEmailAddressList([
+      ...dto.to,
+      ...(dto.cc ?? []),
+      ...(dto.bcc ?? []),
+    ]);
+    if (recipients.length === 0) return null;
+
+    const entityByEmail = await this.prisma.crmEntityV2.findFirst({
+      where: {
+        clientId,
+        email: { in: recipients, mode: 'insensitive' },
+      },
+      select: { id: true },
+    });
+    if (entityByEmail) return entityByEmail.id;
+
+    const contact = await this.prisma.crmContactV2.findFirst({
+      where: {
+        clientId,
+        entityId: { not: null },
+        email: { in: recipients, mode: 'insensitive' },
+      },
+      select: { entityId: true },
+    });
+    return contact?.entityId ?? null;
+  }
+
+  private async persistSentMessage(
+    account: {
+      id: string;
+      clientId: string;
+      emailAddress: string;
+    },
+    dto: import('./dto/send-message.dto').SendMessageDto,
+    providerMessageId?: string,
+  ): Promise<void> {
+    const crmEntityId = await this.resolveCrmEntityIdForSend(account.clientId, dto);
+    const externalId =
+      providerMessageId?.trim() || `local-sent-${randomUUID()}`;
+    const bodyText =
+      dto.bodyText?.trim() || this.stripHtml(dto.bodyHtml ?? null);
+    const snippet =
+      bodyText.slice(0, 240) ||
+      this.stripHtml(dto.bodyHtml ?? null).slice(0, 240) ||
+      dto.subject?.trim() ||
+      '(no subject)';
+
+    await this.messages.importMessage({
+      clientId: account.clientId,
+      accountId: account.id,
+      externalId,
+      subject: dto.subject?.trim() || '(no subject)',
+      snippet,
+      fromAddress: account.emailAddress,
+      toAddresses: [...dto.to],
+      ccAddresses: dto.cc ?? [],
+      bodyHtml: dto.bodyHtml ?? undefined,
+      bodyText: bodyText || undefined,
+      folder: EmailFolder.SENT,
+      isRead: true,
+      receivedAt: new Date(),
+      hasAttachments: (dto.attachmentFiles?.length ?? 0) > 0,
+      attachments: [],
+      crmEntityId,
+    });
   }
 
   async listScheduledEmails(

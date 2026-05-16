@@ -16,7 +16,10 @@ export async function handleEmailOAuthBrowserCallback(
 ): Promise<void> {
   const browserBase =
     config.get<string>('oauthBrowserRedirectBase')?.replace(/\/$/, '') ||
+    process.env.INTEGRATION_OAUTH_BROWSER_REDIRECT_BASE?.replace(/\/$/, '') ||
+    process.env.OAUTH_BROWSER_REDIRECT_BASE?.replace(/\/$/, '') ||
     process.env.XERO_OAUTH_BROWSER_REDIRECT_BASE?.replace(/\/$/, '') ||
+    process.env.APP_PUBLIC_URL?.replace(/\/$/, '') ||
     '';
 
   const redirectErr = (message: string, redirectPath?: string) => {

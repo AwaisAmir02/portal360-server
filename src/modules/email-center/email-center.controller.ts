@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ForbiddenException,
   Body,
   Controller,
   Delete,
@@ -99,7 +100,11 @@ export class EmailCenterController {
     @CurrentUser() actor: AuthenticatedUser,
     @Query() query: Record<string, string | undefined>,
   ) {
-    if (!actor.clientId) throw new Error('Client context required');
+    if (!actor.clientId) {
+      throw new ForbiddenException(
+        'Workspace is required before connecting Gmail. Finish onboarding or sign in as the account owner.',
+      );
+    }
     const state = await this.oauthState.createState({
       clientId: actor.clientId,
       userId: actor.userId,
@@ -109,7 +114,17 @@ export class EmailCenterController {
       emailAccountSettings: this.buildOAuthEmailSettings(query),
     });
     const url = this.gmailOAuth.buildAuthorizeUrl(state);
-    return { url };
+    const oauthRedirectUri =
+      this.config.get<string>('integrations.gmail.redirectUri')?.trim() || '';
+    const oauthClientId =
+      this.config.get<string>('integrations.gmail.clientId')?.trim() || '';
+    return {
+      url,
+      oauthRedirectUri,
+      oauthClientId,
+      browserRedirectBase:
+        this.config.get<string>('oauthBrowserRedirectBase')?.trim() || '',
+    };
   }
 
   @Roles(UserRole.USER, UserRole.CLIENT)
@@ -119,7 +134,11 @@ export class EmailCenterController {
     @CurrentUser() actor: AuthenticatedUser,
     @Query() query: Record<string, string | undefined>,
   ) {
-    if (!actor.clientId) throw new Error('Client context required');
+    if (!actor.clientId) {
+      throw new ForbiddenException(
+        'Workspace is required before connecting Outlook. Finish onboarding or sign in as the account owner.',
+      );
+    }
     const state = await this.oauthState.createState({
       clientId: actor.clientId,
       userId: actor.userId,
