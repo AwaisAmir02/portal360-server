@@ -1,13 +1,17 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import type { IntegrationConnection } from '@prisma/client';
+import { PrismaService } from '../../../prisma/prisma.service';
 import { IntegrationsRepository } from '../integrations.repository';
 
 const PROVIDER = 'XPM' as const;
 
 @Injectable()
 export class XpmRepository {
-  constructor(private readonly integrations: IntegrationsRepository) {}
+  constructor(
+    private readonly integrations: IntegrationsRepository,
+    private readonly prisma: PrismaService,
+  ) {}
 
   findConnection(clientId: string): Promise<IntegrationConnection | null> {
     return this.integrations.findConnectionByClientProvider(clientId, PROVIDER);
@@ -96,5 +100,41 @@ export class XpmRepository {
       lastSyncAt: new Date(),
       lastSyncError: error ?? null,
     });
+  }
+
+  async findAllExternalIds(clientId: string, resourceType: string): Promise<string[]> {
+    const rows = await this.prisma.syncedExternalRecord.findMany({
+      where: { clientId, provider: PROVIDER, resourceType },
+      select: { externalId: true },
+    });
+    return rows.map((r) => r.externalId);
+  }
+
+  /** Soft-deletes records by injecting `_archivedAt` into their JSON payload. */
+  async markAsArchived(clientId: string, resourceType: string, externalIds: string[]): Promise<void> {
+    const archivedAt = new Date().toISOString();
+    for (const externalId of externalIds) {
+      const row = await this.prisma.syncedExternalRecord.findUnique({
+        where: {
+          clientId_provider_resourceType_externalId: {
+            clientId, provider: PROVIDER, resourceType, externalId,
+          },
+        },
+        select: { payload: true },
+      });
+      if (!row) continue;
+      const patched: Prisma.InputJsonValue = {
+        ...(row.payload as Record<string, unknown>),
+        _archivedAt: archivedAt,
+      };
+      await this.prisma.syncedExternalRecord.update({
+        where: {
+          clientId_provider_resourceType_externalId: {
+            clientId, provider: PROVIDER, resourceType, externalId,
+          },
+        },
+        data: { payload: patched },
+      });
+    }
   }
 }

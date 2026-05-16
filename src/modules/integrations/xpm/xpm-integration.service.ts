@@ -181,7 +181,8 @@ export class XpmIntegrationService {
 
   async triggerSync(actor: AuthenticatedUser) {
     const clientId = this.requireOwner(actor);
-    return this.sync.syncAll(clientId);
+    // Throws ConflictException (409) if a sync is already running for this client.
+    return this.sync.syncAllLocked(clientId, 'manual');
   }
 
   // ─── Onboarding ────────────────────────────────────────────────────────────

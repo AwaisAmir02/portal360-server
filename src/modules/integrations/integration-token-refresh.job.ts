@@ -104,6 +104,9 @@ export class IntegrationTokenRefreshJob {
         case IntegrationProvider.OUTLOOK:
           await this.tokens.ensureOutlookAccessToken(conn);
           break;
+        case IntegrationProvider.XPM:
+          await this.tokens.ensureXpmAccessToken(conn);
+          break;
         default:
           return { ok: 0, failed: 0 };
       }

@@ -9,7 +9,6 @@ import { ConfigService } from '@nestjs/config';
 import { InjectQueue } from '@nestjs/bullmq';
 import { IntegrationProvider } from '@prisma/client';
 import { Queue } from 'bullmq';
-import { randomUUID } from 'crypto';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { encryptIntegrationSecret, decryptIntegrationSecret } from '../../../common/crypto/integration-token.crypto';
 import type { AuthenticatedUser } from '../../../common/interfaces/authenticated-user.interface';
@@ -190,6 +189,39 @@ export class XeroIntegrationService {
       await this.xeroOAuth.revokeToken(refreshPlain);
     }
 
+    // Best-effort: unsubscribe Xero webhook subscription stored on this connection.
+    if (conn) {
+      const meta = (conn.metadata ?? {}) as Record<string, unknown>;
+      const subscriptionId = typeof meta.webhookSubscriptionId === 'string' ? meta.webhookSubscriptionId : null;
+      if (subscriptionId && conn.accessTokenEnc) {
+        try {
+          const access = decryptIntegrationSecret(conn.accessTokenEnc, encryptionKey);
+          const res = await fetch(
+            `https://api.xero.com/webhooks/subscriptions/${subscriptionId}`,
+            {
+              method: 'DELETE',
+              headers: { Authorization: `Bearer ${access}` },
+            },
+          );
+          if (!res.ok) {
+            this.logger.warn({
+              msg: 'xero_webhook_unsubscribe_failed',
+              clientId,
+              subscriptionId,
+              status: res.status,
+            });
+          }
+        } catch (err) {
+          this.logger.warn({
+            msg: 'xero_webhook_unsubscribe_error',
+            clientId,
+            subscriptionId,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+      }
+    }
+
     // Mark entity mappings as requiring re-sync so push operations recreate them
     // on reconnect rather than trying to update stale Xero IDs.
     await this.prisma.integrationEntityMapping.updateMany({
@@ -231,8 +263,9 @@ export class XeroIntegrationService {
     const remainingMs = Math.max(0, expiresAt - Date.now());
     const tokenFreshnessWindowMinutes = Math.floor(remainingMs / 60000);
     const reconnectRequired =
-      Boolean(conn.lastSyncError) &&
-      /refresh token|invalid_grant|reconnect/i.test(conn.lastSyncError ?? '');
+      conn.status === 'needs_reauth' ||
+      (Boolean(conn.lastSyncError) &&
+        /refresh token|invalid_grant|reconnect/i.test(conn.lastSyncError ?? ''));
     const connectionHealth =
       reconnectRequired || tokenFreshnessWindowMinutes <= 0
         ? 'degraded'
