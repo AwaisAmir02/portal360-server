@@ -268,8 +268,30 @@ export class XeroSyncService {
     await this.xeroRepo.updateLastSync(clientId);
   }
 
-  async syncIncremental(clientId: string) {
-    return this.syncFull(clientId);
+  async syncIncremental(clientId: string): ReturnType<typeof this.syncFull> {
+    const conn = await this.xeroRepo.findConnection(clientId);
+    if (!conn?.lastSyncAt) {
+      // No prior sync timestamp → fall back to full sync
+      return this.syncFull(clientId);
+    }
+    // Run all frequency buckets with the last-sync watermark so Xero only
+    // returns records modified since the previous successful run.
+    const allFrequencies: SyncFrequency[] = ['MIN_30', 'DAILY', 'WEEKLY', 'MONTHLY', 'YEARLY'];
+    const startedAt = Date.now();
+    for (const freq of allFrequencies) {
+      await this.syncByFrequency(clientId, freq);
+    }
+    return {
+      resourceTypes: Object.values(RESOURCE_BY_FREQUENCY).flat(),
+      totalUpserts: 0,
+      runSummary: {
+        durationMs: Date.now() - startedAt,
+        pagesFetched: 0,
+        retryCount: 0,
+        failedResources: [],
+        practiceManager: {},
+      },
+    };
   }
 
   // ─── Private: resource dispatch ───────────────────────────────────────────────

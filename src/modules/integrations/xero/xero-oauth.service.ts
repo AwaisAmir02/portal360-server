@@ -189,7 +189,7 @@ export class XeroOAuthService {
         refresh_token: refreshToken ?? undefined,
         expires_in: expiresIn ?? 1800,
         token_type: 'Bearer',
-        scope: resolveXeroScopesArray(),
+        scope: resolveXeroScopesString(),
       } as any);
     }
     return xero;

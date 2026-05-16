@@ -539,6 +539,9 @@ export class XeroDashboardService {
       : 1800;
 
     const xero = await this.xeroOAuth.buildClient(access, refreshPlain, expiresIn);
+    // updateTenants() populates xero.tenants and initialises the SDK's internal
+    // tenant context — without it the accounting API throws "Unsupported state".
+    await xero.updateTenants();
 
     const companies = await this.companyRepo.findAllForClient(clientId);
     const available =
@@ -583,10 +586,12 @@ export class XeroDashboardService {
   ): Promise<T[]> {
     const settled = await Promise.allSettled(tenants.map((t) => fn(t)));
     const out: T[] = [];
+    let failCount = 0;
     settled.forEach((res, idx) => {
       if (res.status === 'fulfilled') {
         out.push(res.value);
       } else {
+        failCount++;
         this.logger.warn({
           msg: 'xero_dashboard_tenant_failed',
           tenantId: tenants[idx].tenantId,
@@ -595,6 +600,13 @@ export class XeroDashboardService {
         });
       }
     });
+    if (tenants.length > 0 && failCount / tenants.length > 0.5) {
+      this.logger.warn({
+        msg: 'xero_dashboard_rate_limited',
+        failedTenants: failCount,
+        totalTenants: tenants.length,
+      });
+    }
     return out;
   }
 

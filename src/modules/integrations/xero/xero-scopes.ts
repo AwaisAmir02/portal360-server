@@ -25,9 +25,9 @@
  *
  * accounting.journals.read   — Sync: Journals
  *
- * accounting.attachments.read — Sync: Receipts
- *
  * Removed scopes (not used, would cause Marketplace rejection):
+ *   accounting.attachments.read — Receipts are returned by GET /Receipts which
+ *                                 only requires accounting.transactions.read (not attachments)
  *   accounting.settings       — write; Portal360 never modifies Xero settings
  *   accounting.attachments    — write; Portal360 never pushes attachments
  *   assets / assets.read      — Xero Assets module not implemented
@@ -51,7 +51,6 @@ const XERO_READ_SCOPES = [
   'accounting.settings.read',
   'accounting.reports.read',
   'accounting.journals.read',
-  'accounting.attachments.read',
 ];
 
 export const ALL_XERO_ACCOUNTING_SCOPES = [
@@ -99,7 +98,7 @@ export const XERO_RESOURCES_CONFIG: Array<{
   // DAILY
   { resource: 'BankTransactions', scopes: ['accounting.transactions.read'], frequency: 'DAILY' },
   { resource: 'Payments', scopes: ['accounting.transactions.read'], frequency: 'DAILY' },
-  { resource: 'Receipts', scopes: ['accounting.attachments.read'], frequency: 'DAILY' },
+  { resource: 'Receipts', scopes: ['accounting.transactions.read'], frequency: 'DAILY' },
   { resource: 'CreditNotes', scopes: ['accounting.transactions.read'], frequency: 'DAILY' },
   { resource: 'Overpayments', scopes: ['accounting.transactions.read'], frequency: 'DAILY' },
   { resource: 'Prepayments', scopes: ['accounting.transactions.read'], frequency: 'DAILY' },
