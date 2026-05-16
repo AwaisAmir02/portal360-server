@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { Cron, CronExpression } from '@nestjs/schedule';
+import { Cron } from '@nestjs/schedule';
 import {
   IntegrationProvider,
   TenantRoutingMode,
@@ -21,7 +21,7 @@ export class IntegrationTokenRefreshJob {
     private readonly prismaManager: PrismaClientManager,
   ) {}
 
-  @Cron(CronExpression.EVERY_6_HOURS)
+  @Cron('*/30 * * * *')
   async refreshExpiringConnections() {
     const key = this.config.get<string>('integrations.encryptionKey')?.trim();
     if (!key) {
@@ -29,7 +29,9 @@ export class IntegrationTokenRefreshJob {
       return;
     }
 
-    const horizon = new Date(Date.now() + 24 * 60 * 60 * 1000);
+    // Refresh tokens expiring within the next 45 minutes so the 30-min cron
+    // always catches them before the 10-min skew window triggers a live refresh.
+    const horizon = new Date(Date.now() + 45 * 60 * 1000);
     const sharedList =
       await this.repo.findManyConnectionsForProactiveTokenRefresh(horizon);
 

@@ -1,4 +1,5 @@
 import { Injectable, InternalServerErrorException, Logger } from '@nestjs/common';
+import { PrismaService } from '../../../prisma/prisma.service';
 import { IntegrationTokenService } from '../integration-token.service';
 import { IntegrationSyncLogService } from '../integration-sync-log.service';
 import { IntegrationEntityMappingService } from '../integration-entity-mapping.service';
@@ -68,6 +69,7 @@ export class XpmPushService {
   private readonly logger = new Logger(XpmPushService.name);
 
   constructor(
+    private readonly prisma: PrismaService,
     private readonly tokens: IntegrationTokenService,
     private readonly repo: XpmRepository,
     private readonly syncLog: IntegrationSyncLogService,
@@ -446,6 +448,56 @@ export class XpmPushService {
       '  </Time>',
       '</Request>',
     ].filter(Boolean).join('\n');
+  }
+
+  // ─── Bulk Push ────────────────────────────────────────────────────────────────
+
+  async bulkPushClients(clientId: string): Promise<{ pushed: number; failed: number; errors: string[] }> {
+    const leads = await this.prisma.crmLead.findMany({
+      where: { clientId },
+      select: { id: true, title: true, firstName: true, lastName: true, email: true, phone: true, companyName: true },
+    });
+    let pushed = 0;
+    let failed = 0;
+    const errors: string[] = [];
+    for (const lead of leads) {
+      const name =
+        lead.companyName?.trim() ||
+        `${lead.firstName ?? ''} ${lead.lastName ?? ''}`.trim() ||
+        lead.title;
+      if (!name) { failed++; continue; }
+      try {
+        await this.pushClient(clientId, { portalId: lead.id, name, email: lead.email ?? undefined, phone: lead.phone ?? undefined });
+        pushed++;
+      } catch {
+        failed++;
+        errors.push(`lead:${lead.id}`);
+      }
+    }
+    return { pushed, failed, errors };
+  }
+
+  async bulkPushStaff(clientId: string): Promise<{ pushed: number; failed: number; errors: string[] }> {
+    const users = await this.prisma.user.findMany({
+      where: { clientId, isActive: true },
+      select: { id: true, firstName: true, lastName: true, email: true, phone: true },
+    });
+    let pushed = 0;
+    let failed = 0;
+    const errors: string[] = [];
+    for (const user of users) {
+      const firstName = user.firstName?.trim();
+      const lastName = user.lastName?.trim();
+      if (!firstName || !lastName) { failed++; continue; }
+      try {
+        await this.pushStaff(clientId, { portalId: user.id, firstName, lastName, email: user.email ?? undefined, phone: user.phone ?? undefined });
+        pushed++;
+      } catch {
+        failed++;
+        errors.push(`user:${user.id}`);
+      }
+    }
+    return { pushed, failed, errors };
   }
 
   // ─── HTTP Helpers ─────────────────────────────────────────────────────────────

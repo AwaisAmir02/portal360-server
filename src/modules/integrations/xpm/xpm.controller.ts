@@ -256,13 +256,13 @@ export class XpmController {
   @ApiBearerAuth('access-token')
   @Roles(UserRole.USER)
   @Post('push/client')
-  @ApiOperation({ summary: 'Push a Portal360 client record to XPM (create or update)' })
-  @ApiResponse({ status: 200, description: '{ xpmId: string }' })
+  @ApiOperation({ summary: 'Push Portal360 clients to XPM. Empty body = bulk push all CRM leads; with portalId = single push.' })
+  @ApiResponse({ status: 200, description: '{ xpmId: string } | { pushed, failed, errors }' })
   pushClient(
     @CurrentUser() actor: AuthenticatedUser,
     @Body() body: {
-      portalId: string;
-      name: string;
+      portalId?: string;
+      name?: string;
       email?: string;
       phone?: string;
       address?: string;
@@ -270,10 +270,13 @@ export class XpmController {
       country?: string;
       taxNumber?: string;
       groupId?: string;
-    },
+    } = {},
   ) {
-    if (!body.portalId || !body.name) throw new BadRequestException('portalId and name are required');
-    return this.push.pushClient(actor.clientId!, body);
+    if (!body.portalId) {
+      return this.push.bulkPushClients(actor.clientId!);
+    }
+    if (!body.name) throw new BadRequestException('name is required for single-client push');
+    return this.push.pushClient(actor.clientId!, body as Parameters<typeof this.push.pushClient>[1]);
   }
 
   // ─── Push: Job (Portal360 → XPM) ─────────────────────────────────────────────
@@ -281,12 +284,12 @@ export class XpmController {
   @ApiBearerAuth('access-token')
   @Roles(UserRole.USER)
   @Post('push/job')
-  @ApiOperation({ summary: 'Push a Portal360 task/job to XPM (create or update)' })
+  @ApiOperation({ summary: 'Push a Portal360 task/job to XPM. portalId and name required for single push.' })
   pushJob(
     @CurrentUser() actor: AuthenticatedUser,
     @Body() body: {
-      portalId: string;
-      name: string;
+      portalId?: string;
+      name?: string;
       description?: string;
       clientXpmId?: string;
       managerXpmId?: string;
@@ -295,10 +298,13 @@ export class XpmController {
       dueDate?: string;
       status?: string;
       budget?: number;
-    },
+    } = {},
   ) {
-    if (!body.portalId || !body.name) throw new BadRequestException('portalId and name are required');
-    return this.push.pushJob(actor.clientId!, body);
+    if (!body.portalId) {
+      return { pushed: 0, failed: 0, errors: [], message: 'Job bulk push requires individual portalId. Use the sync button on a specific job.' };
+    }
+    if (!body.name) throw new BadRequestException('name is required for single-job push');
+    return this.push.pushJob(actor.clientId!, body as Parameters<typeof this.push.pushJob>[1]);
   }
 
   // ─── Push: Staff (Portal360 → XPM) ───────────────────────────────────────────
@@ -306,23 +312,26 @@ export class XpmController {
   @ApiBearerAuth('access-token')
   @Roles(UserRole.USER)
   @Post('push/staff')
-  @ApiOperation({ summary: 'Push a Portal360 staff member to XPM (create or update)' })
+  @ApiOperation({ summary: 'Push Portal360 staff to XPM. Empty body = bulk push all workspace users; with portalId = single push.' })
   pushStaff(
     @CurrentUser() actor: AuthenticatedUser,
     @Body() body: {
-      portalId: string;
-      firstName: string;
-      lastName: string;
+      portalId?: string;
+      firstName?: string;
+      lastName?: string;
       email?: string;
       phone?: string;
       isPartner?: boolean;
       isManager?: boolean;
-    },
+    } = {},
   ) {
-    if (!body.portalId || !body.firstName || !body.lastName) {
+    if (!body.portalId) {
+      return this.push.bulkPushStaff(actor.clientId!);
+    }
+    if (!body.firstName || !body.lastName) {
       throw new BadRequestException('portalId, firstName and lastName are required');
     }
-    return this.push.pushStaff(actor.clientId!, body);
+    return this.push.pushStaff(actor.clientId!, body as Parameters<typeof this.push.pushStaff>[1]);
   }
 
   // ─── Push: Task type (Portal360 → XPM) ───────────────────────────────────────
@@ -330,18 +339,21 @@ export class XpmController {
   @ApiBearerAuth('access-token')
   @Roles(UserRole.USER)
   @Post('push/task')
-  @ApiOperation({ summary: 'Push a Portal360 task type to XPM (create or update)' })
+  @ApiOperation({ summary: 'Push a Portal360 task type to XPM. portalId and name required for single push.' })
   pushTask(
     @CurrentUser() actor: AuthenticatedUser,
     @Body() body: {
-      portalId: string;
-      name: string;
+      portalId?: string;
+      name?: string;
       description?: string;
       chargeableRate?: number;
-    },
+    } = {},
   ) {
-    if (!body.portalId || !body.name) throw new BadRequestException('portalId and name are required');
-    return this.push.pushTask(actor.clientId!, body);
+    if (!body.portalId) {
+      return { pushed: 0, failed: 0, errors: [], message: 'Task bulk push requires individual portalId. Use the sync button on a specific task type.' };
+    }
+    if (!body.name) throw new BadRequestException('name is required for single-task push');
+    return this.push.pushTask(actor.clientId!, body as Parameters<typeof this.push.pushTask>[1]);
   }
 
   // ─── Push: Timesheet (Portal360 → XPM) ───────────────────────────────────────
@@ -349,23 +361,26 @@ export class XpmController {
   @ApiBearerAuth('access-token')
   @Roles(UserRole.USER)
   @Post('push/timesheet')
-  @ApiOperation({ summary: 'Push a timesheet entry to XPM' })
+  @ApiOperation({ summary: 'Push a timesheet entry to XPM. All fields required for single push.' })
   pushTimesheet(
     @CurrentUser() actor: AuthenticatedUser,
     @Body() body: {
-      portalId: string;
-      jobXpmId: string;
-      staffXpmId: string;
+      portalId?: string;
+      jobXpmId?: string;
+      staffXpmId?: string;
       taskXpmId?: string;
-      date: string;
-      units: number;
+      date?: string;
+      units?: number;
       description?: string;
-    },
+    } = {},
   ) {
-    if (!body.portalId || !body.jobXpmId || !body.staffXpmId || !body.date || body.units == null) {
+    if (!body.portalId) {
+      return { pushed: 0, failed: 0, errors: [], message: 'Timesheet bulk push requires individual portalId. Use the sync button on a specific timesheet.' };
+    }
+    if (!body.jobXpmId || !body.staffXpmId || !body.date || body.units == null) {
       throw new BadRequestException('portalId, jobXpmId, staffXpmId, date and units are required');
     }
-    return this.push.pushTimesheet(actor.clientId!, body);
+    return this.push.pushTimesheet(actor.clientId!, body as Parameters<typeof this.push.pushTimesheet>[1]);
   }
 
   // ─── Groups: Fetch (XPM → Portal360) ─────────────────────────────────────────

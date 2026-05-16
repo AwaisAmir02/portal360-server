@@ -425,27 +425,33 @@ export class MyobIntegrationController {
 
   @Post('push/contact')
   @ApiBearerAuth('access-token') @Roles(UserRole.USER)
-  @ApiOperation({ summary: 'Push contact to MYOB' })
+  @ApiOperation({ summary: 'Push contacts to MYOB. Empty body = bulk push all CRM leads; with portalId = single push.' })
   pushContact(@CurrentUser() actor: AuthenticatedUser, @Body() body: {
-    portalId: string; firstName: string; lastName: string;
+    portalId?: string; firstName?: string; lastName?: string;
     email?: string; phone?: string; companyName?: string; abn?: string;
-  }) {
-    if (!body.portalId || !body.firstName || !body.lastName)
-      throw new BadRequestException('portalId, firstName, lastName required');
-    return this.push.pushContact(actor.clientId!, body);
+  } = {}) {
+    if (!body.portalId) {
+      return this.push.bulkPushContacts(actor.clientId!);
+    }
+    if (!body.firstName || !body.lastName)
+      throw new BadRequestException('portalId, firstName, lastName required for single-contact push');
+    return this.push.pushContact(actor.clientId!, body as Parameters<typeof this.push.pushContact>[1]);
   }
 
   @Post('push/invoice')
   @ApiBearerAuth('access-token') @Roles(UserRole.USER)
-  @ApiOperation({ summary: 'Push invoice to MYOB' })
+  @ApiOperation({ summary: 'Push invoice to MYOB. portalId, customerUid and lineItems required for single push.' })
   pushInvoice(@CurrentUser() actor: AuthenticatedUser, @Body() body: {
-    portalId: string; customerUid: string;
-    lineItems: Array<{ description: string; unitPrice: number; quantity: number }>;
+    portalId?: string; customerUid?: string;
+    lineItems?: Array<{ description: string; unitPrice: number; quantity: number }>;
     date?: string; invoiceNumber?: string;
-  }) {
-    if (!body.portalId || !body.customerUid || !body.lineItems?.length)
+  } = {}) {
+    if (!body.portalId) {
+      return { pushed: 0, failed: 0, errors: [], message: 'Invoice bulk push requires individual portalId. Use the sync button on a specific invoice.' };
+    }
+    if (!body.customerUid || !body.lineItems?.length)
       throw new BadRequestException('portalId, customerUid, lineItems required');
-    return this.push.pushInvoice(actor.clientId!, body);
+    return this.push.pushInvoice(actor.clientId!, body as Parameters<typeof this.push.pushInvoice>[1]);
   }
 
   @Get('sync-logs')

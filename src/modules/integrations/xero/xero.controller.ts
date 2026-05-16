@@ -448,12 +448,12 @@ export class XeroIntegrationController {
   @ApiBearerAuth('access-token')
   @Roles(UserRole.USER)
   @Post('push/contact')
-  @ApiOperation({ summary: 'Push a Portal360 contact to Xero (create or update)' })
+  @ApiOperation({ summary: 'Push Portal360 contacts to Xero. Empty body = bulk push all CRM leads; with portalId = single push.' })
   pushContact(
     @CurrentUser() actor: AuthenticatedUser,
     @Body() body: {
-      portalId: string;
-      name: string;
+      portalId?: string;
+      name?: string;
       email?: string;
       phone?: string;
       firstName?: string;
@@ -465,23 +465,26 @@ export class XeroIntegrationController {
       addressLine1?: string;
       city?: string;
       country?: string;
-    },
+    } = {},
   ) {
-    if (!body.portalId || !body.name) throw new BadRequestException('portalId and name are required');
-    return this.push.pushContact(actor.clientId!, body);
+    if (!body.portalId) {
+      return this.push.bulkPushContacts(actor.clientId!);
+    }
+    if (!body.name) throw new BadRequestException('name is required for single-contact push');
+    return this.push.pushContact(actor.clientId!, body as Parameters<typeof this.push.pushContact>[1]);
   }
 
   @ApiBearerAuth('access-token')
   @Roles(UserRole.USER)
   @Post('push/invoice')
-  @ApiOperation({ summary: 'Push an invoice to Xero (create or update)' })
+  @ApiOperation({ summary: 'Push an invoice to Xero. portalId, contactXeroId and lineItems required for single push.' })
   pushInvoice(
     @CurrentUser() actor: AuthenticatedUser,
     @Body() body: {
-      portalId: string;
-      type: 'ACCREC' | 'ACCPAY';
-      contactXeroId: string;
-      lineItems: Array<{
+      portalId?: string;
+      type?: 'ACCREC' | 'ACCPAY';
+      contactXeroId?: string;
+      lineItems?: Array<{
         description: string;
         quantity: number;
         unitAmount: number;
@@ -493,33 +496,39 @@ export class XeroIntegrationController {
       reference?: string;
       currencyCode?: string;
       status?: 'DRAFT' | 'SUBMITTED' | 'AUTHORISED';
-    },
+    } = {},
   ) {
-    if (!body.portalId || !body.contactXeroId || !body.lineItems?.length) {
+    if (!body.portalId) {
+      return { pushed: 0, failed: 0, errors: [], message: 'Invoice bulk push requires individual portalId. Use the sync button on a specific invoice.' };
+    }
+    if (!body.contactXeroId || !body.lineItems?.length) {
       throw new BadRequestException('portalId, contactXeroId, and lineItems are required');
     }
-    return this.push.pushInvoice(actor.clientId!, body);
+    return this.push.pushInvoice(actor.clientId!, body as Parameters<typeof this.push.pushInvoice>[1]);
   }
 
   @ApiBearerAuth('access-token')
   @Roles(UserRole.USER)
   @Post('push/payment')
-  @ApiOperation({ summary: 'Record a payment against a Xero invoice' })
+  @ApiOperation({ summary: 'Record a payment against a Xero invoice. All fields required for single push.' })
   recordPayment(
     @CurrentUser() actor: AuthenticatedUser,
     @Body() body: {
-      portalId: string;
-      invoiceXeroId: string;
-      accountXeroId: string;
-      amount: number;
-      date: string;
+      portalId?: string;
+      invoiceXeroId?: string;
+      accountXeroId?: string;
+      amount?: number;
+      date?: string;
       reference?: string;
-    },
+    } = {},
   ) {
-    if (!body.portalId || !body.invoiceXeroId || !body.accountXeroId || !body.amount || !body.date) {
+    if (!body.portalId) {
+      return { pushed: 0, failed: 0, errors: [], message: 'Payment bulk push requires individual portalId. Use the sync button on a specific payment.' };
+    }
+    if (!body.invoiceXeroId || !body.accountXeroId || !body.amount || !body.date) {
       throw new BadRequestException('portalId, invoiceXeroId, accountXeroId, amount, date are required');
     }
-    return this.push.recordPayment(actor.clientId!, body);
+    return this.push.recordPayment(actor.clientId!, body as Parameters<typeof this.push.recordPayment>[1]);
   }
 
   @ApiBearerAuth('access-token')

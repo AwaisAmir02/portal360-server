@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { PrismaService } from '../../../prisma/prisma.service';
 import { IntegrationTokenService } from '../integration-token.service';
 import { IntegrationSyncLogService } from '../integration-sync-log.service';
 import { IntegrationEntityMappingService } from '../integration-entity-mapping.service';
@@ -38,6 +39,7 @@ export class MyobPushService {
     private readonly logger = new Logger(MyobPushService.name);
 
     constructor(
+        private readonly prisma: PrismaService,
         private readonly tokens: IntegrationTokenService,
         private readonly repo: MyobRepository,
         private readonly syncLog: IntegrationSyncLogService,
@@ -253,5 +255,36 @@ export class MyobPushService {
             const text = await res.text();
             throw new Error(`MYOB PUT ${res.status}: ${text.slice(0, 200)}`);
         }
+    }
+
+    // ─── Bulk Push ────────────────────────────────────────────────────────────────
+
+    async bulkPushContacts(clientId: string): Promise<{ pushed: number; failed: number; errors: string[] }> {
+        const leads = await this.prisma.crmLead.findMany({
+            where: { clientId },
+            select: { id: true, title: true, firstName: true, lastName: true, email: true, phone: true, companyName: true },
+        });
+        let pushed = 0;
+        let failed = 0;
+        const errors: string[] = [];
+        for (const lead of leads) {
+            const firstName = lead.firstName?.trim() || lead.title.split(' ')[0] || 'Unknown';
+            const lastName = lead.lastName?.trim() || lead.title.split(' ').slice(1).join(' ') || '-';
+            try {
+                const result = await this.pushContact(clientId, {
+                    portalId: lead.id,
+                    firstName,
+                    lastName,
+                    email: lead.email ?? undefined,
+                    phone: lead.phone ?? undefined,
+                    companyName: lead.companyName ?? undefined,
+                });
+                result ? pushed++ : failed++;
+            } catch {
+                failed++;
+                errors.push(`lead:${lead.id}`);
+            }
+        }
+        return { pushed, failed, errors };
     }
 }

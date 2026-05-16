@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { PrismaService } from '../../../prisma/prisma.service';
 import { IntegrationTokenService } from '../integration-token.service';
 import { IntegrationSyncLogService } from '../integration-sync-log.service';
 import { IntegrationEntityMappingService } from '../integration-entity-mapping.service';
@@ -49,8 +50,9 @@ export class QuickBooksPushService {
     private readonly logger = new Logger(QuickBooksPushService.name);
 
     constructor(
+        private readonly prisma: PrismaService,
         private readonly tokens: IntegrationTokenService,
-        private readonly repo: QuickbooksRepository,  // Capital B hatao
+        private readonly repo: QuickbooksRepository,
         private readonly syncLog: IntegrationSyncLogService,
         private readonly entityMapping: IntegrationEntityMappingService,
     ) { }
@@ -365,5 +367,40 @@ export class QuickBooksPushService {
             if (!res.ok) throw new Error(`QB ${res.status}: ${text.slice(0, 300)}`);
             return JSON.parse(text) as Record<string, unknown>;
         }
+    }
+
+    // ─── Bulk Push ────────────────────────────────────────────────────────────────
+
+    async bulkPushCustomers(clientId: string): Promise<{ pushed: number; failed: number; errors: string[] }> {
+        const leads = await this.prisma.crmLead.findMany({
+            where: { clientId },
+            select: { id: true, title: true, firstName: true, lastName: true, email: true, phone: true, companyName: true },
+        });
+        let pushed = 0;
+        let failed = 0;
+        const errors: string[] = [];
+        for (const lead of leads) {
+            const displayName =
+                lead.companyName?.trim() ||
+                `${lead.firstName ?? ''} ${lead.lastName ?? ''}`.trim() ||
+                lead.title;
+            if (!displayName) { failed++; continue; }
+            try {
+                const result = await this.pushCustomer(clientId, {
+                    portalId: lead.id,
+                    displayName,
+                    firstName: lead.firstName ?? undefined,
+                    lastName: lead.lastName ?? undefined,
+                    email: lead.email ?? undefined,
+                    phone: lead.phone ?? undefined,
+                    companyName: lead.companyName ?? undefined,
+                });
+                result ? pushed++ : failed++;
+            } catch {
+                failed++;
+                errors.push(`lead:${lead.id}`);
+            }
+        }
+        return { pushed, failed, errors };
     }
 }

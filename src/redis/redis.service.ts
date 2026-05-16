@@ -34,6 +34,12 @@ export type Portal360WsMessage = {
 
 export type LocalNotificationEmitter = (msg: Portal360WsMessage) => void;
 
+/** Exponential backoff with jitter, capped at 30s. Azure may recycle idle TCP connections. */
+function azureRetryStrategy(times: number): number {
+  const base = Math.min(100 * Math.pow(2, times), 30_000);
+  return base + Math.floor(Math.random() * 1000);
+}
+
 function createRedisClient(connection: string | RedisOptions): Redis {
   if (typeof connection === 'string') {
     return new Redis(connection, {
@@ -42,6 +48,7 @@ function createRedisClient(connection: string | RedisOptions): Redis {
       enableReadyCheck: false,
       enableOfflineQueue: false,
       connectTimeout: 5000,
+      retryStrategy: azureRetryStrategy,
       ...ioredisTlsOptionsFromUrl(connection),
     });
   }
@@ -52,6 +59,7 @@ function createRedisClient(connection: string | RedisOptions): Redis {
     enableReadyCheck: false,
     enableOfflineQueue: false,
     connectTimeout: connection.connectTimeout ?? 5000,
+    retryStrategy: (connection as any).retryStrategy ?? azureRetryStrategy,
   });
 }
 

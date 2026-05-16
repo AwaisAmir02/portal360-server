@@ -63,6 +63,9 @@ import { XeroTokenGuard } from './xero/guards/xero-token.guard';
 import { XeroPushService } from './xero/xero-push.service';
 import { XeroDashboardController } from './xero/xero-dashboard.controller';
 import { XeroDashboardService } from './xero/xero-dashboard.service';
+import { XeroPLReportService } from './xero/xero-pl-report.service';
+import { XeroBSReportService } from './xero/xero-bs-report.service';
+import { XeroTxReportService } from './xero/xero-tx-report.service';
 import { XeroConfigService } from './xero/xero-config.service';
 import { IntegrationNotificationService } from './integration-notification.service';
 
@@ -103,6 +106,9 @@ import { IntegrationNotificationService } from './integration-notification.servi
     XeroTokenGuard,
     XeroPushService,
     XeroDashboardService,
+    XeroPLReportService,
+    XeroBSReportService,
+    XeroTxReportService,
     // MYOB
     MyobIntegrationService,
     MyobOAuthService,

@@ -8,7 +8,8 @@ import { QuickbooksSyncService } from './quickbooks/quickbooks-sync.service';
 import { XeroSyncService, type SyncFrequency } from './xero/xero-sync.service';
 import { XpmSyncService } from './xpm/xpm-sync.service';
 
-const SYNC_LOCK_TTL_SEC = 30 * 60;
+// 3 minutes: short enough that a crashed Azure instance releases the lock quickly.
+const SYNC_LOCK_TTL_SEC = 180;
 
 @Injectable()
 export class IntegrationSyncOrchestratorService {

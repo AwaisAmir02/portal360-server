@@ -262,10 +262,9 @@ export class XeroIntegrationService {
     const expiresAt = conn.tokenExpiresAt?.getTime() ?? 0;
     const remainingMs = Math.max(0, expiresAt - Date.now());
     const tokenFreshnessWindowMinutes = Math.floor(remainingMs / 60000);
-    const reconnectRequired =
-      conn.status === 'needs_reauth' ||
-      (Boolean(conn.lastSyncError) &&
-        /refresh token|invalid_grant|reconnect/i.test(conn.lastSyncError ?? ''));
+    // Only set reconnectRequired when the connection is definitively needs_reauth.
+    // Transient errors (network blip, 5xx from Xero) must not show the Reconnect button.
+    const reconnectRequired = conn.status === 'needs_reauth';
     const connectionHealth =
       reconnectRequired || tokenFreshnessWindowMinutes <= 0
         ? 'degraded'
