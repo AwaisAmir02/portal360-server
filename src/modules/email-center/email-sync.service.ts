@@ -1,11 +1,23 @@
-import { Injectable, Logger } from '@nestjs/common';
-import { EmailAccountProvider, EmailFolder } from '@prisma/client';
 import {
   decryptIntegrationSecret,
   encryptIntegrationSecret,
 } from '../../common/crypto/integration-token.crypto';
 import { OutlookOAuthService } from '../integrations/email/outlook-oauth.service';
+import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import {
+  CrmActivityStatusV2,
+  CrmActivityTypeV2,
+  EmailAccountProvider,
+  EmailFolder,
+  Prisma,
+  UserRole,
+} from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
+import { randomUUID } from 'crypto';
+import {
+  parseEmailAddressList,
+  parseEmailAddresses,
+} from '../../common/utils/parse-email-addresses';
 import { EmailAccountsService } from './email-accounts.service';
 import { EmailMessagesService } from './email-messages.service';
 
@@ -171,6 +183,7 @@ export class EmailSyncService {
       const subject = getHeader('Subject') || '(no subject)';
       const from = getHeader('From');
       const to = getHeader('To');
+      const cc = getHeader('Cc');
       const date = getHeader('Date');
       const labelIds = (msg.labelIds as string[]) ?? [];
 
@@ -203,7 +216,8 @@ export class EmailSyncService {
         snippet: msg.snippet as string | undefined,
         fromName,
         fromAddress,
-        toAddresses: to ? [to] : [],
+        toAddresses: parseEmailAddresses(to),
+        ccAddresses: parseEmailAddresses(cc),
         folder,
         isRead,
         receivedAt: date ? new Date(date) : new Date(),
@@ -374,6 +388,86 @@ export class EmailSyncService {
     });
     if (!account) throw new Error('Email account not found');
 
+    if (dto.scheduledAt) {
+      const scheduledAt = new Date(dto.scheduledAt);
+      if (Number.isNaN(scheduledAt.getTime())) {
+        throw new BadRequestException('Invalid scheduledAt value');
+      }
+      if (scheduledAt.getTime() <= Date.now()) {
+        throw new BadRequestException('Scheduled send must be in the future');
+      }
+
+      let crmEntityId = dto.crmEntityId?.trim() || null;
+      if (!crmEntityId && dto.replyToMessageId) {
+        const sourceMessage = await this.prisma.emailMessage.findFirst({
+          where: {
+            id: dto.replyToMessageId,
+            clientId: actor.clientId,
+          },
+          select: { crmEntityId: true },
+        });
+        crmEntityId = sourceMessage?.crmEntityId ?? null;
+      }
+      if (!crmEntityId) {
+        throw new BadRequestException(
+          'Select a client before scheduling this email',
+        );
+      }
+
+      const entity = await this.prisma.crmEntityV2.findFirst({
+        where: { id: crmEntityId, clientId: actor.clientId },
+        select: { id: true },
+      });
+      if (!entity) {
+        throw new BadRequestException('Selected client was not found');
+      }
+
+      const scheduledPayload = {
+        accountId: dto.accountId,
+        to: dto.to,
+        cc: dto.cc ?? [],
+        bcc: dto.bcc ?? [],
+        subject: dto.subject,
+        bodyHtml: dto.bodyHtml ?? null,
+        bodyText: dto.bodyText ?? null,
+        replyToMessageId: dto.replyToMessageId ?? null,
+        signatureId: dto.signatureId ?? null,
+        attachmentUrls: dto.attachmentUrls ?? [],
+        attachmentFiles: (dto.attachmentFiles ?? []).map((file) => ({
+          name: file.name,
+          contentType: file.contentType ?? null,
+          contentBase64: file.contentBase64,
+        })),
+      } satisfies Prisma.InputJsonValue;
+
+      const scheduled = await this.prisma.crmActivityV2.create({
+        data: {
+          clientId: actor.clientId,
+          entityId: crmEntityId,
+          type: CrmActivityTypeV2.EMAIL_LOG,
+          title: dto.subject?.trim() || 'Scheduled email',
+          description: `Scheduled for ${scheduledAt.toISOString()}`,
+          dueDate: scheduledAt,
+          subject: dto.to.join(', '),
+          body: dto.bodyText ?? dto.bodyHtml ?? null,
+          content: dto.bodyHtml ?? dto.bodyText ?? null,
+          status: CrmActivityStatusV2.OPEN,
+          createdById: actor.userId,
+          metadata: {
+            source: 'communication_center',
+            kind: 'scheduled_email',
+            dispatchStatus: 'queued',
+            accountId: dto.accountId,
+            accountEmail: account.emailAddress,
+            scheduledPayload,
+          } as Prisma.InputJsonValue,
+        },
+        select: { id: true },
+      });
+
+      return { success: true, messageId: scheduled.id };
+    }
+
     if (dto.attachmentUrls?.length) {
       const fetched = await this.fetchAttachmentUrls(dto.attachmentUrls);
       if (fetched.length) {
@@ -381,26 +475,240 @@ export class EmailSyncService {
       }
     }
 
+    const accessToken = this.decryptToken(account.accessTokenEnc);
+
+    let result: { success: boolean; messageId?: string };
     if (account.provider === EmailAccountProvider.GMAIL) {
-      const accessToken = this.decryptToken(account.accessTokenEnc);
-      return this.sendViaGmail(accessToken, dto);
+      result = await this.sendViaGmail(accessToken, dto);
+    } else if (account.provider === EmailAccountProvider.OUTLOOK) {
+      result = await this.sendViaOutlook(accessToken, dto);
+    } else {
+      throw new Error('Unsupported provider for sending');
     }
 
-    if (account.provider === EmailAccountProvider.OUTLOOK) {
-      let accessToken = await this.ensureOutlookAccessToken(account);
-      try {
-        return await this.sendViaOutlook(accessToken, dto);
-      } catch (err) {
-        if (err instanceof Error && err.message.includes('401')) {
-          // Token expired between the check and the send — force-refresh and retry once
-          accessToken = await this.refreshOutlookToken(account);
-          return this.sendViaOutlook(accessToken, dto);
+    await this.persistSentMessage(account, dto, result.messageId);
+    void this.syncAccount(account.id).catch((err: unknown) => {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.logger.warn({ msg: 'post_send_sync_failed', accountId: account.id, error: msg });
+    });
+
+    return result;
+  }
+
+  private stripHtml(html?: string | null): string {
+    if (!html) return '';
+    return html
+      .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+      .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/&nbsp;/gi, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  private async resolveCrmEntityIdForSend(
+    clientId: string,
+    dto: import('./dto/send-message.dto').SendMessageDto,
+  ): Promise<string | null> {
+    const explicit = dto.crmEntityId?.trim();
+    if (explicit) return explicit;
+
+    if (dto.replyToMessageId) {
+      const source = await this.prisma.emailMessage.findFirst({
+        where: { id: dto.replyToMessageId, clientId },
+        select: { crmEntityId: true },
+      });
+      if (source?.crmEntityId) return source.crmEntityId;
+    }
+
+    const recipients = parseEmailAddressList([
+      ...dto.to,
+      ...(dto.cc ?? []),
+      ...(dto.bcc ?? []),
+    ]);
+    if (recipients.length === 0) return null;
+
+    const entityByEmail = await this.prisma.crmEntityV2.findFirst({
+      where: {
+        clientId,
+        email: { in: recipients, mode: 'insensitive' },
+      },
+      select: { id: true },
+    });
+    if (entityByEmail) return entityByEmail.id;
+
+    const contact = await this.prisma.crmContactV2.findFirst({
+      where: {
+        clientId,
+        entityId: { not: null },
+        email: { in: recipients, mode: 'insensitive' },
+      },
+      select: { entityId: true },
+    });
+    return contact?.entityId ?? null;
+  }
+
+  private async persistSentMessage(
+    account: {
+      id: string;
+      clientId: string;
+      emailAddress: string;
+    },
+    dto: import('./dto/send-message.dto').SendMessageDto,
+    providerMessageId?: string,
+  ): Promise<void> {
+    const crmEntityId = await this.resolveCrmEntityIdForSend(account.clientId, dto);
+    const externalId =
+      providerMessageId?.trim() || `local-sent-${randomUUID()}`;
+    const bodyText =
+      dto.bodyText?.trim() || this.stripHtml(dto.bodyHtml ?? null);
+    const snippet =
+      bodyText.slice(0, 240) ||
+      this.stripHtml(dto.bodyHtml ?? null).slice(0, 240) ||
+      dto.subject?.trim() ||
+      '(no subject)';
+
+    await this.messages.importMessage({
+      clientId: account.clientId,
+      accountId: account.id,
+      externalId,
+      subject: dto.subject?.trim() || '(no subject)',
+      snippet,
+      fromAddress: account.emailAddress,
+      toAddresses: [...dto.to],
+      ccAddresses: dto.cc ?? [],
+      bodyHtml: dto.bodyHtml ?? undefined,
+      bodyText: bodyText || undefined,
+      folder: EmailFolder.SENT,
+      isRead: true,
+      receivedAt: new Date(),
+      hasAttachments: (dto.attachmentFiles?.length ?? 0) > 0,
+      attachments: [],
+      crmEntityId,
+    });
+  }
+
+  async listScheduledEmails(
+    actor: import('../../common/interfaces/authenticated-user.interface').AuthenticatedUser,
+  ) {
+    if (!actor.clientId) return [];
+    const activities = await this.prisma.crmActivityV2.findMany({
+      where: {
+        clientId: actor.clientId,
+        type: CrmActivityTypeV2.EMAIL_LOG,
+      },
+      include: {
+        entity: {
+          select: { id: true, entityName: true },
+        },
+        createdBy: {
+          select: {
+            id: true,
+            firstName: true,
+            lastName: true,
+            email: true,
+          },
+        },
+      },
+      orderBy: [{ dueDate: 'asc' }, { createdAt: 'desc' }],
+      take: 200,
+    });
+
+    return activities
+      .map((activity) => {
+        const rawMeta =
+          activity.metadata &&
+          typeof activity.metadata === 'object' &&
+          !Array.isArray(activity.metadata)
+            ? (activity.metadata as Record<string, unknown>)
+            : {};
+        if (
+          rawMeta.source !== 'communication_center' ||
+          rawMeta.kind !== 'scheduled_email'
+        ) {
+          return null;
         }
-        throw err;
-      }
+
+        const payload =
+          rawMeta.scheduledPayload &&
+          typeof rawMeta.scheduledPayload === 'object' &&
+          !Array.isArray(rawMeta.scheduledPayload)
+            ? (rawMeta.scheduledPayload as Record<string, unknown>)
+            : {};
+
+        return {
+          id: activity.id,
+          subject: activity.title,
+          dueAt: activity.dueDate,
+          status:
+            typeof rawMeta.dispatchStatus === 'string'
+              ? rawMeta.dispatchStatus
+              : 'queued',
+          accountId:
+            typeof rawMeta.accountId === 'string' ? rawMeta.accountId : null,
+          accountEmail:
+            typeof rawMeta.accountEmail === 'string'
+              ? rawMeta.accountEmail
+              : null,
+          recipients: Array.isArray(payload.to)
+            ? payload.to.filter((value): value is string => typeof value === 'string')
+            : [],
+          cc: Array.isArray(payload.cc)
+            ? payload.cc.filter((value): value is string => typeof value === 'string')
+            : [],
+          bcc: Array.isArray(payload.bcc)
+            ? payload.bcc.filter((value): value is string => typeof value === 'string')
+            : [],
+          entity: activity.entity,
+          createdBy: activity.createdBy,
+          lastError:
+            typeof rawMeta.lastError === 'string' ? rawMeta.lastError : null,
+        };
+      })
+      .filter((item): item is NonNullable<typeof item> => item !== null);
+  }
+
+  async cancelScheduledEmail(
+    actor: import('../../common/interfaces/authenticated-user.interface').AuthenticatedUser,
+    scheduledId: string,
+  ) {
+    if (!actor.clientId) throw new BadRequestException('Client context required');
+    const activity = await this.prisma.crmActivityV2.findFirst({
+      where: {
+        id: scheduledId,
+        clientId: actor.clientId,
+        type: CrmActivityTypeV2.EMAIL_LOG,
+      },
+      select: {
+        id: true,
+        createdById: true,
+        metadata: true,
+      },
+    });
+    if (!activity) throw new BadRequestException('Scheduled email not found');
+    if (actor.role !== UserRole.USER && activity.createdById !== actor.userId) {
+      throw new BadRequestException('You cannot cancel this scheduled email');
     }
 
-    throw new Error('Unsupported provider for sending');
+    const previous =
+      activity.metadata &&
+      typeof activity.metadata === 'object' &&
+      !Array.isArray(activity.metadata)
+        ? (activity.metadata as Record<string, unknown>)
+        : {};
+
+    await this.prisma.crmActivityV2.update({
+      where: { id: scheduledId },
+      data: {
+        status: CrmActivityStatusV2.CANCELED,
+        metadata: {
+          ...previous,
+          dispatchStatus: 'canceled',
+          canceledAt: new Date().toISOString(),
+        } as Prisma.InputJsonValue,
+      },
+    });
+    return { success: true };
   }
 
   private async fetchAttachmentUrls(

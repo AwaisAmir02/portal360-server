@@ -54,6 +54,8 @@ export class TeamService {
       throw new ConflictException('A user with this email already exists');
     }
 
+    await this.planLimits.assertCanCreateUser(actor.clientId);
+
     const expiresAt = new Date();
     expiresAt.setUTCDate(expiresAt.getUTCDate() + 7);
     const token = randomUUID();

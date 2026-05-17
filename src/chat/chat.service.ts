@@ -16,6 +16,15 @@ import type { PostChatMessageDto } from './dto/post-chat-message.dto';
 const userMini = {
   select: { id: true, email: true, fullName: true },
 } as const;
+
+const replyToInclude = {
+  select: {
+    id: true,
+    body: true,
+    userId: true,
+    user: { select: { id: true, fullName: true, email: true } },
+  },
+} as const;
 const CHAT_RICH_PREFIX = 'chat_rich:v1:';
 
 @Injectable()
@@ -25,7 +34,7 @@ export class ChatService {
     private readonly redis: RedisService,
     @Inject(forwardRef(() => WorkflowAutomationService))
     private readonly workflowAutomation: WorkflowAutomationService,
-  ) {}
+  ) { }
 
   private requireClient(actor: AuthenticatedUser): string {
     if (!actor.clientId) {
@@ -51,7 +60,7 @@ export class ChatService {
       },
       orderBy: { createdAt: 'desc' },
       take: limit,
-      include: { user: userMini },
+      include: { user: userMini, replyTo: replyToInclude },
     });
 
     return { roomKey, messages: rows.reverse() };
@@ -63,6 +72,13 @@ export class ChatService {
       throw new ForbiddenException('Platform admin has no tenant chat');
     }
 
+    const hasAttachments = (dto.attachments ?? []).some(
+      (a) => a.fileName?.trim() && a.fileUrl?.trim(),
+    );
+    if (!dto.body?.trim() && !hasAttachments) {
+      throw new BadRequestException('Message body or attachment is required');
+    }
+
     const roomKey = dto.roomKey?.trim() || 'general';
     const encodedBody = this.encodeMessageBody(dto);
     const row = await this.prisma.tenantChatMessage.create({
@@ -71,8 +87,9 @@ export class ChatService {
         userId: actor.userId,
         roomKey,
         body: encodedBody,
+        ...(dto.replyToId ? { replyToId: dto.replyToId } : {}),
       },
-      include: { user: userMini },
+      include: { user: userMini, replyTo: replyToInclude },
     });
 
     await this.broadcastMessage(clientId, row);
@@ -92,19 +109,56 @@ export class ChatService {
     return row;
   }
 
+  async exportCsv(actor: AuthenticatedUser, query?: ListChatQueryDto): Promise<string> {
+    const clientId = this.requireClient(actor);
+    const roomKey = query?.roomKey?.trim() || 'general';
+    const rows = await this.prisma.tenantChatMessage.findMany({
+      where: { clientId, roomKey },
+      orderBy: { createdAt: 'asc' },
+      take: 5000,
+      include: { user: userMini },
+    });
+
+    const escape = (v: string) => `"${v.replace(/"/g, '""').replace(/\n/g, ' ')}"`;
+    const header = 'Date,Sender,Message';
+    const lines = rows.map((m) => {
+      const sender = m.user?.fullName?.trim() || m.user?.email || 'Unknown';
+      const body = m.body.startsWith('chat_rich:v1:')
+        ? (() => { try { return (JSON.parse(m.body.slice('chat_rich:v1:'.length)) as { body?: string })?.body ?? m.body; } catch { return m.body; } })()
+        : m.body;
+      return [
+        escape(new Date(m.createdAt).toISOString()),
+        escape(sender),
+        escape(body),
+      ].join(',');
+    });
+    return [header, ...lines].join('\n');
+  }
+
   private encodeMessageBody(dto: PostChatMessageDto): string {
-    const body = dto.body.trim();
+    const body = (dto.body ?? '').trim();
     const attachments = (dto.attachments ?? [])
       .map((a) => ({
         fileName: a.fileName?.trim() || '',
         fileUrl: a.fileUrl?.trim() || '',
         mimeType: a.mimeType?.trim() || null,
-        sizeBytes: typeof a.sizeBytes === 'number' ? a.sizeBytes : null,
+        sizeBytes:
+          typeof a.sizeBytes === 'number' && Number.isFinite(a.sizeBytes)
+            ? a.sizeBytes
+            : null,
       }))
       .filter((a) => a.fileName && a.fileUrl)
       .slice(0, 5);
-    const messageType = dto.messageType ?? 'text';
+    const messageType =
+      dto.messageType === 'file' || dto.messageType === 'voice'
+        ? dto.messageType
+        : attachments.length > 0
+          ? 'file'
+          : 'text';
     if (attachments.length === 0 && messageType === 'text') {
+      if (!body) {
+        throw new BadRequestException('Message body is required');
+      }
       return body;
     }
     return `${CHAT_RICH_PREFIX}${JSON.stringify({

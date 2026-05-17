@@ -9,7 +9,7 @@ import { ConfigService } from '@nestjs/config';
 import { InjectQueue } from '@nestjs/bullmq';
 import { IntegrationProvider } from '@prisma/client';
 import { Queue } from 'bullmq';
-import { randomUUID } from 'crypto';
+import { PrismaService } from '../../../prisma/prisma.service';
 import { encryptIntegrationSecret, decryptIntegrationSecret } from '../../../common/crypto/integration-token.crypto';
 import type { AuthenticatedUser } from '../../../common/interfaces/authenticated-user.interface';
 import { QUEUE_INTEGRATION_SYNC } from '../../../queue/queue.constants';
@@ -38,6 +38,7 @@ export class XeroIntegrationService {
     private readonly xeroRepo: XeroRepository,
     private readonly companyRepo: XeroCompanyRepository,
     private readonly xeroLogger: XeroLoggerService,
+    private readonly prisma: PrismaService,
     @Optional()
     @InjectQueue(QUEUE_INTEGRATION_SYNC)
     private readonly syncQueue?: Queue<IntegrationSyncJobData>,
@@ -99,34 +100,75 @@ export class XeroIntegrationService {
     }
     const encryptionKey = this.getEncryptionKey();
 
-    // Resolve verifier: from parameter, or from state payload, or from existing connection metadata
-    let verifier = codeVerifier ?? (payload as any).codeVerifier ?? '';
+    // Resolve verifier from the explicit param first, then from the Redis state payload.
+    // The state payload always contains codeVerifier (set in buildAuthorizeResponse).
+    // If both are absent the OAuth session has expired — fail hard rather than sending
+    // an empty verifier to Xero (which would produce a cryptic 400 from the token endpoint).
+    const verifier = codeVerifier ?? (payload as any).codeVerifier ?? '';
     if (!verifier) {
-      const existingConn = await this.repo.findConnectionByClientProvider(
-        payload.clientId,
-        IntegrationProvider.XERO,
+      throw new BadRequestException(
+        'OAuth session expired — PKCE verifier not found. Please restart the Xero connection flow.',
       );
-      const meta = existingConn?.metadata as Record<string, unknown> | null;
-      verifier = (meta?.pkceVerifier as string) ?? '';
     }
 
     const tokenData = await this.xeroOAuth.exchangeCodeForTokens(code, verifier);
-    const tenants = await this.xeroOAuth.fetchAllTenants(tokenData.access_token);
+    return this.connectFromOAuthTokens({
+      clientId: payload.clientId,
+      userId: payload.userId,
+      accessToken: tokenData.access_token,
+      refreshToken: tokenData.refresh_token,
+      expiresIn: tokenData.expires_in,
+      connectNote: 'Connected via marketplace OAuth',
+    });
+  }
+
+  /**
+   * Persist Xero OAuth tokens as a marketplace connection (used by marketplace OAuth
+   * and Sign in with Xero after login/signup).
+   */
+  async connectFromOAuthTokens(params: {
+    clientId: string;
+    userId: string;
+    accessToken: string;
+    refreshToken?: string;
+    expiresIn?: number;
+    connectNote?: string;
+  }): Promise<{
+    provider: 'XERO';
+    tenantName: string;
+    totalOrganisations: number;
+  }> {
+    this.ensureXeroMarketplaceEnabled();
+    const encryptionKey = this.getEncryptionKey();
+    const tenants = await this.xeroOAuth.fetchAllTenants(params.accessToken);
+    if (!tenants.length) {
+      throw new BadRequestException(
+        'No Xero organisations found for this account. Connect a Xero organisation in Xero first.',
+      );
+    }
     const primary = tenants[0];
-    const expiresAt = new Date(Date.now() + (tokenData.expires_in ?? 1800) * 1000);
-    const accessEnc = encryptIntegrationSecret(tokenData.access_token, encryptionKey);
-    const refreshEnc = tokenData.refresh_token
-      ? encryptIntegrationSecret(tokenData.refresh_token, encryptionKey)
+    const expiresAt = new Date(
+      Date.now() + (params.expiresIn ?? 1800) * 1000,
+    );
+    const accessEnc = encryptIntegrationSecret(
+      params.accessToken,
+      encryptionKey,
+    );
+    const refreshEnc = params.refreshToken
+      ? encryptIntegrationSecret(params.refreshToken, encryptionKey)
       : null;
 
     await this.repo.upsertConnection({
       where: {
-        clientId_provider: { clientId: payload.clientId, provider: 'XERO' },
+        clientId_provider: {
+          clientId: params.clientId,
+          provider: 'XERO',
+        },
       },
       create: {
-        clientId: payload.clientId,
+        clientId: params.clientId,
         provider: 'XERO',
-        connectedByUserId: payload.userId,
+        connectedByUserId: params.userId,
         status: 'connected',
         externalOrgId: primary.tenantId,
         externalOrgName: primary.tenantName,
@@ -136,7 +178,7 @@ export class XeroIntegrationService {
         metadata: { connectedAt: new Date().toISOString() },
       },
       update: {
-        connectedByUserId: payload.userId,
+        connectedByUserId: params.userId,
         status: 'connected',
         externalOrgId: primary.tenantId,
         externalOrgName: primary.tenantName,
@@ -148,27 +190,32 @@ export class XeroIntegrationService {
       },
     });
 
-    // Save all tenants to XeroCompanyConnection
-    await this.companyRepo.upsertTenants(payload.clientId, payload.userId, tenants);
+    await this.companyRepo.upsertTenants(
+      params.clientId,
+      params.userId,
+      tenants,
+    );
 
     await this.xeroLogger.logEvent({
-      clientId: payload.clientId,
-      userId: payload.userId,
+      clientId: params.clientId,
+      userId: params.userId,
       event: 'CONNECT',
       status: 'success',
       meta: {
         triggeredBy: 'user',
-        note: `Connected ${tenants.length} organisations`,
+        note:
+          params.connectNote ??
+          `Connected ${tenants.length} organisations`,
       },
     });
 
     this.logger.log({
       msg: 'xero_connected',
-      clientId: payload.clientId,
+      clientId: params.clientId,
       tenants: tenants.map((t) => t.tenantId),
     });
 
-    void this.scheduleInitialSync(payload.clientId, payload.userId);
+    void this.scheduleInitialSync(params.clientId, params.userId);
 
     return {
       provider: 'XERO' as const,
@@ -187,6 +234,46 @@ export class XeroIntegrationService {
       const refreshPlain = decryptIntegrationSecret(conn.refreshTokenEnc, encryptionKey);
       await this.xeroOAuth.revokeToken(refreshPlain);
     }
+
+    // Best-effort: unsubscribe Xero webhook subscription stored on this connection.
+    if (conn) {
+      const meta = (conn.metadata ?? {}) as Record<string, unknown>;
+      const subscriptionId = typeof meta.webhookSubscriptionId === 'string' ? meta.webhookSubscriptionId : null;
+      if (subscriptionId && conn.accessTokenEnc) {
+        try {
+          const access = decryptIntegrationSecret(conn.accessTokenEnc, encryptionKey);
+          const res = await fetch(
+            `https://api.xero.com/webhooks/subscriptions/${subscriptionId}`,
+            {
+              method: 'DELETE',
+              headers: { Authorization: `Bearer ${access}` },
+            },
+          );
+          if (!res.ok) {
+            this.logger.warn({
+              msg: 'xero_webhook_unsubscribe_failed',
+              clientId,
+              subscriptionId,
+              status: res.status,
+            });
+          }
+        } catch (err) {
+          this.logger.warn({
+            msg: 'xero_webhook_unsubscribe_error',
+            clientId,
+            subscriptionId,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+      }
+    }
+
+    // Mark entity mappings as requiring re-sync so push operations recreate them
+    // on reconnect rather than trying to update stale Xero IDs.
+    await this.prisma.integrationEntityMapping.updateMany({
+      where: { clientId, provider: IntegrationProvider.XERO },
+      data: { syncStatus: 'error' },
+    });
 
     await this.repo.deleteConnections(clientId, IntegrationProvider.XERO);
     await this.companyRepo.deactivateAll(clientId);
@@ -221,9 +308,9 @@ export class XeroIntegrationService {
     const expiresAt = conn.tokenExpiresAt?.getTime() ?? 0;
     const remainingMs = Math.max(0, expiresAt - Date.now());
     const tokenFreshnessWindowMinutes = Math.floor(remainingMs / 60000);
-    const reconnectRequired =
-      Boolean(conn.lastSyncError) &&
-      /refresh token|invalid_grant|reconnect/i.test(conn.lastSyncError ?? '');
+    // Only set reconnectRequired when the connection is definitively needs_reauth.
+    // Transient errors (network blip, 5xx from Xero) must not show the Reconnect button.
+    const reconnectRequired = conn.status === 'needs_reauth';
     const connectionHealth =
       reconnectRequired || tokenFreshnessWindowMinutes <= 0
         ? 'degraded'
@@ -570,7 +657,9 @@ export class XeroIntegrationService {
   private async scheduleInitialSync(clientId: string, userId: string): Promise<void> {
     try {
       if (this.syncQueue) {
-        const jobId = `XERO:${clientId}:${randomUUID()}`;
+        // Stable jobId: BullMQ will not enqueue a second job while one with the
+        // same ID is already waiting or active, preventing cron + manual overlap.
+        const jobId = `XERO:${clientId}:full`;
         await this.syncQueue.add(
           'sync_XERO',
           {

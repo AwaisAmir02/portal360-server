@@ -26,7 +26,7 @@ export function mapJsonToXeroInvoiceMapped(
 ): XeroInvoiceMapped | null {
   if (!isRecord(payload)) return null;
   const p = payload;
-  const contactBlock = nestedRecord(p, 'Contact');
+  const contactBlock = nestedRecord(p, 'Contact') ?? nestedRecord(p, 'contact');
   const contactName = contactBlock
     ? xeroContactDisplayName(contactBlock)
     : undefined;
@@ -43,18 +43,18 @@ export function mapJsonToXeroInvoiceMapped(
       : undefined;
 
   return {
-    invoiceId: pickString(p, 'InvoiceID') ?? externalId,
-    invoiceNumber: pickString(p, 'InvoiceNumber'),
-    status: pickString(p, 'Status'),
-    type: pickString(p, 'Type'),
-    total: pickNumber(p, 'Total'),
-    amountDue: pickNumber(p, 'AmountDue'),
-    subTotal: pickNumber(p, 'SubTotal'),
-    totalTax: pickNumber(p, 'TotalTax'),
-    currencyCode: pickString(p, 'CurrencyCode'),
-    date: pickString(p, 'Date'),
-    dueDate: pickString(p, 'DueDate'),
-    reference: pickString(p, 'Reference'),
+    invoiceId: pickString(p, 'InvoiceID') ?? pickString(p, 'invoiceID') ?? externalId,
+    invoiceNumber: pickString(p, 'InvoiceNumber') ?? pickString(p, 'invoiceNumber'),
+    status: pickString(p, 'Status') ?? pickString(p, 'status'),
+    type: pickString(p, 'Type') ?? pickString(p, 'type'),
+    total: pickNumber(p, 'Total') ?? pickNumber(p, 'total'),
+    amountDue: pickNumber(p, 'AmountDue') ?? pickNumber(p, 'amountDue'),
+    subTotal: pickNumber(p, 'SubTotal') ?? pickNumber(p, 'subTotal'),
+    totalTax: pickNumber(p, 'TotalTax') ?? pickNumber(p, 'totalTax'),
+    currencyCode: pickString(p, 'CurrencyCode') ?? pickString(p, 'currencyCode'),
+    date: pickString(p, 'Date') ?? pickString(p, 'date'),
+    dueDate: pickString(p, 'DueDate') ?? pickString(p, 'dueDate'),
+    reference: pickString(p, 'Reference') ?? pickString(p, 'reference'),
     contact,
   };
 }

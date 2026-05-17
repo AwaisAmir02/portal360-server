@@ -21,6 +21,8 @@ import { WorkflowAutomationService } from '../workflow-automation/workflow-autom
 import { PlanLimitsService } from '../billing/plan-limits.service';
 import { mapJsonToXeroContactMapped } from '../integrations/mapping/xero/xero-contact.mapper';
 import type { XeroContactMapped } from '../integrations/mapping/xero/xero-contact.mapper';
+import { mapJsonToMyobCustomerMapped } from '../integrations/mapping/myob/myob-customer.mapper';
+import { mapJsonToQuickbooksCustomer } from '../integrations/mapping/quickbooks/quickbooks-entity.mapper';
 import {
   BasFrequencyInput,
   ContactRoleInput,
@@ -29,6 +31,8 @@ import {
   EntityTypeInput,
 } from './dto/create-add-client-wizard.dto';
 import { CreateEntityFromXeroSyncedContactDto } from './dto/create-entity-from-xero-synced-contact.dto';
+import { CreateEntityFromMyobSyncedContactDto } from './dto/create-entity-from-myob-synced-contact.dto';
+import { CreateEntityFromQuickbooksSyncedContactDto } from './dto/create-entity-from-quickbooks-synced-contact.dto';
 import { CreateCrmV2ContactDto } from './dto/create-crm-v2-contact.dto';
 import type { CreateCrmClientRecordDto } from './dto/create-crm-client-record.dto';
 import { ListCrmV2EntitiesDto } from './dto/list-crm-v2-entities.dto';
@@ -65,7 +69,7 @@ export class CrmV2Service {
     private readonly email: EmailService,
     private readonly storage: StorageService,
     private readonly planLimits: PlanLimitsService,
-  ) {}
+  ) { }
 
   // ── Client records (group/household) ───────────────────────────────────────
   async createClientRecord(actor: AuthenticatedUser, dto: CreateCrmClientRecordDto) {
@@ -283,10 +287,10 @@ export class CrmV2Service {
         : {}),
       ...(dto.internal !== undefined
         ? {
-            internal: dto.internal
-              ? { ...(dto.internal as unknown as Record<string, unknown>) }
-              : null,
-          }
+          internal: dto.internal
+            ? { ...(dto.internal as unknown as Record<string, unknown>) }
+            : null,
+        }
         : {}),
       ...(dto.identity?.imageUrl !== undefined
         ? { imageUrl: dto.identity.imageUrl.trim() || null }
@@ -499,14 +503,14 @@ export class CrmV2Service {
 
       const rec = invite.recordId
         ? await tx.crmClientRecordV2.update({
-            where: { id: invite.recordId },
-            data: payload as unknown as Prisma.CrmClientRecordV2UpdateInput,
-            select: { id: true, clientName: true },
-          })
+          where: { id: invite.recordId },
+          data: payload as unknown as Prisma.CrmClientRecordV2UpdateInput,
+          select: { id: true, clientName: true },
+        })
         : await tx.crmClientRecordV2.create({
-            data: payload as unknown as Prisma.CrmClientRecordV2CreateInput,
-            select: { id: true, clientName: true },
-          });
+          data: payload as unknown as Prisma.CrmClientRecordV2CreateInput,
+          select: { id: true, clientName: true },
+        });
 
       await tx.crmClientRecordInviteV2.update({
         where: { id: invite.id },
@@ -771,6 +775,9 @@ export class CrmV2Service {
     const existing = await db.user.findUnique({
       where: { email: emailNorm },
     });
+    if (!existing) {
+      await this.planLimits.assertCanCreateUser(params.clientId);
+    }
     if (existing) {
       if (existing.clientId !== params.clientId) {
         throw new ConflictException(
@@ -899,6 +906,9 @@ export class CrmV2Service {
       };
     }
 
+    await this.planLimits.assertCanCreateEntity(clientId);
+    await this.planLimits.assertCanCreateContact(clientId);
+
     const { firstName, lastName, contactEmail } = this.splitXeroContactNames(mapped);
     const entityLabel = mapped.name.trim() || 'Xero contact';
 
@@ -939,6 +949,190 @@ export class CrmV2Service {
         entityId: entity.id,
         entityName: entity.entityName,
         xeroContactId: mapped.contactId,
+        alreadyLinked: false as const,
+      };
+    });
+  }
+
+  async createEntityFromMyobSyncedContact(
+    actor: AuthenticatedUser,
+    dto: CreateEntityFromMyobSyncedContactDto,
+  ) {
+    await assertNotClientPortal(actor, this.prisma);
+    const clientId = this.requireClient(actor);
+
+    const row = await this.prisma.syncedExternalRecord.findFirst({
+      where: {
+        id: dto.syncedRecordId.trim(),
+        clientId,
+        provider: 'MYOB',
+        resourceType: 'Customers',
+      },
+    });
+    if (!row) {
+      throw new NotFoundException('Synced MYOB customer not found');
+    }
+
+    const mapped = mapJsonToMyobCustomerMapped(row.payload, row.externalId);
+    if (!mapped?.uid) {
+      throw new BadRequestException('Could not read customer data from this synced record');
+    }
+
+    const existing = await this.prisma.crmEntityV2.findFirst({
+      where: { clientId, myobCustomerId: mapped.uid },
+      select: { id: true, entityName: true },
+    });
+    if (existing) {
+      return {
+        entityId: existing.id,
+        entityName: existing.entityName,
+        myobCustomerId: mapped.uid,
+        alreadyLinked: true as const,
+      };
+    }
+
+    await this.planLimits.assertCanCreateEntity(clientId);
+    await this.planLimits.assertCanCreateContact(clientId);
+
+    const blank = '-';
+    const displayName =
+      mapped.companyName?.trim() ||
+      [mapped.firstName, mapped.lastName].filter(Boolean).join(' ').trim() ||
+      mapped.displayId ||
+      'MYOB customer';
+    const firstName = mapped.firstName?.trim() || blank;
+    const lastName = mapped.lastName?.trim() || blank;
+
+    return this.prisma.$transaction(async (tx) => {
+      const entity = await tx.crmEntityV2.create({
+        data: {
+          clientId,
+          createdById: actor.userId,
+          tenantId: clientId,
+          entityName: displayName,
+          entityType: 'COMPANY',
+          companyCategory: 'Imported from MYOB',
+          email: mapped.email?.trim() || null,
+          phone: mapped.phone?.trim() || null,
+          currency: 'AUD',
+          status: 'ACTIVE',
+          description: `Created from MYOB customer ${mapped.uid}.`,
+          myobCustomerId: mapped.uid,
+        },
+      });
+
+      await tx.crmContactV2.create({
+        data: {
+          clientId,
+          entityId: entity.id,
+          createdById: actor.userId,
+          firstName,
+          lastName,
+          email: mapped.email?.trim() ?? '',
+          phone: mapped.phone?.trim() ?? '',
+          role: 'Other',
+          isPrimaryContact: true,
+          hasPortalAccess: false,
+        },
+      });
+
+      return {
+        entityId: entity.id,
+        entityName: entity.entityName,
+        myobCustomerId: mapped.uid,
+        alreadyLinked: false as const,
+      };
+    });
+  }
+
+  async createEntityFromQuickbooksSyncedContact(
+    actor: AuthenticatedUser,
+    dto: CreateEntityFromQuickbooksSyncedContactDto,
+  ) {
+    await assertNotClientPortal(actor, this.prisma);
+    const clientId = this.requireClient(actor);
+
+    const row = await this.prisma.syncedExternalRecord.findFirst({
+      where: {
+        clientId,
+        provider: 'QUICKBOOKS',
+        resourceType: 'Customer',
+        OR: [
+          { id: dto.syncedRecordId },
+          { externalId: dto.syncedRecordId }
+        ]
+      }
+    });
+    if (!row) {
+      throw new NotFoundException('Synced QuickBooks customer not found');
+    }
+
+    const mapped = mapJsonToQuickbooksCustomer(row.payload, row.externalId);
+    if (!mapped?.id) {
+      throw new BadRequestException('Could not read customer data from this synced record');
+    }
+
+    const existing = await this.prisma.crmEntityV2.findFirst({
+      where: { clientId, quickbooksCustomerId: mapped.id },
+      select: { id: true, entityName: true },
+    });
+    if (existing) {
+      return {
+        entityId: existing.id,
+        entityName: existing.entityName,
+        quickbooksCustomerId: mapped.id,
+        alreadyLinked: true as const,
+      };
+    }
+
+    await this.planLimits.assertCanCreateEntity(clientId);
+    await this.planLimits.assertCanCreateContact(clientId);
+
+    const blank = '-';
+    const displayName =
+      mapped.companyName?.trim() ||
+      mapped.displayName?.trim() ||
+      [mapped.givenName, mapped.familyName].filter(Boolean).join(' ').trim() ||
+      'QuickBooks customer';
+    const firstName = mapped.givenName?.trim() || blank;
+    const lastName = mapped.familyName?.trim() || blank;
+
+    return this.prisma.$transaction(async (tx) => {
+      const entity = await tx.crmEntityV2.create({
+        data: {
+          clientId,
+          createdById: actor.userId,
+          tenantId: clientId,
+          entityName: displayName,
+          entityType: 'COMPANY',
+          companyCategory: 'Imported from QuickBooks',
+          email: mapped.email?.trim() || null,
+          currency: 'AUD',
+          status: 'ACTIVE',
+          description: `Created from QuickBooks customer ${mapped.id}.`,
+          quickbooksCustomerId: mapped.id,
+        },
+      });
+
+      await tx.crmContactV2.create({
+        data: {
+          clientId,
+          entityId: entity.id,
+          createdById: actor.userId,
+          firstName,
+          lastName,
+          email: mapped.email?.trim() ?? '',
+          phone: '',
+          role: 'Other',
+          isPrimaryContact: true,
+          hasPortalAccess: false,
+        },
+      });
+
+      return {
+        entityId: entity.id,
+        entityName: entity.entityName,
+        quickbooksCustomerId: mapped.id,
         alreadyLinked: false as const,
       };
     });
@@ -1003,6 +1197,15 @@ export class CrmV2Service {
     const resolvedEntityKind = entityTypeMap[dto.entity.entityType];
     if (resolvedEntityKind === 'INDIVIDUAL' && dto.contacts.length > 1) {
       throw new BadRequestException('Individual entities may only have one linked contact');
+    }
+
+    let contactsToCreate = dto.contacts.length;
+    if (resolvedEntityKind === 'INDIVIDUAL' && contactsToCreate === 0) {
+      contactsToCreate = 1;
+    }
+    await this.planLimits.assertCanCreateEntity(clientId);
+    if (contactsToCreate > 0) {
+      await this.planLimits.assertCanCreateContact(clientId, contactsToCreate);
     }
 
     const parentIdRaw = dto.entity.parentEntityId?.trim();
@@ -1233,12 +1436,12 @@ export class CrmV2Service {
       ...(normalizedStatus ? { status: normalizedStatus } : {}),
       ...(query.q
         ? {
-            OR: [
-              { entityName: { contains: query.q, mode: 'insensitive' } },
-              { tradingName: { contains: query.q, mode: 'insensitive' } },
-              { abn: { contains: query.q, mode: 'insensitive' } },
-            ],
-          }
+          OR: [
+            { entityName: { contains: query.q, mode: 'insensitive' } },
+            { tradingName: { contains: query.q, mode: 'insensitive' } },
+            { abn: { contains: query.q, mode: 'insensitive' } },
+          ],
+        }
         : {}),
     };
 
@@ -1275,11 +1478,14 @@ export class CrmV2Service {
         ? this.applyMask(row.accountNumber)
         : row.accountNumber,
       ausKey: protectedEntityFields.has('ausKey') ? this.applyMask(row.ausKey) : row.ausKey,
-      contacts: row.contacts.map((c) => ({
-        ...c,
-        tfn: protectedContactFields.has('tfn') ? this.applyMask(c.tfn) : c.tfn,
-        din: protectedContactFields.has('din') ? this.applyMask(c.din) : c.din,
-      })),
+      contacts: row.contacts.map((c) => {
+        const { portalPassword: _pw, ...safe } = c;
+        return {
+          ...safe,
+          tfn: protectedContactFields.has('tfn') ? this.applyMask(c.tfn) : c.tfn,
+          din: protectedContactFields.has('din') ? this.applyMask(c.din) : c.din,
+        };
+      }),
     }));
     return { rows: maskedRows, total, page, pageSize };
   }
@@ -1434,24 +1640,24 @@ export class CrmV2Service {
       entityIdList.length === 0
         ? []
         : await this.prisma.engagementService.findMany({
-            where: { clientId, entityId: { in: entityIdList } },
-            select: {
-              id: true,
-              entityId: true,
-              status: true,
-              packageId: true,
-              package: { select: { id: true, name: true } },
-              lines: {
-                take: 4,
-                select: {
-                  customServiceName: true,
-                  catalogueItem: { select: { name: true } },
-                },
+          where: { clientId, entityId: { in: entityIdList } },
+          select: {
+            id: true,
+            entityId: true,
+            status: true,
+            packageId: true,
+            package: { select: { id: true, name: true } },
+            lines: {
+              take: 4,
+              select: {
+                customServiceName: true,
+                catalogueItem: { select: { name: true } },
               },
             },
-            orderBy: { updatedAt: 'desc' },
-            take: 200,
-          });
+          },
+          orderBy: { updatedAt: 'desc' },
+          take: 200,
+        });
 
     return { entities, ownerships, tree: roots, engagements };
   }
@@ -1538,9 +1744,9 @@ export class CrmV2Service {
     const membershipWhere: Prisma.CrmContactV2WhereInput =
       emailTrim.length > 0
         ? {
-            clientId,
-            email: { equals: emailTrim, mode: 'insensitive' },
-          }
+          clientId,
+          email: { equals: emailTrim, mode: 'insensitive' },
+        }
         : { clientId, id: contactId };
 
     const rows = await this.prisma.crmContactV2.findMany({
@@ -1568,11 +1774,11 @@ export class CrmV2Service {
       updatedAt: c.updatedAt,
       entity: c.entity
         ? {
-            id: c.entity.id,
-            entityName: c.entity.entityName,
-            status: c.entity.status,
-            entityType: c.entity.entityType,
-          }
+          id: c.entity.id,
+          entityName: c.entity.entityName,
+          status: c.entity.status,
+          entityType: c.entity.entityType,
+        }
         : null,
     });
 
@@ -1617,6 +1823,10 @@ export class CrmV2Service {
   async createStandaloneContact(actor: AuthenticatedUser, dto: CreateCrmV2ContactDto) {
     await assertNotClientPortal(actor, this.prisma);
     const clientId = this.requireClient(actor);
+    await this.planLimits.assertCanCreateContact(clientId);
+    if (dto.hasPortalAccess) {
+      await this.planLimits.assertCanEnablePortalAccess(clientId);
+    }
     const portalHash =
       dto.hasPortalAccess && dto.portalPassword ? await hash(dto.portalPassword, 10) : null;
     const created = await this.prisma.crmContactV2.create({
@@ -1666,6 +1876,11 @@ export class CrmV2Service {
           'Individual entities support only one contact. Edit or remove the existing contact.',
         );
       }
+    }
+
+    await this.planLimits.assertCanCreateContact(clientId);
+    if (dto.hasPortalAccess) {
+      await this.planLimits.assertCanEnablePortalAccess(clientId);
     }
 
     const portalHash =
@@ -1751,10 +1966,21 @@ export class CrmV2Service {
 
     const nextPortalAccess =
       dto.hasPortalAccess !== undefined ? dto.hasPortalAccess : existing.hasPortalAccess;
+
+    const enablingPortal =
+      nextPortalAccess && !existing.hasPortalAccess;
+    if (enablingPortal) {
+      await this.planLimits.assertCanEnablePortalAccess(clientId);
+    }
+
     if (dto.portalPassword !== undefined) {
+      const raw = dto.portalPassword?.trim() ?? '';
+      const looksHashed = /^\$2[aby]\$\d{2}\$/.test(raw);
       data.portalPassword =
-        nextPortalAccess && dto.portalPassword?.trim()
-          ? await hash(dto.portalPassword.trim(), 10)
+        nextPortalAccess && raw
+          ? looksHashed
+            ? raw
+            : await hash(raw, 10)
           : null;
     } else if (dto.hasPortalAccess === false) {
       data.portalPassword = null;
@@ -1779,6 +2005,33 @@ export class CrmV2Service {
           where: { id: portalLogin.id },
           data: { email: newNorm },
         });
+      }
+    }
+
+    if (
+      updated.hasPortalAccess &&
+      !updated.portalPassword &&
+      !updated.email.trim()
+    ) {
+      throw new BadRequestException(
+        'Portal access requires a contact email for sign-in.',
+      );
+    }
+
+    if (updated.hasPortalAccess && !updated.portalPassword) {
+      const priorLogin = await this.prisma.user.findFirst({
+        where: {
+          clientId,
+          email: updated.email.trim().toLowerCase(),
+          memberKind: TenantMemberKind.CLIENT_PORTAL,
+          isActive: true,
+        },
+        select: { id: true },
+      });
+      if (!priorLogin) {
+        throw new BadRequestException(
+          'Set a portal password when enabling client portal access, or save a password and use Sync portal login on the entity.',
+        );
       }
     }
 
@@ -2354,7 +2607,7 @@ export class CrmV2Service {
                   : entityTypeName.includes('partnership')
                     ? 'Partnership'
                     : entityTypeName.includes('individual') ||
-                        entityTypeName.includes('sole')
+                      entityTypeName.includes('sole')
                       ? 'SoleTrader'
                       : 'Company',
               status: String(payload.EntityStatusCode ?? payload.AbnStatus ?? 'Active') || 'Active',

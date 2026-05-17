@@ -9,6 +9,7 @@ import { SharedMailboxesService } from './shared-mailboxes.service';
 import { EmailTemplatesService } from './email-templates.service';
 import { EmailSyncService } from './email-sync.service';
 import { EmailRulesService } from './email-rules.service';
+import { EmailScheduledDispatchJob } from './email-scheduled-dispatch.job';
 
 @Module({
   imports: [IntegrationsModule, WorkflowAutomationModule],
@@ -21,6 +22,7 @@ import { EmailRulesService } from './email-rules.service';
     EmailTemplatesService,
     EmailSyncService,
     EmailRulesService,
+    EmailScheduledDispatchJob,
   ],
   exports: [
     EmailAccountsService,

@@ -33,7 +33,10 @@ import { ScheduledMessageDispatchJob } from './email/scheduled-message-dispatch.
 import { GmailIntegrationController } from './email/gmail.controller';
 import { GmailIntegrationService } from './email/gmail-integration.service';
 import { GmailOAuthService } from './email/gmail-oauth.service';
-import { LegacyV2EmailOAuthController } from './email/legacy-v2-email-oauth.controller';
+import {
+  LegacyV2EmailOAuthController,
+  LegacyV2EmailOAuthLowerController,
+} from './email/legacy-v2-email-oauth.controller';
 import { OutlookIntegrationController } from './email/outlook.controller';
 import { OutlookIntegrationService } from './email/outlook-integration.service';
 import { OutlookOAuthService } from './email/outlook-oauth.service';
@@ -61,18 +64,27 @@ import { XeroLoggerService } from './xero/xero-logger.service';
 import { XeroWebhookService } from './xero/xero-webhook.service';
 import { XeroTokenGuard } from './xero/guards/xero-token.guard';
 import { XeroPushService } from './xero/xero-push.service';
+import { XeroDashboardController } from './xero/xero-dashboard.controller';
+import { XeroDashboardService } from './xero/xero-dashboard.service';
+import { XeroPLReportService } from './xero/xero-pl-report.service';
+import { XeroBSReportService } from './xero/xero-bs-report.service';
+import { XeroTxReportService } from './xero/xero-tx-report.service';
+import { XeroConfigService } from './xero/xero-config.service';
+import { IntegrationNotificationService } from './integration-notification.service';
 
 @Module({
   controllers: [
     IntegrationsController,
     XeroOAuthRootController,
     XeroIntegrationController,
+    XeroDashboardController,
     XeroWebhookController,
     MyobIntegrationController,
     QuickbooksIntegrationController,
     QuickbooksWebhookController,
     GmailIntegrationController,
     LegacyV2EmailOAuthController,
+    LegacyV2EmailOAuthLowerController,
     OutlookIntegrationController,
     EmailSendController,
     EmailInboxController,
@@ -85,6 +97,7 @@ import { XeroPushService } from './xero/xero-push.service';
     IntegrationSyncLogService,
     IntegrationEntityMappingService,
     // Xero
+    XeroConfigService,
     XeroIntegrationService,
     XeroOAuthService,
     XeroRepository,
@@ -96,6 +109,10 @@ import { XeroPushService } from './xero/xero-push.service';
     XeroWebhookService,
     XeroTokenGuard,
     XeroPushService,
+    XeroDashboardService,
+    XeroPLReportService,
+    XeroBSReportService,
+    XeroTxReportService,
     // MYOB
     MyobIntegrationService,
     MyobOAuthService,
@@ -127,6 +144,7 @@ import { XeroPushService } from './xero/xero-push.service';
     XpmPushService,
     XpmGroupsService,
     // Other
+    IntegrationNotificationService,
     VerifymyService,
     IntegrationOAuthStateService,
     IntegrationTokenService,
@@ -147,6 +165,7 @@ import { XeroPushService } from './xero/xero-push.service';
     XeroLoggerService,
     IntegrationSyncLogService,
     IntegrationEntityMappingService,
+    XeroIntegrationService,
   ],
 })
 export class IntegrationsModule { }

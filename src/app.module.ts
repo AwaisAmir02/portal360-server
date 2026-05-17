@@ -62,6 +62,8 @@ import { ImportModule } from './modules/import/import.module';
 import { VerifimeModule } from './modules/verifime/verifime.module';
 import { ServiceCatalogueModule } from './modules/service-catalogue/service-catalogue.module';
 import { LodgementsModule } from './modules/lodgements/lodgements.module';
+import { BroadcastModule } from './modules/broadcast/broadcast.module';
+import { ChatChannelsModule } from './modules/chat-channels/chat-channels.module';
 
 const queuesDisabled = isQueuesDisabled();
 
@@ -170,6 +172,8 @@ const queueSupportImports: (Type<unknown> | DynamicModule)[] = queuesDisabled
     ServiceCatalogueModule,
     LodgementsModule,
     ImportModule,
+    BroadcastModule,
+    ChatChannelsModule,
   ],
   controllers: [AppController],
   providers: [

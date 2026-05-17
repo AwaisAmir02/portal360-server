@@ -36,6 +36,7 @@ import { slugify } from '../../common/utils/slug.util';
 import { PrismaService } from '../../prisma/prisma.service';
 import { QUEUE_EMAIL } from '../../queue/queue.constants';
 import type { EmailJobData } from '../../queue/processors/email.processor';
+import { PlanLimitsService } from '../billing/plan-limits.service';
 import { RedisService } from '../../redis/redis.service';
 import { ChangePasswordDto } from './dto/change-password.dto';
 import { ForgotPasswordDto } from './dto/forgot-password.dto';
@@ -47,6 +48,11 @@ import { ResetPasswordDto } from './dto/reset-password.dto';
 import { SendOtpDto } from './dto/send-otp.dto';
 import { VerifyOtpDto } from './dto/verify-otp.dto';
 import { GoogleLoginDto } from './dto/google-login.dto';
+import {
+  normalizeSignupAuthProvider,
+  SIGNUP_AUTH_PROVIDER,
+  type SignupAuthProvider,
+} from './auth-signup-provider';
 import { TwoFactorCodeDto } from './dto/two-factor-code.dto';
 import { MfaSendSmsDto } from './dto/mfa-send-sms.dto';
 import { MfaVerifySmsDto } from './dto/mfa-verify-sms.dto';
@@ -98,6 +104,7 @@ export class AuthService {
     private readonly jwt: JwtService,
     private readonly config: ConfigService,
     private readonly redis: RedisService,
+    private readonly planLimits: PlanLimitsService,
     private readonly sms: SmsService,
     private readonly emailService: EmailService,
     @Optional()
@@ -107,6 +114,10 @@ export class AuthService {
 
   isGoogleAuthEnabled(): boolean {
     return this.config.get<boolean>('auth.googleAuthEnabled') !== false;
+  }
+
+  isXeroAuthEnabled(): boolean {
+    return this.config.get<boolean>('auth.xeroAuthEnabled') !== false;
   }
 
   /** Public flags for signup UI (must match server enforcement on POST /auth/register). */
@@ -121,7 +132,13 @@ export class AuthService {
     };
   }
 
-  async register(dto: RegisterDto, opts?: { skipEmailVerification?: boolean }) {
+  async register(
+    dto: RegisterDto,
+    opts?: {
+      skipEmailVerification?: boolean;
+      signupAuthProvider?: string;
+    },
+  ) {
     const email = dto.email.trim().toLowerCase();
     const existing = await this.prisma.user.findUnique({ where: { email } });
     if (existing) {
@@ -188,9 +205,12 @@ export class AuthService {
           passwordHash,
           role: UserRole.USER,
           clientId: null,
+          signupAuthProvider:
+            opts?.signupAuthProvider?.trim() || SIGNUP_AUTH_PROVIDER.EMAIL,
           firstName: dto.firstName?.trim() || undefined,
           lastName: dto.lastName?.trim() || undefined,
           fullName: fullNameFromParts(dto.firstName, dto.lastName),
+          profileImage: dto.profileImage?.trim() || undefined,
           country: dto.registeredCountry?.trim() || undefined,
         },
       });
@@ -531,6 +551,8 @@ export class AuthService {
       throw new BadRequestException('Invalid or expired invite for this email');
     }
 
+    await this.planLimits.assertCanCreateUser(invite.clientId);
+
     const passwordHash = await bcrypt.hash(dto.password, 12);
 
     await this.prisma.$transaction(async (tx) => {
@@ -544,6 +566,7 @@ export class AuthService {
           firstName: dto.firstName?.trim() || undefined,
           lastName: dto.lastName?.trim() || undefined,
           fullName: fullNameFromParts(dto.firstName, dto.lastName),
+          profileImage: dto.profileImage?.trim() || undefined,
           country: dto.registeredCountry?.trim() || undefined,
         },
       });
@@ -680,12 +703,59 @@ export class AuthService {
     const payload = ticket.getPayload();
     const email = payload?.email?.trim().toLowerCase();
     if (!email) throw new BadRequestException('Google email missing in token');
+    const googlePicture =
+      typeof payload?.picture === 'string' && payload.picture.trim()
+        ? payload.picture.trim()
+        : undefined;
+    const googleFirstName =
+      typeof payload?.given_name === 'string' && payload.given_name.trim()
+        ? payload.given_name.trim()
+        : undefined;
+    const googleLastName =
+      typeof payload?.family_name === 'string' && payload.family_name.trim()
+        ? payload.family_name.trim()
+        : undefined;
+    const googleFullName =
+      typeof payload?.name === 'string' && payload.name.trim()
+        ? payload.name.trim()
+        : fullNameFromParts(googleFirstName, googleLastName);
 
     const existing = await this.prisma.user.findUnique({ where: { email } });
     if (existing) {
-      const tokens = await this.issueTokens(existing);
+      const linked = normalizeSignupAuthProvider(existing.signupAuthProvider);
+      if (linked && linked !== SIGNUP_AUTH_PROVIDER.GOOGLE) {
+        throw new ConflictException(
+          linked === SIGNUP_AUTH_PROVIDER.XERO
+            ? 'This email is already linked to Xero sign-in. Use Continue with Xero.'
+            : 'This email is already registered. Sign in with your email and password.',
+        );
+      }
+      const updateData: Partial<User> = {};
+      if (!existing.signupAuthProvider) {
+        updateData.signupAuthProvider = SIGNUP_AUTH_PROVIDER.GOOGLE;
+      }
+      if (googlePicture && existing.profileImage !== googlePicture) {
+        updateData.profileImage = googlePicture;
+      }
+      if (googleFirstName && !existing.firstName?.trim()) {
+        updateData.firstName = googleFirstName;
+      }
+      if (googleLastName && !existing.lastName?.trim()) {
+        updateData.lastName = googleLastName;
+      }
+      if (googleFullName && !existing.fullName?.trim()) {
+        updateData.fullName = googleFullName;
+      }
+      const hydratedUser =
+        Object.keys(updateData).length > 0
+          ? await this.prisma.user.update({
+              where: { id: existing.id },
+              data: updateData,
+            })
+          : existing;
+      const tokens = await this.issueTokens(hydratedUser);
       return {
-        user: this.toPublicUser(existing),
+        user: this.toPublicUser(hydratedUser),
         accessToken: tokens.accessToken,
         refreshToken: tokens.refreshToken,
       };
@@ -697,9 +767,138 @@ export class AuthService {
     }
     const generatedPassword = randomBytes(24).toString('hex');
     return this.register(
-      { email, password: generatedPassword, clientName: dto.clientName, planId: dto.planId },
-      { skipEmailVerification: true },
+      {
+        email,
+        password: generatedPassword,
+        clientName: dto.clientName,
+        planId: dto.planId,
+        firstName: googleFirstName,
+        lastName: googleLastName,
+        profileImage: googlePicture,
+      },
+      {
+        skipEmailVerification: true,
+        signupAuthProvider: SIGNUP_AUTH_PROVIDER.GOOGLE,
+      },
     );
+  }
+
+  async loginOrRegisterWithXeroIdentity(opts: {
+    email: string;
+    firstName?: string;
+    lastName?: string;
+    fullName?: string;
+    planId?: string;
+    clientName?: string;
+  }): Promise<
+    | {
+        kind: 'session';
+        accessToken: string;
+        refreshToken?: string;
+        user: ReturnType<AuthService['toPublicUser']>;
+        isNewUser: boolean;
+        clientId: string | null;
+        userId: string;
+      }
+    | { kind: 'signup_required'; email: string }
+    | {
+        kind: 'account_exists_other';
+        provider: SignupAuthProvider;
+        email: string;
+      }
+  > {
+    if (!this.isXeroAuthEnabled()) {
+      throw new ServiceUnavailableException(
+        'Sign in with Xero is temporarily disabled',
+      );
+    }
+    const email = opts.email.trim().toLowerCase();
+    const xeroFirstName = opts.firstName?.trim() || undefined;
+    const xeroLastName = opts.lastName?.trim() || undefined;
+    const xeroFullName =
+      opts.fullName?.trim() || fullNameFromParts(xeroFirstName, xeroLastName);
+
+    const existing = await this.prisma.user.findUnique({ where: { email } });
+    if (existing) {
+      let linked = normalizeSignupAuthProvider(existing.signupAuthProvider);
+      if (
+        !linked &&
+        existing.profileImage?.includes('googleusercontent.com')
+      ) {
+        linked = SIGNUP_AUTH_PROVIDER.GOOGLE;
+      }
+      if (linked && linked !== SIGNUP_AUTH_PROVIDER.XERO) {
+        return {
+          kind: 'account_exists_other',
+          provider: linked,
+          email,
+        };
+      }
+      const updateData: Partial<User> = {};
+      if (!existing.signupAuthProvider) {
+        updateData.signupAuthProvider = SIGNUP_AUTH_PROVIDER.XERO;
+      }
+      if (xeroFirstName && !existing.firstName?.trim()) {
+        updateData.firstName = xeroFirstName;
+      }
+      if (xeroLastName && !existing.lastName?.trim()) {
+        updateData.lastName = xeroLastName;
+      }
+      if (xeroFullName && !existing.fullName?.trim()) {
+        updateData.fullName = xeroFullName;
+      }
+      const hydratedUser =
+        Object.keys(updateData).length > 0
+          ? await this.prisma.user.update({
+              where: { id: existing.id },
+              data: updateData,
+            })
+          : existing;
+      const tokens = await this.issueTokens(hydratedUser);
+      return {
+        kind: 'session',
+        user: this.toPublicUser(hydratedUser),
+        accessToken: tokens.accessToken,
+        refreshToken: tokens.refreshToken,
+        isNewUser: false,
+        clientId: hydratedUser.clientId,
+        userId: hydratedUser.id,
+      };
+    }
+
+    const planId = opts.planId?.trim();
+    const clientName = opts.clientName?.trim();
+    if (!planId || !clientName) {
+      return { kind: 'signup_required', email };
+    }
+
+    const generatedPassword = randomBytes(24).toString('hex');
+    const registered = await this.register(
+      {
+        email,
+        password: generatedPassword,
+        clientName,
+        planId,
+        firstName: xeroFirstName,
+        lastName: xeroLastName,
+      },
+      {
+        skipEmailVerification: true,
+        signupAuthProvider: SIGNUP_AUTH_PROVIDER.XERO,
+      },
+    );
+    const registeredUser = registered.user as ReturnType<
+      AuthService['toPublicUser']
+    >;
+    return {
+      kind: 'session',
+      user: registeredUser,
+      accessToken: registered.accessToken as string,
+      refreshToken: registered.refreshToken as string | undefined,
+      isNewUser: true,
+      clientId: registeredUser.clientId,
+      userId: registeredUser.id,
+    };
   }
 
   async enableTwoFactor(userId: string) {
@@ -1375,7 +1574,10 @@ export class AuthService {
       role: user.role,
       clientId: user.clientId,
       profileCompleted: user.profileCompleted,
+      firstName: user.firstName,
+      lastName: user.lastName,
       fullName: user.fullName,
+      profileImage: user.profileImage,
       ...(user.role === UserRole.CLIENT
         ? {
             memberKind: user.memberKind ?? TenantMemberKind.STAFF,

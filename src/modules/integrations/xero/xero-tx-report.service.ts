@@ -1,0 +1,437 @@
+import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { IntegrationProvider } from '@prisma/client';
+import { XeroClient } from 'xero-node';
+import { decryptIntegrationSecret } from '../../../common/crypto/integration-token.crypto';
+import { IntegrationsRepository } from '../integrations.repository';
+import { IntegrationTokenService } from '../integration-token.service';
+import { XeroCompanyRepository } from './xero-company.repository';
+import { XeroOAuthService } from './xero-oauth.service';
+import type {
+  XeroTxKind,
+  XeroTxSortDir,
+  XeroTxSortField,
+} from './dto/xero-tx-report.dto';
+
+/**
+ * Consolidated transaction report across multiple Xero files.
+ *
+ * Two flavours selected by `kind`:
+ *   BANK     → BankTransactions (Recent Bank Transactions drill-through)
+ *   INVOICES → ACCREC + ACCPAY invoices (Recent Invoices drill-through)
+ *
+ * Live API calls; per-tenant fan-out with `Promise.allSettled`; in-memory
+ * filter/sort/paginate after consolidation (rows from different tenants need
+ * to interleave in a single sorted list).
+ */
+@Injectable()
+export class XeroTxReportService {
+  private readonly logger = new Logger(XeroTxReportService.name);
+
+  constructor(
+    private readonly repo: IntegrationsRepository,
+    private readonly config: ConfigService,
+    private readonly tokens: IntegrationTokenService,
+    private readonly companyRepo: XeroCompanyRepository,
+    private readonly xeroOAuth: XeroOAuthService,
+  ) {}
+
+  // ─── Entry point ──────────────────────────────────────────────────────────
+
+  async getTransactions(
+    clientId: string,
+    opts: XeroTxReportOptions,
+  ): Promise<XeroTxReportResult> {
+    const { tenants, xero } = await this.prepare(clientId, opts.tenantIds);
+    const { from, to } = this.resolveWindow(opts.fromDate, opts.toDate);
+    const kind: XeroTxKind = opts.kind ?? 'BANK';
+
+    const rows =
+      kind === 'BANK'
+        ? await this.fetchBank(xero, tenants, from, to)
+        : await this.fetchInvoices(xero, tenants, from, to);
+
+    const filtered = this.applyFilters(rows, opts);
+    const sorted = this.applySort(filtered, opts.sortBy ?? 'date', opts.sortDir ?? 'desc');
+
+    const page = Math.max(1, opts.page ?? 1);
+    const pageSize = Math.min(500, Math.max(1, opts.pageSize ?? 50));
+    const startIdx = (page - 1) * pageSize;
+    const data = sorted.slice(startIdx, startIdx + pageSize);
+
+    return {
+      kind,
+      tenantsIncluded: tenants.map((t) => ({
+        tenantId: t.tenantId,
+        tenantName: t.tenantName,
+      })),
+      window: { from, to },
+      filters: {
+        type: opts.type ?? null,
+        status: opts.status ?? null,
+        isReconciled: opts.isReconciled ?? null,
+        search: opts.search ?? null,
+        amountMin: opts.amountMin ?? null,
+        amountMax: opts.amountMax ?? null,
+      },
+      page,
+      pageSize,
+      total: sorted.length,
+      totalAmount: sorted.reduce((s, r) => s + (r.amount ?? 0), 0),
+      data,
+      generatedAt: new Date().toISOString(),
+    };
+  }
+
+  // ─── Per-tenant fetchers ──────────────────────────────────────────────────
+
+  private async fetchBank(
+    xero: XeroClient,
+    tenants: SelectedTenant[],
+    from: string,
+    to: string,
+  ): Promise<XeroTxRow[]> {
+    const where = this.buildDateWhere('Date', from, to);
+    const settled = await Promise.allSettled(
+      tenants.map(async (t) => {
+        const out: XeroTxRow[] = [];
+        // Paginated SDK call: getBankTransactions(tenantId, ifModifiedSince, where, order, page, unitdp, pageSize)
+        for (let page = 1; page <= 50; page++) {
+          const resp = await xero.accountingApi.getBankTransactions(
+            t.tenantId,
+            undefined,
+            where,
+            'Date DESC',
+            page,
+            4,
+            100,
+          );
+          const items = (resp as any)?.body?.bankTransactions ?? [];
+          if (!Array.isArray(items) || items.length === 0) break;
+          for (const b of items) {
+            out.push(this.mapBank(t, b));
+          }
+          if (items.length < 100) break;
+        }
+        return out;
+      }),
+    );
+    return this.collectSettled(settled, tenants, 'bank');
+  }
+
+  private async fetchInvoices(
+    xero: XeroClient,
+    tenants: SelectedTenant[],
+    from: string,
+    to: string,
+  ): Promise<XeroTxRow[]> {
+    const where = this.buildDateWhere('Date', from, to);
+    const settled = await Promise.allSettled(
+      tenants.map(async (t) => {
+        const out: XeroTxRow[] = [];
+        for (let page = 1; page <= 50; page++) {
+          const resp = await xero.accountingApi.getInvoices(
+            t.tenantId,
+            undefined,
+            where,
+            'Date DESC',
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            page,
+          );
+          const items = (resp as any)?.body?.invoices ?? [];
+          if (!Array.isArray(items) || items.length === 0) break;
+          for (const inv of items) {
+            out.push(this.mapInvoice(t, inv));
+          }
+          if (items.length < 100) break;
+        }
+        return out;
+      }),
+    );
+    return this.collectSettled(settled, tenants, 'invoices');
+  }
+
+  private collectSettled(
+    settled: PromiseSettledResult<XeroTxRow[]>[],
+    tenants: SelectedTenant[],
+    label: string,
+  ): XeroTxRow[] {
+    const out: XeroTxRow[] = [];
+    settled.forEach((res, i) => {
+      if (res.status === 'fulfilled') {
+        out.push(...res.value);
+      } else {
+        this.logger.warn({
+          msg: `xero_tx_${label}_failed`,
+          tenantId: tenants[i].tenantId,
+          error:
+            res.reason instanceof Error ? res.reason.message : String(res.reason),
+        });
+      }
+    });
+    return out;
+  }
+
+  // ─── Row mappers (Xero payload → uniform XeroTxRow) ──────────────────────
+
+  private mapBank(t: SelectedTenant, b: any): XeroTxRow {
+    const type = String(b.Type ?? b.type ?? '');
+    const total = Number(b.Total ?? b.total ?? 0);
+    const isSpend = /SPEND/i.test(type);
+    return {
+      kind: 'BANK',
+      tenantId: t.tenantId,
+      tenantName: t.tenantName,
+      id: String(b.BankTransactionID ?? b.bankTransactionID ?? ''),
+      number: null,
+      type,
+      status: String(b.Status ?? b.status ?? ''),
+      contactName: b.Contact?.Name ?? b.contact?.name ?? null,
+      reference: b.Reference ?? b.reference ?? null,
+      bankAccountName: b.BankAccount?.Name ?? b.bankAccount?.name ?? null,
+      date: this.isoDate(b.Date ?? b.date),
+      dueDate: null,
+      amount: isSpend ? -Math.abs(total) : Math.abs(total),
+      amountDue: null,
+      currencyCode: b.CurrencyCode ?? b.currencyCode ?? null,
+      isReconciled: Boolean(b.IsReconciled ?? b.isReconciled),
+    };
+  }
+
+  private mapInvoice(t: SelectedTenant, inv: any): XeroTxRow {
+    const type = String(inv.Type ?? inv.type ?? '');
+    const total = Number(inv.Total ?? inv.total ?? 0);
+    // AR invoices are positive cash-in to us; AP is cash-out. Surface that as
+    // a signed amount so the column reads the same as bank transactions.
+    const signed = type === 'ACCPAY' ? -Math.abs(total) : Math.abs(total);
+    return {
+      kind: 'INVOICES',
+      tenantId: t.tenantId,
+      tenantName: t.tenantName,
+      id: String(inv.InvoiceID ?? inv.invoiceID ?? ''),
+      number: inv.InvoiceNumber ?? inv.invoiceNumber ?? null,
+      type,
+      status: String(inv.Status ?? inv.status ?? ''),
+      contactName: inv.Contact?.Name ?? inv.contact?.name ?? null,
+      reference: inv.Reference ?? inv.reference ?? null,
+      bankAccountName: null,
+      date: this.isoDate(inv.Date ?? inv.date),
+      dueDate: this.isoDate(inv.DueDate ?? inv.dueDate),
+      amount: signed,
+      amountDue: Number(inv.AmountDue ?? inv.amountDue ?? 0),
+      currencyCode: inv.CurrencyCode ?? inv.currencyCode ?? null,
+      isReconciled: null,
+    };
+  }
+
+  // ─── Filter / sort / paginate ────────────────────────────────────────────
+
+  private applyFilters(rows: XeroTxRow[], opts: XeroTxReportOptions): XeroTxRow[] {
+    const type = opts.type?.trim().toUpperCase();
+    const status = opts.status?.trim().toUpperCase();
+    const search = opts.search?.trim().toLowerCase();
+    const amountMin = opts.amountMin;
+    const amountMax = opts.amountMax;
+    const isReconciled = opts.isReconciled;
+
+    return rows.filter((r) => {
+      if (type && r.type.toUpperCase() !== type) return false;
+      if (status && r.status.toUpperCase() !== status) return false;
+      if (typeof isReconciled === 'boolean' && r.isReconciled !== isReconciled) {
+        return false;
+      }
+      if (search) {
+        const haystack = [
+          r.contactName ?? '',
+          r.reference ?? '',
+          r.number ?? '',
+          r.bankAccountName ?? '',
+        ]
+          .join(' ')
+          .toLowerCase();
+        if (!haystack.includes(search)) return false;
+      }
+      if (typeof amountMin === 'number' && Math.abs(r.amount) < amountMin) return false;
+      if (typeof amountMax === 'number' && Math.abs(r.amount) > amountMax) return false;
+      return true;
+    });
+  }
+
+  private applySort(
+    rows: XeroTxRow[],
+    field: XeroTxSortField,
+    dir: XeroTxSortDir,
+  ): XeroTxRow[] {
+    const mult = dir === 'asc' ? 1 : -1;
+    const sorted = [...rows];
+    sorted.sort((a, b) => {
+      const av = this.sortValue(a, field);
+      const bv = this.sortValue(b, field);
+      if (av < bv) return -1 * mult;
+      if (av > bv) return 1 * mult;
+      return 0;
+    });
+    return sorted;
+  }
+
+  private sortValue(row: XeroTxRow, field: XeroTxSortField): string | number {
+    switch (field) {
+      case 'date':
+        return row.date ?? '';
+      case 'amount':
+        return row.amount;
+      case 'contact':
+        return (row.contactName ?? '').toLowerCase();
+      case 'tenant':
+        return row.tenantName.toLowerCase();
+    }
+  }
+
+  // ─── Helpers ──────────────────────────────────────────────────────────────
+
+  /** Build a Xero `where` clause for a date range. Xero expects `DateTime(...)`. */
+  private buildDateWhere(field: string, from: string, to: string): string {
+    const [fy, fm, fd] = from.split('-').map(Number);
+    const [ty, tm, td] = to.split('-').map(Number);
+    return `${field} >= DateTime(${fy},${fm},${fd}) AND ${field} <= DateTime(${ty},${tm},${td})`;
+  }
+
+  private isoDate(d: unknown): string | null {
+    if (!d) return null;
+    if (typeof d === 'string') {
+      const m = d.match(/\/Date\((\d+)/);
+      if (m) return new Date(Number(m[1])).toISOString();
+      const parsed = new Date(d);
+      return Number.isFinite(parsed.getTime()) ? parsed.toISOString() : null;
+    }
+    if (d instanceof Date) return d.toISOString();
+    return null;
+  }
+
+  private resolveWindow(from?: string, to?: string): { from: string; to: string } {
+    const now = new Date();
+    const toDate = to ? new Date(to) : now;
+    const fromDate = from
+      ? new Date(from)
+      : new Date(toDate.getTime() - 90 * 24 * 60 * 60 * 1000);
+    return {
+      from: fromDate.toISOString().slice(0, 10),
+      to: toDate.toISOString().slice(0, 10),
+    };
+  }
+
+  // ─── Connection plumbing (same pattern as the other report services) ─────
+
+  private async prepare(clientId: string, tenantIds?: string[]) {
+    const conn = await this.repo.findConnectionByClientProvider(
+      clientId,
+      IntegrationProvider.XERO,
+    );
+    if (!conn) throw new BadRequestException('Xero is not connected');
+
+    const access = await this.tokens.ensureXeroAccessToken(conn);
+    const encryptionKey = this.config
+      .get<string>('integrations.encryptionKey')!
+      .trim();
+    const refreshPlain = conn.refreshTokenEnc
+      ? decryptIntegrationSecret(conn.refreshTokenEnc, encryptionKey)
+      : undefined;
+    const expiresIn = conn.tokenExpiresAt
+      ? Math.max(0, Math.floor((conn.tokenExpiresAt.getTime() - Date.now()) / 1000))
+      : 1800;
+
+    const xero = await this.xeroOAuth.buildClient(access, refreshPlain, expiresIn);
+
+    const companies = await this.companyRepo.findAllForClient(clientId);
+    const available =
+      companies.length > 0
+        ? companies.map((c) => ({
+            tenantId: c.tenantId,
+            tenantName: c.tenantName ?? 'Unknown',
+          }))
+        : [
+            {
+              tenantId: conn.externalOrgId!,
+              tenantName: conn.externalOrgName ?? 'Unknown',
+            },
+          ];
+
+    const selected = !tenantIds || tenantIds.length === 0
+      ? available
+      : available.filter((t) => tenantIds.includes(t.tenantId));
+
+    if (selected.length === 0) {
+      throw new BadRequestException(
+        'No Xero tenants matched the selection. Connect or unignore at least one organisation.',
+      );
+    }
+    return { xero, tenants: selected };
+  }
+}
+
+// ─── Types ─────────────────────────────────────────────────────────────────
+
+interface SelectedTenant {
+  tenantId: string;
+  tenantName: string;
+}
+
+export interface XeroTxReportOptions {
+  kind?: XeroTxKind;
+  tenantIds?: string[];
+  fromDate?: string;
+  toDate?: string;
+  type?: string;
+  status?: string;
+  isReconciled?: boolean;
+  search?: string;
+  amountMin?: number;
+  amountMax?: number;
+  sortBy?: XeroTxSortField;
+  sortDir?: XeroTxSortDir;
+  page?: number;
+  pageSize?: number;
+}
+
+export interface XeroTxRow {
+  kind: XeroTxKind;
+  tenantId: string;
+  tenantName: string;
+  id: string;
+  number: string | null;
+  type: string;
+  status: string;
+  contactName: string | null;
+  reference: string | null;
+  bankAccountName: string | null;
+  date: string | null;
+  dueDate: string | null;
+  /** Signed: negative for spend / AP, positive for receive / AR. */
+  amount: number;
+  amountDue: number | null;
+  currencyCode: string | null;
+  isReconciled: boolean | null;
+}
+
+export interface XeroTxReportResult {
+  kind: XeroTxKind;
+  tenantsIncluded: Array<{ tenantId: string; tenantName: string }>;
+  window: { from: string; to: string };
+  filters: {
+    type: string | null;
+    status: string | null;
+    isReconciled: boolean | null;
+    search: string | null;
+    amountMin: number | null;
+    amountMax: number | null;
+  };
+  page: number;
+  pageSize: number;
+  total: number;
+  totalAmount: number;
+  data: XeroTxRow[];
+  generatedAt: string;
+}

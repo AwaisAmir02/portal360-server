@@ -257,4 +257,31 @@ export class EmailAccountsService {
       where: { clientId, status: EmailAccountStatus.ACTIVE },
     });
   }
+
+  async setOutOfOffice(
+    clientId: string,
+    accountId: string,
+    userId: string,
+    opts: {
+      enabled: boolean;
+      message?: string;
+      startDate?: Date;
+      endDate?: Date;
+    },
+  ) {
+    const account = await this.prisma.emailAccount.findFirst({
+      where: { id: accountId, clientId, userId },
+    });
+    if (!account) throw new NotFoundException('Account not found');
+    return this.prisma.emailAccount.update({
+      where: { id: accountId },
+      data: {
+        outOfOfficeEnabled: opts.enabled,
+        outOfOfficeMessage: opts.message ?? null,
+        outOfOfficeStartDate: opts.startDate ?? null,
+        outOfOfficeEndDate: opts.endDate ?? null,
+        oooPublicUntil: opts.enabled && opts.endDate ? opts.endDate : null,
+      },
+    });
+  }
 }

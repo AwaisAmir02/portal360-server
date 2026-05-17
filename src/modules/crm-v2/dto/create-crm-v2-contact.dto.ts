@@ -127,6 +127,7 @@ export class CreateCrmV2ContactDto {
   @IsOptional() @IsBoolean() hasPortalAccess?: boolean;
 
   @ValidateIf((o: CreateCrmV2ContactDto) => o.hasPortalAccess === true)
+  @IsOptional()
   @IsString()
   portalPassword?: string;
 }

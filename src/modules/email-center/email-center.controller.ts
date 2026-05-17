@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ForbiddenException,
   Body,
   Controller,
   Delete,
@@ -44,6 +45,7 @@ import {
   CreateSharedMailboxDto,
 } from './dto/create-shared-mailbox.dto';
 import { ListEmailMessagesDto } from './dto/list-email-messages.dto';
+import { SaveDraftDto } from './dto/save-draft.dto';
 import { SendMessageDto } from './dto/send-message.dto';
 import { BulkUpdateMessagesDto, UpdateMessageDto } from './dto/update-message.dto';
 import { EmailAccountsService } from './email-accounts.service';
@@ -98,7 +100,11 @@ export class EmailCenterController {
     @CurrentUser() actor: AuthenticatedUser,
     @Query() query: Record<string, string | undefined>,
   ) {
-    if (!actor.clientId) throw new Error('Client context required');
+    if (!actor.clientId) {
+      throw new ForbiddenException(
+        'Workspace is required before connecting Gmail. Finish onboarding or sign in as the account owner.',
+      );
+    }
     const state = await this.oauthState.createState({
       clientId: actor.clientId,
       userId: actor.userId,
@@ -108,7 +114,17 @@ export class EmailCenterController {
       emailAccountSettings: this.buildOAuthEmailSettings(query),
     });
     const url = this.gmailOAuth.buildAuthorizeUrl(state);
-    return { url };
+    const oauthRedirectUri =
+      this.config.get<string>('integrations.gmail.redirectUri')?.trim() || '';
+    const oauthClientId =
+      this.config.get<string>('integrations.gmail.clientId')?.trim() || '';
+    return {
+      url,
+      oauthRedirectUri,
+      oauthClientId,
+      browserRedirectBase:
+        this.config.get<string>('oauthBrowserRedirectBase')?.trim() || '',
+    };
   }
 
   @Roles(UserRole.USER, UserRole.CLIENT)
@@ -118,7 +134,11 @@ export class EmailCenterController {
     @CurrentUser() actor: AuthenticatedUser,
     @Query() query: Record<string, string | undefined>,
   ) {
-    if (!actor.clientId) throw new Error('Client context required');
+    if (!actor.clientId) {
+      throw new ForbiddenException(
+        'Workspace is required before connecting Outlook. Finish onboarding or sign in as the account owner.',
+      );
+    }
     const state = await this.oauthState.createState({
       clientId: actor.clientId,
       userId: actor.userId,
@@ -198,6 +218,33 @@ export class EmailCenterController {
     @Query() query: ListEmailMessagesDto,
   ) {
     return this.messagesService.list(actor, query);
+  }
+
+  @Roles(UserRole.USER, UserRole.CLIENT)
+  @Get('messages/scheduled')
+  @ApiOperation({ summary: 'List scheduled email sends' })
+  listScheduledMessages(@CurrentUser() actor: AuthenticatedUser) {
+    return this.syncService.listScheduledEmails(actor);
+  }
+
+  @Roles(UserRole.USER, UserRole.CLIENT)
+  @Delete('messages/scheduled/:id')
+  @ApiOperation({ summary: 'Cancel a scheduled email send' })
+  cancelScheduledMessage(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('id') id: string,
+  ) {
+    return this.syncService.cancelScheduledEmail(actor, id);
+  }
+
+  @Roles(UserRole.USER, UserRole.CLIENT)
+  @Post('messages/drafts')
+  @ApiOperation({ summary: 'Create or update a draft email' })
+  saveDraft(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Body() dto: SaveDraftDto,
+  ) {
+    return this.messagesService.saveDraft(actor, dto);
   }
 
   @Roles(UserRole.USER, UserRole.CLIENT)
@@ -555,6 +602,64 @@ export class EmailCenterController {
 
   
 
+
+  // ── Out of Office ─────────────────────────────────────────────────────────
+
+  @Patch('accounts/:id/out-of-office')
+  @ApiOperation({ summary: 'Set out-of-office mode for an account' })
+  async setOutOfOffice(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('id') accountId: string,
+    @Body()
+    body: {
+      enabled: boolean;
+      message?: string;
+      startDate?: string;
+      endDate?: string;
+    },
+  ) {
+    if (!actor.clientId) throw new BadRequestException('Client context required');
+    return this.accountsService.setOutOfOffice(actor.clientId, accountId, actor.userId, {
+      enabled: body.enabled,
+      message: body.message,
+      startDate: body.startDate ? new Date(body.startDate) : undefined,
+      endDate: body.endDate ? new Date(body.endDate) : undefined,
+    });
+  }
+
+  // ── MARK (link email to CRM entity) ───────────────────────────────────────
+
+  @Patch('messages/:id/mark')
+  @ApiOperation({ summary: 'Mark an email with a CRM entity and optional label' })
+  async markMessage(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('id') messageId: string,
+    @Body() body: { markedEntityId?: string | null; markLabel?: string | null },
+  ) {
+    if (!actor.clientId) throw new BadRequestException('Client context required');
+    return this.messagesService.markMessage(actor.clientId, messageId, {
+      markedEntityId: body.markedEntityId ?? null,
+      markLabel: body.markLabel ?? null,
+    });
+  }
+
+  // ── Write with AI ─────────────────────────────────────────────────────────
+
+  @Post('ai/draft')
+  @ApiOperation({ summary: 'Draft an email with AI using CRM context' })
+  async aiDraft(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Body()
+    body: {
+      prompt: string;
+      entityId?: string;
+      existingBody?: string;
+      tone?: 'professional' | 'friendly' | 'formal';
+    },
+  ) {
+    if (!actor.clientId) throw new BadRequestException('Client context required');
+    return this.messagesService.draftWithAi(actor.clientId, actor.userId, body);
+  }
 
   // ── Rules ──────────────────────────────────────────────────────────────────
 

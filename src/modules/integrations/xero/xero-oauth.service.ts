@@ -43,6 +43,7 @@ export class XeroOAuthService {
       state,
       code_challenge: codeChallenge,
       code_challenge_method: 'S256',
+      prompt: 'login',
     });
     return `${XERO_AUTH}?${params.toString()}`;
   }
@@ -77,7 +78,12 @@ export class XeroOAuthService {
     });
     const data = (await res.json()) as Record<string, unknown>;
     if (!res.ok) {
-      this.logger.warn({ msg: 'xero_token_exchange_failed', status: res.status, data });
+      // Log only non-sensitive fields — never log token values or full response body.
+      this.logger.warn({
+        msg: 'xero_token_exchange_failed',
+        status: res.status,
+        error: typeof data.error === 'string' ? data.error : 'unknown',
+      });
       throw new Error(
         typeof data.error_description === 'string'
           ? data.error_description
@@ -183,7 +189,7 @@ export class XeroOAuthService {
         refresh_token: refreshToken ?? undefined,
         expires_in: expiresIn ?? 1800,
         token_type: 'Bearer',
-        scope: resolveXeroScopesArray(),
+        scope: resolveXeroScopesString(),
       } as any);
     }
     return xero;

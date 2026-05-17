@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { PrismaService } from '../../../prisma/prisma.service';
 import { IntegrationTokenService } from '../integration-token.service';
 import { IntegrationSyncLogService } from '../integration-sync-log.service';
 import { IntegrationEntityMappingService } from '../integration-entity-mapping.service';
@@ -52,6 +53,7 @@ export class XeroPushService {
   private readonly logger = new Logger(XeroPushService.name);
 
   constructor(
+    private readonly prisma: PrismaService,
     private readonly tokens: IntegrationTokenService,
     private readonly xeroRepo: XeroRepository,
     private readonly companyRepo: XeroCompanyRepository,
@@ -345,6 +347,40 @@ export class XeroPushService {
       this.logger.warn({ msg: 'xero_push_payment_failed', clientId, error: msg });
       return null;
     }
+  }
+
+  // ─── Bulk Push ────────────────────────────────────────────────────────────────
+
+  async bulkPushContacts(clientId: string): Promise<{ pushed: number; failed: number; errors: string[] }> {
+    const leads = await this.prisma.crmLead.findMany({
+      where: { clientId },
+      select: { id: true, title: true, firstName: true, lastName: true, email: true, phone: true, companyName: true },
+    });
+    let pushed = 0;
+    let failed = 0;
+    const errors: string[] = [];
+    for (const lead of leads) {
+      const name =
+        lead.companyName?.trim() ||
+        `${lead.firstName ?? ''} ${lead.lastName ?? ''}`.trim() ||
+        lead.title;
+      if (!name) { failed++; continue; }
+      try {
+        const result = await this.pushContact(clientId, {
+          portalId: lead.id,
+          name,
+          email: lead.email ?? undefined,
+          phone: lead.phone ?? undefined,
+          firstName: lead.firstName ?? undefined,
+          lastName: lead.lastName ?? undefined,
+        });
+        result ? pushed++ : failed++;
+      } catch {
+        failed++;
+        errors.push(`lead:${lead.id}`);
+      }
+    }
+    return { pushed, failed, errors };
   }
 
   // ─── Private Helpers ──────────────────────────────────────────────────────────

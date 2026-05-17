@@ -68,6 +68,15 @@ export class RegisterDto {
   @MaxLength(100)
   lastName?: string;
 
+  @ApiPropertyOptional({
+    description: 'Optional public profile image URL for the owner account.',
+    example: 'https://lh3.googleusercontent.com/a/example-photo',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(4000)
+  profileImage?: string;
+
   @ApiPropertyOptional({ example: '123 Main St' })
   @IsOptional()
   @IsString()

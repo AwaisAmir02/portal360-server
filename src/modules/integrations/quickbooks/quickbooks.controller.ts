@@ -345,28 +345,34 @@ export class QuickbooksIntegrationController {
   @ApiBearerAuth('access-token')
   @Roles(UserRole.USER)
   @Post('push/customer')
-  @ApiOperation({ summary: 'Push contact as customer to QuickBooks' })
+  @ApiOperation({ summary: 'Push contacts to QuickBooks. Empty body = bulk push all CRM leads; with portalId = single push.' })
   pushCustomer(@CurrentUser() actor: AuthenticatedUser, @Body() body: {
-    portalId: string; displayName: string; firstName?: string;
+    portalId?: string; displayName?: string; firstName?: string;
     lastName?: string; email?: string; phone?: string; companyName?: string;
-  }) {
-    if (!body.portalId || !body.displayName) throw new BadRequestException('portalId and displayName required');
-    return this.push.pushCustomer(actor.clientId!, body);
+  } = {}) {
+    if (!body.portalId) {
+      return this.push.bulkPushCustomers(actor.clientId!);
+    }
+    if (!body.displayName) throw new BadRequestException('displayName required for single-customer push');
+    return this.push.pushCustomer(actor.clientId!, body as Parameters<typeof this.push.pushCustomer>[1]);
   }
 
   @ApiBearerAuth('access-token')
   @Roles(UserRole.USER)
   @Post('push/invoice')
-  @ApiOperation({ summary: 'Push invoice to QuickBooks' })
+  @ApiOperation({ summary: 'Push invoice to QuickBooks. portalId, customerQbId and lineItems required for single push.' })
   pushInvoice(@CurrentUser() actor: AuthenticatedUser, @Body() body: {
-    portalId: string; customerQbId: string;
-    lineItems: Array<{ description: string; amount: number; quantity?: number; unitPrice?: number }>;
+    portalId?: string; customerQbId?: string;
+    lineItems?: Array<{ description: string; amount: number; quantity?: number; unitPrice?: number }>;
     txnDate?: string; dueDate?: string; docNumber?: string;
-  }) {
-    if (!body.portalId || !body.customerQbId || !body.lineItems?.length) {
+  } = {}) {
+    if (!body.portalId) {
+      return { pushed: 0, failed: 0, errors: [], message: 'Invoice bulk push requires individual portalId. Use the sync button on a specific invoice.' };
+    }
+    if (!body.customerQbId || !body.lineItems?.length) {
       throw new BadRequestException('portalId, customerQbId, lineItems required');
     }
-    return this.push.pushInvoice(actor.clientId!, body);
+    return this.push.pushInvoice(actor.clientId!, body as Parameters<typeof this.push.pushInvoice>[1]);
   }
 
   @ApiBearerAuth('access-token')

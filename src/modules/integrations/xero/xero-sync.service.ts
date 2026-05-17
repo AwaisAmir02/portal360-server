@@ -8,7 +8,6 @@ import { XeroRepository } from './xero.repository';
 import { XeroCompanyRepository } from './xero-company.repository';
 import { XeroLoggerService } from './xero-logger.service';
 import { XeroOAuthService } from './xero-oauth.service';
-import { resolveXeroScopesArray, resolveXeroScopesString } from './xero-scopes';
 
 export type SyncFrequency = 'MIN_30' | 'DAILY' | 'WEEKLY' | 'MONTHLY' | 'YEARLY';
 
@@ -55,6 +54,22 @@ const NO_PAGINATION = new Set([
   'Reports/BalanceSheet',
   'Reports/ProfitAndLoss',
   'Reports/TrialBalance',
+]);
+
+// Resources that accept the If-Modified-Since header for incremental/delta sync.
+// Only paginated resources are listed here; non-paginated ones are small and always re-fetched.
+const IF_MODIFIED_SINCE_SUPPORTED = new Set([
+  'Contacts',
+  'Invoices',
+  'BankTransactions',
+  'CreditNotes',
+  'Payments',
+  'Receipts',
+  'Overpayments',
+  'Prepayments',
+  'ManualJournals',
+  'Items',
+  'Quotes',
 ]);
 
 // Maps Xero resource names to the camelCase body key returned by the SDK
@@ -211,10 +226,20 @@ export class XeroSyncService {
 
     const resources = RESOURCE_BY_FREQUENCY[frequency] ?? [];
 
+    // Use last successful sync timestamp as the If-Modified-Since cutoff.
+    // On first run conn.lastSyncAt is null — falls through to a full page fetch.
+    const ifModifiedSince = conn.lastSyncAt ?? undefined;
+
     for (const company of tenantsToSync) {
       for (const resource of resources) {
         try {
-          await this.syncResourceForTenant(clientId, company.tenantId, xeroClient, resource);
+          await this.syncResourceForTenant(
+            clientId,
+            company.tenantId,
+            xeroClient,
+            resource,
+            ifModifiedSince,
+          );
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
           this.logger.warn({
@@ -238,10 +263,35 @@ export class XeroSyncService {
       }
       await this.companyRepo.updateLastSync(clientId, company.tenantId);
     }
+
+    // Stamp the connection so the next frequency run uses this moment as its cutoff.
+    await this.xeroRepo.updateLastSync(clientId);
   }
 
-  async syncIncremental(clientId: string) {
-    return this.syncFull(clientId);
+  async syncIncremental(clientId: string): ReturnType<typeof this.syncFull> {
+    const conn = await this.xeroRepo.findConnection(clientId);
+    if (!conn?.lastSyncAt) {
+      // No prior sync timestamp → fall back to full sync
+      return this.syncFull(clientId);
+    }
+    // Run all frequency buckets with the last-sync watermark so Xero only
+    // returns records modified since the previous successful run.
+    const allFrequencies: SyncFrequency[] = ['MIN_30', 'DAILY', 'WEEKLY', 'MONTHLY', 'YEARLY'];
+    const startedAt = Date.now();
+    for (const freq of allFrequencies) {
+      await this.syncByFrequency(clientId, freq);
+    }
+    return {
+      resourceTypes: Object.values(RESOURCE_BY_FREQUENCY).flat(),
+      totalUpserts: 0,
+      runSummary: {
+        durationMs: Date.now() - startedAt,
+        pagesFetched: 0,
+        retryCount: 0,
+        failedResources: [],
+        practiceManager: {},
+      },
+    };
   }
 
   // ─── Private: resource dispatch ───────────────────────────────────────────────
@@ -251,11 +301,14 @@ export class XeroSyncService {
     tenantId: string,
     xeroClient: XeroClient,
     resource: string,
+    ifModifiedSince?: Date,
   ): Promise<{ upserts: number; pagesFetched: number; retryCount: number }> {
+    // Only pass the cutoff for resources that Xero supports it on.
+    const since = IF_MODIFIED_SINCE_SUPPORTED.has(resource) ? ifModifiedSince : undefined;
     if (NO_PAGINATION.has(resource)) {
-      return this.syncNonPagedResource(clientId, tenantId, xeroClient, resource);
+      return this.syncNonPagedResource(clientId, tenantId, xeroClient, resource, since);
     }
-    return this.syncPagedResource(clientId, tenantId, xeroClient, resource);
+    return this.syncPagedResource(clientId, tenantId, xeroClient, resource, since);
   }
 
   private async syncNonPagedResource(
@@ -263,10 +316,11 @@ export class XeroSyncService {
     tenantId: string,
     xeroClient: XeroClient,
     resource: string,
+    ifModifiedSince?: Date,
   ): Promise<{ upserts: number; pagesFetched: number; retryCount: number }> {
     try {
       const { data, retries } = await this.callXeroWithRetry(
-        () => this.callXeroEndpoint(xeroClient, tenantId, resource),
+        () => this.callXeroEndpoint(xeroClient, tenantId, resource, undefined, ifModifiedSince),
         { clientId, resource, op: resource },
       );
       const body = (data as any)?.body ?? {};
@@ -293,6 +347,7 @@ export class XeroSyncService {
     tenantId: string,
     xeroClient: XeroClient,
     resource: string,
+    ifModifiedSince?: Date,
   ): Promise<{ upserts: number; pagesFetched: number; retryCount: number }> {
     let page = 1;
     let upserts = 0;
@@ -303,7 +358,7 @@ export class XeroSyncService {
 
     while (page <= maxPages) {
       const { data, retries } = await this.callXeroWithRetry(
-        () => this.callXeroEndpoint(xeroClient, tenantId, resource, page),
+        () => this.callXeroEndpoint(xeroClient, tenantId, resource, page, ifModifiedSince),
         { clientId, resource, op: `${resource}_page_${page}` },
       );
       retryCount += retries;
@@ -327,25 +382,29 @@ export class XeroSyncService {
     tenantId: string,
     resource: string,
     page?: number,
+    ifModifiedSince?: Date,
   ): Promise<unknown> {
     const api = xeroClient.accountingApi;
+    // ifModifiedSince is passed only for resources listed in IF_MODIFIED_SINCE_SUPPORTED
+    // (enforced by syncResourceForTenant). Non-supported resources always receive undefined.
+    const ims = ifModifiedSince;
     switch (resource) {
       case 'Contacts':
-        return api.getContacts(tenantId, undefined, undefined, undefined, undefined, page, undefined, undefined, undefined, 100);
+        return api.getContacts(tenantId, ims, undefined, undefined, undefined, page, undefined, undefined, undefined, 100);
       case 'Invoices':
-        return api.getInvoices(tenantId, undefined, undefined, undefined, undefined, undefined, undefined, undefined, page, undefined, undefined, 4, undefined, 100);
+        return api.getInvoices(tenantId, ims, undefined, undefined, undefined, undefined, undefined, undefined, page, undefined, undefined, 4, undefined, 100);
       case 'BankTransactions':
-        return api.getBankTransactions(tenantId, undefined, undefined, undefined, page, 4, 100);
+        return api.getBankTransactions(tenantId, ims, undefined, undefined, page, 4, 100);
       case 'CreditNotes':
-        return api.getCreditNotes(tenantId, undefined, undefined, undefined, page, 4, 100);
+        return api.getCreditNotes(tenantId, ims, undefined, undefined, page, 4, 100);
       case 'Payments':
-        return api.getPayments(tenantId, undefined, undefined, undefined, page, 100);
+        return api.getPayments(tenantId, ims, undefined, undefined, page, 100);
       case 'Receipts':
-        return api.getReceipts(tenantId, undefined, undefined, undefined, 4);
+        return api.getReceipts(tenantId, ims, undefined, undefined, 4);
       case 'Overpayments':
-        return api.getOverpayments(tenantId, undefined, undefined, undefined, page, 4, 100);
+        return api.getOverpayments(tenantId, ims, undefined, undefined, page, 4, 100);
       case 'Prepayments':
-        return api.getPrepayments(tenantId, undefined, undefined, undefined, page, 4, 100);
+        return api.getPrepayments(tenantId, ims, undefined, undefined, page, 4, 100);
       case 'Journals':
         return api.getJournals(tenantId, undefined, page);
       case 'LinkedTransactions':
@@ -353,11 +412,11 @@ export class XeroSyncService {
       case 'BatchPayments':
         return api.getBatchPayments(tenantId);
       case 'Items':
-        return api.getItems(tenantId, undefined, undefined, undefined, 4);
+        return api.getItems(tenantId, ims, undefined, undefined, 4);
       case 'ManualJournals':
-        return api.getManualJournals(tenantId, undefined, undefined, undefined, page);
+        return api.getManualJournals(tenantId, ims, undefined, undefined, page);
       case 'Quotes':
-        return api.getQuotes(tenantId, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, page ? String(page) : undefined, '100');
+        return api.getQuotes(tenantId, ims, undefined, undefined, undefined, undefined, undefined, undefined, undefined, page ? String(page) : undefined, '100');
       case 'Accounts':
         return api.getAccounts(tenantId);
       case 'Budgets':

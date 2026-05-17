@@ -1,14 +1,15 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { IntegrationProvider, Prisma } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import type { IntegrationSyncJobData } from '../../queue/processors/integration-sync.processor';
 import { DistributedLockService } from '../../tenant/distributed-lock.service';
 import { IntegrationsRepository } from './integrations.repository';
 import { MyobSyncService } from './myob/myob-sync.service';
 import { QuickbooksSyncService } from './quickbooks/quickbooks-sync.service';
-import { XeroSyncService } from './xero/xero-sync.service';
+import { XeroSyncService, type SyncFrequency } from './xero/xero-sync.service';
 import { XpmSyncService } from './xpm/xpm-sync.service';
 
-const SYNC_LOCK_TTL_SEC = 30 * 60;
+// 3 minutes: short enough that a crashed Azure instance releases the lock quickly.
+const SYNC_LOCK_TTL_SEC = 180;
 
 @Injectable()
 export class IntegrationSyncOrchestratorService {
@@ -44,14 +45,19 @@ export class IntegrationSyncOrchestratorService {
   }
 
   private async runLocked(job: IntegrationSyncJobData): Promise<void> {
-    const { clientId, provider, jobType } = job;
+    const { clientId, provider, jobType, cronFrequency } = job;
     let runSummary: Record<string, unknown> = {};
     try {
       if (provider === 'XERO') {
-        const summary =
-          jobType === 'incremental'
+        let summary: Awaited<ReturnType<XeroSyncService['syncFull']>>;
+        if (cronFrequency) {
+          await this.xeroSync.syncByFrequency(clientId, cronFrequency as SyncFrequency);
+          summary = { resourceTypes: [], totalUpserts: 0, runSummary: { durationMs: 0, pagesFetched: 0, retryCount: 0, failedResources: [], practiceManager: {} } };
+        } else {
+          summary = jobType === 'incremental'
             ? await this.xeroSync.syncIncremental(clientId)
             : await this.xeroSync.syncFull(clientId);
+        }
         this.logger.log({ msg: 'xero_sync_ok', clientId, ...summary });
         runSummary = summary.runSummary ?? {};
       } else if (provider === 'MYOB') {

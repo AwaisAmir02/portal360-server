@@ -50,36 +50,30 @@ export class ClientService {
     if (!client) {
       throw new NotFoundException('Client not found');
     }
-    const logo = await this.storage.resolveLiveAssetUrl({
-      fileUrl: client.logo,
-      resourceType: StoredAssetResourceType.CLIENT_LOGO,
-      resourceId: client.id,
-      clientId: client.id,
+    // Logo refresh can call Azure Blob on every /client/me — defer so login/dashboard load fast.
+    void this.refreshClientLogoInBackground(client.id, client.logo).catch(() => {
+      /* non-blocking */
     });
-    if (logo !== client.logo) {
+    return this.withRequiresStripeCheckout(client);
+  }
+
+  /** Best-effort logo URL refresh; does not block session/bootstrap APIs. */
+  private async refreshClientLogoInBackground(
+    clientId: string,
+    currentLogo: string | null,
+  ): Promise<void> {
+    const logo = await this.storage.resolveLiveAssetUrl({
+      fileUrl: currentLogo,
+      resourceType: StoredAssetResourceType.CLIENT_LOGO,
+      resourceId: clientId,
+      clientId,
+    });
+    if (logo !== currentLogo) {
       await this.prisma.client.updateMany({
-        where: { id: client.id },
+        where: { id: clientId },
         data: { logo },
       });
-      const refreshed = await this.prisma.client.findUniqueOrThrow({
-        where: { id: client.id },
-        include: {
-          owner: {
-            select: {
-              id: true,
-              email: true,
-              firstName: true,
-              lastName: true,
-              fullName: true,
-              role: true,
-            },
-          },
-          subscription: { include: { plan: { include: { features: true } } } },
-        },
-      });
-      return this.withRequiresStripeCheckout(refreshed);
     }
-    return this.withRequiresStripeCheckout(client);
   }
 
   async create(user: AuthenticatedUser, dto: CreateClientDto) {
