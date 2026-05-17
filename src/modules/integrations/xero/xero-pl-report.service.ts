@@ -7,6 +7,7 @@ import { IntegrationsRepository } from '../integrations.repository';
 import { IntegrationTokenService } from '../integration-token.service';
 import { XeroCompanyRepository } from './xero-company.repository';
 import { XeroOAuthService } from './xero-oauth.service';
+import { XeroSnapshotService } from './xero-snapshot.service';
 import type { XeroPLTimeframe } from './dto/xero-pl-report.dto';
 
 /**
@@ -26,6 +27,7 @@ export class XeroPLReportService {
     private readonly tokens: IntegrationTokenService,
     private readonly companyRepo: XeroCompanyRepository,
     private readonly xeroOAuth: XeroOAuthService,
+    private readonly snapshot: XeroSnapshotService,
   ) {}
 
   // ─── Public entry point ───────────────────────────────────────────────────
@@ -39,7 +41,7 @@ export class XeroPLReportService {
     const periods = opts.periods ?? 0;
     const timeframe = opts.timeframe ?? 'MONTH';
 
-    const perTenantReports = await this.fetchPerTenant(xero, tenants, {
+    const perTenantReports = await this.fetchPerTenant(clientId, xero, tenants, {
       from,
       to,
       periods,
@@ -48,6 +50,7 @@ export class XeroPLReportService {
       trackingOptionID: opts.trackingOptionID,
       standardLayout: opts.standardLayout,
       paymentsOnly: opts.paymentsOnly,
+      force: !!opts.force,
     });
 
     const columns = this.unionColumns(perTenantReports);
@@ -78,12 +81,13 @@ export class XeroPLReportService {
   // ─── Per-tenant fetch + parse ─────────────────────────────────────────────
 
   private async fetchPerTenant(
+    clientId: string,
     xero: XeroClient,
     tenants: SelectedTenant[],
     args: XeroPLApiArgs,
   ): Promise<ParsedPLReport[]> {
     const settled = await Promise.allSettled(
-      tenants.map((t) => this.fetchAndParseOne(xero, t, args)),
+      tenants.map((t) => this.fetchAndParseOne(clientId, xero, t, args)),
     );
     const reports: ParsedPLReport[] = [];
     settled.forEach((res, i) => {
@@ -102,25 +106,44 @@ export class XeroPLReportService {
   }
 
   private async fetchAndParseOne(
+    clientId: string,
     xero: XeroClient,
     tenant: SelectedTenant,
     args: XeroPLApiArgs,
   ): Promise<ParsedPLReport | null> {
+    const cacheKey = [
+      args.from,
+      args.to,
+      `p${args.periods}`,
+      args.timeframe,
+      args.trackingCategoryID ?? '-',
+      args.trackingOptionID ?? '-',
+      args.standardLayout ? 'std' : '-',
+      args.paymentsOnly ? 'cash' : 'accrual',
+    ].join('|');
     try {
-      const resp = await xero.accountingApi.getReportProfitAndLoss(
-        tenant.tenantId,
-        args.from,
-        args.to,
-        args.periods || undefined,
-        args.periods ? (args.timeframe as any) : undefined,
-        args.trackingCategoryID,
-        undefined,
-        args.trackingOptionID,
-        undefined,
-        args.standardLayout,
-        args.paymentsOnly,
-      );
-      const report = (resp as any)?.body?.reports?.[0] ?? (resp as any)?.body?.Reports?.[0];
+      const { payload } = await this.snapshot.fetchReport({
+        clientId,
+        tenantId: tenant.tenantId,
+        resource: 'Reports/ProfitAndLoss',
+        cacheKey,
+        force: !!args.force,
+        fetcher: () =>
+          xero.accountingApi.getReportProfitAndLoss(
+            tenant.tenantId,
+            args.from,
+            args.to,
+            args.periods || undefined,
+            args.periods ? (args.timeframe as any) : undefined,
+            args.trackingCategoryID,
+            undefined,
+            args.trackingOptionID,
+            undefined,
+            args.standardLayout,
+            args.paymentsOnly,
+          ),
+      });
+      const report = (payload as any)?.body?.reports?.[0] ?? (payload as any)?.body?.Reports?.[0];
       if (!report) return null;
       return this.parseReport(tenant, report);
     } catch (err) {
@@ -528,6 +551,7 @@ export interface XeroPLReportOptions {
   trackingOptionID?: string;
   standardLayout?: boolean;
   paymentsOnly?: boolean;
+  force?: boolean;
 }
 
 interface XeroPLApiArgs {
@@ -539,6 +563,7 @@ interface XeroPLApiArgs {
   trackingOptionID?: string;
   standardLayout?: boolean;
   paymentsOnly?: boolean;
+  force?: boolean;
 }
 
 type SectionKind =

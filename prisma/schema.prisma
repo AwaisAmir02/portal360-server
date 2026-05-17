@@ -2949,6 +2949,61 @@ model XeroLog {
   @@index([tenantId])
 }
 
+/// Per-(client, tenant, resource, key) cache state for the consolidated dashboard.
+/// Two distinct uses share this table:
+///   1. List resources (invoices, bankTx, contacts, …) — `payload` is null and
+///      `cursorUpdatedDateUTC` holds the watermark to pass as If-Modified-Since
+///      on the next pull. Records themselves live in XeroResourceItem.
+///   2. Report resources (P&L, BS) — `payload` holds the cached report response
+///      keyed by `cacheKey` (which encodes report args like from/to/periods).
+/// `fetchedAt` gates whether we even bother making an IMS call.
+model XeroResourceCache {
+  id                   String   @id @default(cuid())
+  clientId             String
+  tenantId             String
+  resource             String
+  cacheKey             String   @default("")
+  payload              Json?
+  cursorUpdatedDateUTC DateTime?
+  fetchedAt            DateTime @default(now())
+  itemCount            Int      @default(0)
+  etag                 String?
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  @@unique([clientId, tenantId, resource, cacheKey])
+  @@index([clientId, tenantId])
+  @@index([fetchedAt])
+}
+
+/// Per-(client, tenant, resource, externalId) cached individual records for the dashboard.
+/// Similar to SyncedExternalRecord but includes `tenantId` so the same Xero
+/// record from two different tenants doesn't collide, and we can query a single
+/// tenant's records without scanning JSON payloads.
+model XeroResourceItem {
+  id             String   @id @default(cuid())
+  clientId       String
+  tenantId       String
+  resource       String
+  externalId     String
+  payload        Json
+  /// Mirrored from payload.UpdatedDateUTC — kept as a top-level column so we
+  /// can sort and watermark efficiently without JSON path scans.
+  updatedDateUTC DateTime?
+  /// Mirrored from the record's own date field (Invoice.Date, BankTx.Date, …)
+  /// so the dashboard can do "recent N" without unpacking the JSON.
+  recordDate     DateTime?
+  /// Stored once at upsert so we can filter out DELETED rows without re-parse.
+  status         String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@unique([clientId, tenantId, resource, externalId])
+  @@index([clientId, tenantId, resource, updatedDateUTC])
+  @@index([clientId, tenantId, resource, recordDate])
+  @@index([clientId, tenantId, resource, status])
+}
+
 model ServiceCatalogueItem {
   id                    String   @id @default(cuid())
   clientId              String

@@ -76,6 +76,20 @@ export class XeroTxReportQueryDto {
   @IsDateString()
   toDate?: string;
 
+  @ApiPropertyOptional({
+    description:
+      'Bypass the cache freshness window. Used when the user explicitly requests a refresh.',
+  })
+  @IsOptional()
+  @Transform(({ value }) => {
+    if (value === true || value === 'true' || value === '1' || value === 1) return true;
+    if (value === false || value === 'false' || value === '0' || value === 0) return false;
+    return undefined;
+  })
+  @Type(() => Boolean)
+  @IsBoolean()
+  force?: boolean;
+
   // ─── Filters ────────────────────────────────────────────────────────────
   // Different shapes per `kind`; the service ignores irrelevant filters.
 
