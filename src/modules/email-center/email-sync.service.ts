@@ -1,3 +1,8 @@
+import {
+  decryptIntegrationSecret,
+  encryptIntegrationSecret,
+} from '../../common/crypto/integration-token.crypto';
+import { OutlookOAuthService } from '../integrations/email/outlook-oauth.service';
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import {
   CrmActivityStatusV2,
@@ -7,7 +12,6 @@ import {
   Prisma,
   UserRole,
 } from '@prisma/client';
-import { decryptIntegrationSecret } from '../../common/crypto/integration-token.crypto';
 import { PrismaService } from '../../prisma/prisma.service';
 import { randomUUID } from 'crypto';
 import {
@@ -17,6 +21,8 @@ import {
 import { EmailAccountsService } from './email-accounts.service';
 import { EmailMessagesService } from './email-messages.service';
 
+const TOKEN_SKEW_MS = 5 * 60 * 1000;
+
 @Injectable()
 export class EmailSyncService {
   private readonly logger = new Logger(EmailSyncService.name);
@@ -25,10 +31,48 @@ export class EmailSyncService {
     private readonly prisma: PrismaService,
     private readonly accounts: EmailAccountsService,
     private readonly messages: EmailMessagesService,
+    private readonly outlookOAuth: OutlookOAuthService,
   ) { }
 
   private decryptToken(enc: string): string {
     return decryptIntegrationSecret(enc, process.env.INTEGRATION_ENCRYPTION_KEY ?? '');
+  }
+
+  private async ensureOutlookAccessToken(account: {
+    id: string;
+    accessTokenEnc: string;
+    refreshTokenEnc: string | null;
+    tokenExpiresAt: Date | null;
+  }): Promise<string> {
+    const expiresAt = account.tokenExpiresAt?.getTime() ?? 0;
+    if (expiresAt > Date.now() + TOKEN_SKEW_MS) {
+      return this.decryptToken(account.accessTokenEnc);
+    }
+    return this.refreshOutlookToken(account);
+  }
+
+  private async refreshOutlookToken(account: {
+    id: string;
+    refreshTokenEnc: string | null;
+  }): Promise<string> {
+    const key = process.env.INTEGRATION_ENCRYPTION_KEY ?? '';
+    if (!account.refreshTokenEnc) {
+      throw new Error('Outlook refresh token missing; reconnect Outlook.');
+    }
+    const refreshToken = decryptIntegrationSecret(account.refreshTokenEnc, key);
+    const t = await this.outlookOAuth.refreshAccessToken(refreshToken);
+    await this.prisma.emailAccount.update({
+      where: { id: account.id },
+      data: {
+        accessTokenEnc: encryptIntegrationSecret(t.access_token, key),
+        refreshTokenEnc: t.refresh_token
+          ? encryptIntegrationSecret(t.refresh_token, key)
+          : account.refreshTokenEnc,
+        tokenExpiresAt: new Date(Date.now() + (t.expires_in ?? 3600) * 1000),
+      },
+    });
+    this.logger.log({ msg: 'outlook_token_refreshed', accountId: account.id });
+    return t.access_token;
   }
 
   private gmailAfterQuery(fromDate: Date | null): string {

@@ -419,6 +419,7 @@ model User {
   userPersonalFiles          UserPersonalFile[]
   checklistTemplatesCreated  ChecklistTemplate[]         @relation("ChecklistTemplateCreator")
   taskTemplatesCreated       TaskTemplate[]              @relation("TaskTemplateCreator")
+  taskTemplateAssignees      TaskTemplateAssignee[]      @relation("TaskTemplateAssigneeUser")
   reminders                  Reminder[]
   storedAssets               StoredAsset[]               @relation("StoredAssetOwner")
   createdWorkflowAutomations WorkflowAutomation[]        @relation("WorkflowAutomationCreator")
@@ -1207,20 +1208,49 @@ model ChecklistTemplate {
 
 /// Preset task title/description + optional checklist template (Settings → Tasks).
 model TaskTemplate {
-  id                  String             @id @default(cuid())
+  id                  String                   @id @default(cuid())
   clientId            String
-  client              Client             @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  client              Client                   @relation(fields: [clientId], references: [id], onDelete: Cascade)
   name                String
   title               String
   description         String?
+  priority            TaskPriority             @default(MEDIUM)
+  billingMode         String?                  @default("time")
+  billingRate         Decimal?                 @db.Decimal(10, 2)
   checklistTemplateId String?
-  checklistTemplate   ChecklistTemplate? @relation(fields: [checklistTemplateId], references: [id], onDelete: SetNull)
+  checklistTemplate   ChecklistTemplate?       @relation(fields: [checklistTemplateId], references: [id], onDelete: SetNull)
+  assignees           TaskTemplateAssignee[]
+  subtasks            TaskTemplateSubtask[]
   createdBy           String
-  creator             User               @relation("TaskTemplateCreator", fields: [createdBy], references: [id], onDelete: Cascade)
-  createdAt           DateTime           @default(now())
-  updatedAt           DateTime           @updatedAt
+  creator             User                     @relation("TaskTemplateCreator", fields: [createdBy], references: [id], onDelete: Cascade)
+  createdAt           DateTime                 @default(now())
+  updatedAt           DateTime                 @updatedAt
 
   @@index([clientId])
+}
+
+model TaskTemplateAssignee {
+  templateId String
+  template   TaskTemplate @relation(fields: [templateId], references: [id], onDelete: Cascade)
+  userId     String
+  user       User         @relation("TaskTemplateAssigneeUser", fields: [userId], references: [id], onDelete: Cascade)
+  createdAt  DateTime     @default(now())
+
+  @@id([templateId, userId])
+  @@index([userId])
+}
+
+model TaskTemplateSubtask {
+  id         String       @id @default(cuid())
+  templateId String
+  template   TaskTemplate @relation(fields: [templateId], references: [id], onDelete: Cascade)
+  title      String
+  priority   TaskPriority @default(MEDIUM)
+  orderIndex Int          @default(0)
+  createdAt  DateTime     @default(now())
+  updatedAt  DateTime     @updatedAt
+
+  @@index([templateId])
 }
 
 model Attachment {
