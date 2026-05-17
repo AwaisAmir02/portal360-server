@@ -174,7 +174,7 @@ export class XeroTxReportService {
     const tenantNameById = new Map(tenants.map((t) => [t.tenantId, t.tenantName]));
     const resource = kind === 'BANK' ? 'BankTransactions' : 'Invoices';
 
-    const where: Prisma.XeroResourceItemWhereInput = {
+    const where: any = {
       clientId,
       tenantId: { in: tenantIds },
       resource,
@@ -393,14 +393,19 @@ export class XeroTxReportService {
     if (!conn) throw new BadRequestException('Xero is not connected');
 
     const access = await this.tokens.ensureXeroAccessToken(conn);
+    const latest =
+      (await this.repo.findConnectionByClientProvider(
+        clientId,
+        IntegrationProvider.XERO,
+      )) ?? conn;
     const encryptionKey = this.config
       .get<string>('integrations.encryptionKey')!
       .trim();
-    const refreshPlain = conn.refreshTokenEnc
-      ? decryptIntegrationSecret(conn.refreshTokenEnc, encryptionKey)
+    const refreshPlain = latest.refreshTokenEnc
+      ? decryptIntegrationSecret(latest.refreshTokenEnc, encryptionKey)
       : undefined;
-    const expiresIn = conn.tokenExpiresAt
-      ? Math.max(0, Math.floor((conn.tokenExpiresAt.getTime() - Date.now()) / 1000))
+    const expiresIn = latest.tokenExpiresAt
+      ? Math.max(0, Math.floor((latest.tokenExpiresAt.getTime() - Date.now()) / 1000))
       : 1800;
 
     const xero = await this.xeroOAuth.buildClient(access, refreshPlain, expiresIn);
@@ -414,8 +419,8 @@ export class XeroTxReportService {
           }))
         : [
             {
-              tenantId: conn.externalOrgId!,
-              tenantName: conn.externalOrgName ?? 'Unknown',
+              tenantId: latest.externalOrgId!,
+              tenantName: latest.externalOrgName ?? 'Unknown',
             },
           ];
 

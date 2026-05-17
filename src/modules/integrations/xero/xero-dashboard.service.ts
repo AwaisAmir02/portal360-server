@@ -9,6 +9,15 @@ import { XeroCompanyRepository } from './xero-company.repository';
 import { XeroOAuthService } from './xero-oauth.service';
 import { XeroSnapshotService } from './xero-snapshot.service';
 
+export type PrimaryStatus = 'ok' | 'no_primary' | 'needs_reauth' | 'disconnected';
+
+interface DashboardContext {
+  xero: XeroClient | null;
+  tenants: SelectedTenant[];
+  primaryStatus: PrimaryStatus;
+  cacheOnly: boolean;
+}
+
 /**
  * Pure consolidation layer over the Xero Accounting API.
  *
@@ -53,9 +62,12 @@ export class XeroDashboardService {
    */
   async getDashboard(
     clientId: string,
-    opts: { tenantIds?: string[]; fromDate?: string; toDate?: string; force?: boolean },
+    opts: DashboardOptions,
   ) {
-    const { tenants, xero } = await this.prepare(clientId, opts.tenantIds);
+    const { tenants, xero, primaryStatus, cacheOnly } = await this.prepare(
+      clientId,
+      opts.tenantIds,
+    );
     const { from, to } = this.resolveWindow(opts.fromDate, opts.toDate);
     const force = opts.force === true;
 
@@ -70,14 +82,14 @@ export class XeroDashboardService {
       recentBankTx,
       quickStats,
     ] = await Promise.all([
-      this.computeTopSummary(clientId, xero, tenants, from, to, force),
-      this.computeBalanceSheetSummary(clientId, xero, tenants, force),
-      this.computeProfitAndLossSummary(clientId, xero, tenants, from, to, force),
-      this.computeCounts(clientId, xero, tenants, force),
-      this.computeIncomeExpenseTrend(clientId, xero, tenants, from, to, force),
-      this.computeRecentInvoices(clientId, xero, tenants, 5, force),
-      this.computeRecentBankTransactions(clientId, xero, tenants, 5, force),
-      this.computeQuickStats(clientId, xero, tenants, from, to, force),
+      this.computeTopSummary(clientId, xero, tenants, from, to, force, cacheOnly),
+      this.computeBalanceSheetSummary(clientId, xero, tenants, force, cacheOnly),
+      this.computeProfitAndLossSummary(clientId, xero, tenants, from, to, force, cacheOnly),
+      this.computeCounts(clientId, xero, tenants, force, cacheOnly),
+      this.computeIncomeExpenseTrend(clientId, xero, tenants, from, to, force, cacheOnly),
+      this.computeRecentInvoices(clientId, xero, tenants, 5, force, cacheOnly),
+      this.computeRecentBankTransactions(clientId, xero, tenants, 5, force, cacheOnly),
+      this.computeQuickStats(clientId, xero, tenants, from, to, force, cacheOnly),
     ]);
 
     return {
@@ -86,6 +98,8 @@ export class XeroDashboardService {
         tenantName: t.tenantName,
       })),
       window: { from, to },
+      primaryStatus,
+      cacheOnly,
       summary,
       balanceSheet,
       profitAndLoss,
@@ -100,81 +114,101 @@ export class XeroDashboardService {
 
   // ─── Section endpoints (each link target in the dashboard) ────────────────
 
-  async getTopSummary(clientId: string, opts: { tenantIds?: string[]; fromDate?: string; toDate?: string; force?: boolean }) {
-    const { tenants, xero } = await this.prepare(clientId, opts.tenantIds);
+  async getTopSummary(clientId: string, opts: DashboardOptions) {
+    const { tenants, xero, cacheOnly } = await this.prepare(clientId, opts.tenantIds);
     const { from, to } = this.resolveWindow(opts.fromDate, opts.toDate);
-    return this.computeTopSummary(clientId, xero, tenants, from, to, !!opts.force);
+    return this.computeTopSummary(clientId, xero, tenants, from, to, !!opts.force, cacheOnly);
   }
 
   async getBalanceSheetSummary(clientId: string, tenantIds?: string[], force = false) {
-    const { tenants, xero } = await this.prepare(clientId, tenantIds);
-    return this.computeBalanceSheetSummary(clientId, xero, tenants, force);
+    const { tenants, xero, cacheOnly } = await this.prepare(clientId, tenantIds);
+    return this.computeBalanceSheetSummary(clientId, xero, tenants, force, cacheOnly);
   }
 
   async getProfitAndLossSummary(
     clientId: string,
-    opts: { tenantIds?: string[]; fromDate?: string; toDate?: string; force?: boolean },
+    opts: DashboardOptions,
   ) {
-    const { tenants, xero } = await this.prepare(clientId, opts.tenantIds);
+    const { tenants, xero, cacheOnly } = await this.prepare(clientId, opts.tenantIds);
     const { from, to } = this.resolveWindow(opts.fromDate, opts.toDate);
-    return this.computeProfitAndLossSummary(clientId, xero, tenants, from, to, !!opts.force);
+    return this.computeProfitAndLossSummary(clientId, xero, tenants, from, to, !!opts.force, cacheOnly);
   }
 
   async getCounts(clientId: string, tenantIds?: string[], force = false) {
-    const { tenants, xero } = await this.prepare(clientId, tenantIds);
-    return this.computeCounts(clientId, xero, tenants, force);
+    const { tenants, xero, cacheOnly } = await this.prepare(clientId, tenantIds);
+    return this.computeCounts(clientId, xero, tenants, force, cacheOnly);
   }
 
   async getIncomeExpenseTrend(
     clientId: string,
-    opts: { tenantIds?: string[]; fromDate?: string; toDate?: string; force?: boolean },
+    opts: DashboardOptions,
   ) {
-    const { tenants, xero } = await this.prepare(clientId, opts.tenantIds);
+    const { tenants, xero, cacheOnly } = await this.prepare(clientId, opts.tenantIds);
     const { from, to } = this.resolveWindow(opts.fromDate, opts.toDate);
-    return this.computeIncomeExpenseTrend(clientId, xero, tenants, from, to, !!opts.force);
+    return this.computeIncomeExpenseTrend(clientId, xero, tenants, from, to, !!opts.force, cacheOnly);
   }
 
   async getRecentInvoices(clientId: string, tenantIds?: string[], limit = 10, force = false) {
-    const { tenants, xero } = await this.prepare(clientId, tenantIds);
-    return this.computeRecentInvoices(clientId, xero, tenants, limit, force);
+    const { tenants, xero, cacheOnly } = await this.prepare(clientId, tenantIds);
+    return this.computeRecentInvoices(clientId, xero, tenants, limit, force, cacheOnly);
   }
 
   async getRecentBankTransactions(clientId: string, tenantIds?: string[], limit = 10, force = false) {
-    const { tenants, xero } = await this.prepare(clientId, tenantIds);
-    return this.computeRecentBankTransactions(clientId, xero, tenants, limit, force);
+    const { tenants, xero, cacheOnly } = await this.prepare(clientId, tenantIds);
+    return this.computeRecentBankTransactions(clientId, xero, tenants, limit, force, cacheOnly);
   }
 
   async getQuickStats(
     clientId: string,
-    opts: { tenantIds?: string[]; fromDate?: string; toDate?: string; force?: boolean },
+    opts: DashboardOptions,
   ) {
-    const { tenants, xero } = await this.prepare(clientId, opts.tenantIds);
+    const { tenants, xero, cacheOnly } = await this.prepare(clientId, opts.tenantIds);
     const { from, to } = this.resolveWindow(opts.fromDate, opts.toDate);
-    return this.computeQuickStats(clientId, xero, tenants, from, to, !!opts.force);
+    return this.computeQuickStats(clientId, xero, tenants, from, to, !!opts.force, cacheOnly);
+  }
+
+  async getHealth(clientId: string): Promise<DashboardHealth> {
+    const conn = await this.repo.findConnectionByClientProvider(
+      clientId,
+      IntegrationProvider.XERO,
+    );
+    const primaryStatus = await this.computePrimaryStatus(clientId, conn);
+    const cacheOnly = primaryStatus === 'needs_reauth' || primaryStatus === 'disconnected';
+
+    const all = await this.companyRepo.findAll(clientId);
+    const primary = all.find((c) => c.isPrimary);
+
+    return {
+      primaryStatus,
+      cacheOnly,
+      primaryTenantId: primary?.tenantId ?? null,
+      primaryTenantName: primary?.tenantName ?? null,
+      lastSyncAt: primary?.lastSyncAt ? primary.lastSyncAt.toISOString() : null,
+    };
   }
 
   // ─── Computation helpers ──────────────────────────────────────────────────
 
   private async computeTopSummary(
     clientId: string,
-    xero: XeroClient,
+    xero: XeroClient | null,
     tenants: SelectedTenant[],
     from: string,
     to: string,
     force: boolean,
+    cacheOnly: boolean,
   ) {
     const perTenant = await this.eachTenant(tenants, async (t) => {
-      const [pl, bs, accounts, invoices] = await Promise.all([
-        this.cachedPL(clientId, xero, t.tenantId, from, to, force),
-        this.cachedBalanceSheet(clientId, xero, t.tenantId, force),
-        this.cachedAccounts(clientId, xero, t.tenantId, force),
-        this.cachedInvoices(clientId, xero, t.tenantId, force),
+      const [pl, bs, accounts] = await Promise.all([
+        this.cachedPL(clientId, xero, t.tenantId, from, to, force, cacheOnly),
+        this.cachedBalanceSheet(clientId, xero, t.tenantId, force, cacheOnly),
+        this.cachedAccounts(clientId, xero, t.tenantId, force, cacheOnly),
       ]);
       const bankSum = accounts
         .filter((a) => /BANK/i.test(a?.Type ?? a?.type ?? ''))
         .reduce((s, a) => s + Number(a?.Balance ?? a?.balance ?? 0), 0);
       const balance = this.parseBalanceSheet(bs);
-      const pAndL = pl ? this.parsePAndL(pl) : this.invoiceBasedPAndL(invoices, from, to);
+      const pAndL = this.parsePAndL(pl);
       return {
         cashAndBank: bankSum || balance.cashAndBank,
         totalIncome: pAndL.totalIncome,
@@ -192,12 +226,13 @@ export class XeroDashboardService {
 
   private async computeBalanceSheetSummary(
     clientId: string,
-    xero: XeroClient,
+    xero: XeroClient | null,
     tenants: SelectedTenant[],
     force: boolean,
+    cacheOnly: boolean,
   ) {
     const perTenant = await this.eachTenant(tenants, async (t) => {
-      const bs = await this.cachedBalanceSheet(clientId, xero, t.tenantId, force);
+      const bs = await this.cachedBalanceSheet(clientId, xero, t.tenantId, force, cacheOnly);
       return this.parseBalanceSheet(bs);
     });
     return {
@@ -209,17 +244,16 @@ export class XeroDashboardService {
 
   private async computeProfitAndLossSummary(
     clientId: string,
-    xero: XeroClient,
+    xero: XeroClient | null,
     tenants: SelectedTenant[],
     from: string,
     to: string,
     force: boolean,
+    cacheOnly: boolean,
   ) {
     const perTenant = await this.eachTenant(tenants, async (t) => {
-      const pl = await this.cachedPL(clientId, xero, t.tenantId, from, to, force);
-      if (pl) return this.parsePAndL(pl);
-      const invoices = await this.cachedInvoices(clientId, xero, t.tenantId, force);
-      return this.invoiceBasedPAndL(invoices, from, to);
+      const pl = await this.cachedPL(clientId, xero, t.tenantId, from, to, force, cacheOnly);
+      return this.parsePAndL(pl);
     });
     const totalIncome = this.sum(perTenant, (p) => p.totalIncome);
     const totalExpenses = this.sum(perTenant, (p) => p.totalExpenses);
@@ -232,15 +266,16 @@ export class XeroDashboardService {
 
   private async computeCounts(
     clientId: string,
-    xero: XeroClient,
+    xero: XeroClient | null,
     tenants: SelectedTenant[],
     force: boolean,
+    cacheOnly: boolean,
   ) {
     const perTenant = await this.eachTenant(tenants, async (t) => {
       const [employees, contacts, invoices] = await Promise.all([
-        this.cachedEmployees(clientId, xero, t.tenantId, force),
-        this.cachedContacts(clientId, xero, t.tenantId, force),
-        this.cachedInvoices(clientId, xero, t.tenantId, force),
+        this.cachedEmployees(clientId, xero, t.tenantId, force, cacheOnly),
+        this.cachedContacts(clientId, xero, t.tenantId, force, cacheOnly),
+        this.cachedInvoices(clientId, xero, t.tenantId, force, cacheOnly),
       ]);
       const activeContacts = contacts.filter(
         (c) =>
@@ -269,57 +304,43 @@ export class XeroDashboardService {
 
   private async computeIncomeExpenseTrend(
     clientId: string,
-    xero: XeroClient,
+    xero: XeroClient | null,
     tenants: SelectedTenant[],
     from: string,
     to: string,
     force: boolean,
+    cacheOnly: boolean,
   ) {
     const months = this.monthBuckets(from, to);
-    const tenant = tenants[0];
-    const invoices = tenant
-      ? await this.cachedInvoices(clientId, xero, tenant.tenantId, force)
-      : [];
-
-    const series = months.map((m) => {
-      const start = new Date(`${m.from}T00:00:00.000Z`).getTime();
-      const end = new Date(`${m.to}T23:59:59.999Z`).getTime();
-      const inRange = (inv: any) => {
-        const iso = this.isoDate(inv?.Date ?? inv?.date);
-        if (!iso) return false;
-        const t = new Date(iso).getTime();
-        return t >= start && t <= end;
-      };
-
-      const bucket = invoices.filter(inRange);
-      const income = bucket
-        .filter((inv) => String(inv?.Type ?? inv?.type) === 'ACCREC')
-        .reduce((s, inv) => s + Number(inv?.Total ?? inv?.total ?? 0), 0);
-      const expenses = bucket
-        .filter((inv) => String(inv?.Type ?? inv?.type) === 'ACCPAY')
-        .reduce((s, inv) => s + Number(inv?.Total ?? inv?.total ?? 0), 0);
-
-      return {
-        label: m.label,
-        from: m.from,
-        to: m.to,
-        income,
-        expenses,
-        netProfit: income - expenses,
-      };
-    });
+    const series = await Promise.all(
+      months.map(async (m) => {
+        const perTenant = await this.eachTenant(tenants, async (t) => {
+          const pl = await this.cachedPL(clientId, xero, t.tenantId, m.from, m.to, force, cacheOnly);
+          return this.parsePAndL(pl);
+        });
+        return {
+          label: m.label,
+          from: m.from,
+          to: m.to,
+          income: this.sum(perTenant, (p) => p.totalIncome),
+          expenses: this.sum(perTenant, (p) => p.totalExpenses),
+          netProfit: this.sum(perTenant, (p) => p.netProfit),
+        };
+      }),
+    );
     return { series };
   }
 
   private async computeRecentInvoices(
     clientId: string,
-    xero: XeroClient,
+    xero: XeroClient | null,
     tenants: SelectedTenant[],
     limit: number,
     force: boolean,
+    cacheOnly: boolean,
   ) {
     const perTenant = await this.eachTenant(tenants, async (t) => {
-      const invoices = await this.cachedInvoices(clientId, xero, t.tenantId, force);
+      const invoices = await this.cachedInvoices(clientId, xero, t.tenantId, force, cacheOnly);
       return invoices.map((inv: any) => ({
         tenantId: t.tenantId,
         tenantName: t.tenantName,
@@ -343,13 +364,14 @@ export class XeroDashboardService {
 
   private async computeRecentBankTransactions(
     clientId: string,
-    xero: XeroClient,
+    xero: XeroClient | null,
     tenants: SelectedTenant[],
     limit: number,
     force: boolean,
+    cacheOnly: boolean,
   ) {
     const perTenant = await this.eachTenant(tenants, async (t) => {
-      const tx = await this.cachedBankTransactions(clientId, xero, t.tenantId, force);
+      const tx = await this.cachedBankTransactions(clientId, xero, t.tenantId, force, cacheOnly);
       return tx.map((b: any) => ({
         tenantId: t.tenantId,
         tenantName: t.tenantName,
@@ -371,21 +393,21 @@ export class XeroDashboardService {
 
   private async computeQuickStats(
     clientId: string,
-    xero: XeroClient,
+    xero: XeroClient | null,
     tenants: SelectedTenant[],
     from: string,
     to: string,
     force: boolean,
+    cacheOnly: boolean,
   ) {
     const perTenant = await this.eachTenant(tenants, async (t) => {
-      const [quotes, repeating, payments, bs, pl, accounts, invoices] = await Promise.all([
-        this.cachedQuotes(clientId, xero, t.tenantId, force),
-        this.cachedRepeatingInvoices(clientId, xero, t.tenantId, force),
-        this.cachedPayments(clientId, xero, t.tenantId, force),
-        this.cachedBalanceSheet(clientId, xero, t.tenantId, force),
-        this.cachedPL(clientId, xero, t.tenantId, from, to, force),
-        this.cachedAccounts(clientId, xero, t.tenantId, force),
-        this.cachedInvoices(clientId, xero, t.tenantId, force),
+      const [quotes, repeating, payments, bs, pl, accounts] = await Promise.all([
+        this.cachedQuotes(clientId, xero, t.tenantId, force, cacheOnly),
+        this.cachedRepeatingInvoices(clientId, xero, t.tenantId, force, cacheOnly),
+        this.cachedPayments(clientId, xero, t.tenantId, force, cacheOnly),
+        this.cachedBalanceSheet(clientId, xero, t.tenantId, force, cacheOnly),
+        this.cachedPL(clientId, xero, t.tenantId, from, to, force, cacheOnly),
+        this.cachedAccounts(clientId, xero, t.tenantId, force, cacheOnly),
       ]);
       const sentQuotes = quotes.filter(
         (q) => String(q?.Status ?? q?.status ?? '').toUpperCase() === 'SENT',
@@ -397,7 +419,7 @@ export class XeroDashboardService {
         (p) => String(p?.Status ?? p?.status ?? '').toUpperCase() === 'AUTHORISED',
       );
       const balance = this.parseBalanceSheet(bs);
-      const pAndL = pl ? this.parsePAndL(pl) : this.invoiceBasedPAndL(invoices, from, to);
+      const pAndL = this.parsePAndL(pl);
       const bankSum = accounts
         .filter((a) => /BANK/i.test(a?.Type ?? a?.type ?? ''))
         .reduce((s, a) => s + Number(a?.Balance ?? a?.balance ?? 0), 0);
@@ -428,24 +450,26 @@ export class XeroDashboardService {
 
   private async cachedInvoices(
     clientId: string,
-    xero: XeroClient,
+    xero: XeroClient | null,
     tenantId: string,
     force: boolean,
+    cacheOnly: boolean,
   ): Promise<any[]> {
     const { items } = await this.snapshot.fetchList({
       clientId,
       tenantId,
       resource: 'Invoices',
       force,
+      cacheOnly,
       extract: (inv) => ({
         externalId: String(inv?.InvoiceID ?? inv?.invoiceID ?? ''),
-        updatedDateUTC: this.toDateValue(inv?.UpdatedDateUTC ?? inv?.updatedDateUTC),
-        recordDate: this.toDateValue(inv?.Date ?? inv?.date),
+        updatedDateUTC: this.toDate(inv?.UpdatedDateUTC ?? inv?.updatedDateUTC),
+        recordDate: this.toDate(inv?.Date ?? inv?.date),
         status: String(inv?.Status ?? inv?.status ?? '') || null,
       }),
       fetcher: (ifModifiedSince) =>
         this.pageAll(async (page) => {
-          const r = await xero.accountingApi.getInvoices(
+          const r = await xero!.accountingApi.getInvoices(
             tenantId,
             ifModifiedSince,
             undefined,
@@ -464,24 +488,26 @@ export class XeroDashboardService {
 
   private async cachedBankTransactions(
     clientId: string,
-    xero: XeroClient,
+    xero: XeroClient | null,
     tenantId: string,
     force: boolean,
+    cacheOnly: boolean,
   ): Promise<any[]> {
     const { items } = await this.snapshot.fetchList({
       clientId,
       tenantId,
       resource: 'BankTransactions',
       force,
+      cacheOnly,
       extract: (b) => ({
         externalId: String(b?.BankTransactionID ?? b?.bankTransactionID ?? ''),
-        updatedDateUTC: this.toDateValue(b?.UpdatedDateUTC ?? b?.updatedDateUTC),
-        recordDate: this.toDateValue(b?.Date ?? b?.date),
+        updatedDateUTC: this.toDate(b?.UpdatedDateUTC ?? b?.updatedDateUTC),
+        recordDate: this.toDate(b?.Date ?? b?.date),
         status: String(b?.Status ?? b?.status ?? '') || null,
       }),
       fetcher: (ifModifiedSince) =>
         this.pageAll(async (page) => {
-          const r = await xero.accountingApi.getBankTransactions(
+          const r = await xero!.accountingApi.getBankTransactions(
             tenantId,
             ifModifiedSince,
             undefined,
@@ -498,24 +524,26 @@ export class XeroDashboardService {
 
   private async cachedContacts(
     clientId: string,
-    xero: XeroClient,
+    xero: XeroClient | null,
     tenantId: string,
     force: boolean,
+    cacheOnly: boolean,
   ): Promise<any[]> {
     const { items } = await this.snapshot.fetchList({
       clientId,
       tenantId,
       resource: 'Contacts',
       force,
+      cacheOnly,
       extract: (c) => ({
         externalId: String(c?.ContactID ?? c?.contactID ?? ''),
-        updatedDateUTC: this.toDateValue(c?.UpdatedDateUTC ?? c?.updatedDateUTC),
-        recordDate: this.toDateValue(c?.UpdatedDateUTC ?? c?.updatedDateUTC),
+        updatedDateUTC: this.toDate(c?.UpdatedDateUTC ?? c?.updatedDateUTC),
+        recordDate: this.toDate(c?.UpdatedDateUTC ?? c?.updatedDateUTC),
         status: String(c?.ContactStatus ?? c?.contactStatus ?? '') || null,
       }),
       fetcher: (ifModifiedSince) =>
         this.pageAll(async (page) => {
-          const r = await xero.accountingApi.getContacts(
+          const r = await xero!.accountingApi.getContacts(
             tenantId,
             ifModifiedSince,
             undefined,
@@ -535,24 +563,26 @@ export class XeroDashboardService {
 
   private async cachedQuotes(
     clientId: string,
-    xero: XeroClient,
+    xero: XeroClient | null,
     tenantId: string,
     force: boolean,
+    cacheOnly: boolean,
   ): Promise<any[]> {
     const { items } = await this.snapshot.fetchList({
       clientId,
       tenantId,
       resource: 'Quotes',
       force,
+      cacheOnly,
       extract: (q) => ({
         externalId: String(q?.QuoteID ?? q?.quoteID ?? ''),
-        updatedDateUTC: this.toDateValue(q?.UpdatedDateUTC ?? q?.updatedDateUTC),
-        recordDate: this.toDateValue(q?.Date ?? q?.date),
+        updatedDateUTC: this.toDate(q?.UpdatedDateUTC ?? q?.updatedDateUTC),
+        recordDate: this.toDate(q?.Date ?? q?.date),
         status: String(q?.Status ?? q?.status ?? '') || null,
       }),
       fetcher: (ifModifiedSince) =>
         this.pageAll(async (page) => {
-          const r = await xero.accountingApi.getQuotes(
+          const r = await xero!.accountingApi.getQuotes(
             tenantId,
             ifModifiedSince,
             undefined,
@@ -571,24 +601,26 @@ export class XeroDashboardService {
 
   private async cachedPayments(
     clientId: string,
-    xero: XeroClient,
+    xero: XeroClient | null,
     tenantId: string,
     force: boolean,
+    cacheOnly: boolean,
   ): Promise<any[]> {
     const { items } = await this.snapshot.fetchList({
       clientId,
       tenantId,
       resource: 'Payments',
       force,
+      cacheOnly,
       extract: (p) => ({
         externalId: String(p?.PaymentID ?? p?.paymentID ?? ''),
-        updatedDateUTC: this.toDateValue(p?.UpdatedDateUTC ?? p?.updatedDateUTC),
-        recordDate: this.toDateValue(p?.Date ?? p?.date),
+        updatedDateUTC: this.toDate(p?.UpdatedDateUTC ?? p?.updatedDateUTC),
+        recordDate: this.toDate(p?.Date ?? p?.date),
         status: String(p?.Status ?? p?.status ?? '') || null,
       }),
       fetcher: (ifModifiedSince) =>
         this.pageAll(async (page) => {
-          const r = await xero.accountingApi.getPayments(
+          const r = await xero!.accountingApi.getPayments(
             tenantId,
             ifModifiedSince,
             undefined,
@@ -604,23 +636,25 @@ export class XeroDashboardService {
 
   private async cachedAccounts(
     clientId: string,
-    xero: XeroClient,
+    xero: XeroClient | null,
     tenantId: string,
     force: boolean,
+    cacheOnly: boolean,
   ): Promise<any[]> {
     const { items } = await this.snapshot.fetchList({
       clientId,
       tenantId,
       resource: 'Accounts',
       force,
+      cacheOnly,
       extract: (a) => ({
         externalId: String(a?.AccountID ?? a?.accountID ?? ''),
-        updatedDateUTC: this.toDateValue(a?.UpdatedDateUTC ?? a?.updatedDateUTC),
-        recordDate: this.toDateValue(a?.UpdatedDateUTC ?? a?.updatedDateUTC),
+        updatedDateUTC: this.toDate(a?.UpdatedDateUTC ?? a?.updatedDateUTC),
+        recordDate: this.toDate(a?.UpdatedDateUTC ?? a?.updatedDateUTC),
         status: String(a?.Status ?? a?.status ?? '') || null,
       }),
       fetcher: async (ifModifiedSince) => {
-        const r = await xero.accountingApi.getAccounts(tenantId, ifModifiedSince);
+        const r = await xero!.accountingApi.getAccounts(tenantId, ifModifiedSince);
         return (r as any)?.body?.accounts ?? [];
       },
     });
@@ -629,25 +663,27 @@ export class XeroDashboardService {
 
   private async cachedEmployees(
     clientId: string,
-    xero: XeroClient,
+    xero: XeroClient | null,
     tenantId: string,
     force: boolean,
+    cacheOnly: boolean,
   ): Promise<any[]> {
     const { items } = await this.snapshot.fetchList({
       clientId,
       tenantId,
       resource: 'Employees',
       force,
+      cacheOnly,
       extract: (e) => ({
         externalId: String(e?.EmployeeID ?? e?.employeeID ?? ''),
-        updatedDateUTC: this.toDateValue(e?.UpdatedDateUTC ?? e?.updatedDateUTC),
-        recordDate: this.toDateValue(e?.UpdatedDateUTC ?? e?.updatedDateUTC),
+        updatedDateUTC: this.toDate(e?.UpdatedDateUTC ?? e?.updatedDateUTC),
+        recordDate: this.toDate(e?.UpdatedDateUTC ?? e?.updatedDateUTC),
         status: String(e?.Status ?? e?.status ?? '') || null,
       }),
       fetcher: async (ifModifiedSince) => {
-        const fn = (xero.accountingApi as any).getEmployees;
+        const fn = (xero!.accountingApi as any).getEmployees;
         if (typeof fn !== 'function') return [];
-        const r = await fn.call(xero.accountingApi, tenantId, ifModifiedSince);
+        const r = await fn.call(xero!.accountingApi, tenantId, ifModifiedSince);
         return (r as any)?.body?.employees ?? [];
       },
     });
@@ -656,25 +692,27 @@ export class XeroDashboardService {
 
   private async cachedRepeatingInvoices(
     clientId: string,
-    xero: XeroClient,
+    xero: XeroClient | null,
     tenantId: string,
     force: boolean,
+    cacheOnly: boolean,
   ): Promise<any[]> {
     const { items } = await this.snapshot.fetchList({
       clientId,
       tenantId,
       resource: 'RepeatingInvoices',
       force,
+      cacheOnly,
       extract: (r) => ({
         externalId: String(r?.RepeatingInvoiceID ?? r?.repeatingInvoiceID ?? ''),
-        updatedDateUTC: this.toDateValue(r?.UpdatedDateUTC ?? r?.updatedDateUTC),
-        recordDate: this.toDateValue(r?.UpdatedDateUTC ?? r?.updatedDateUTC),
+        updatedDateUTC: this.toDate(r?.UpdatedDateUTC ?? r?.updatedDateUTC),
+        recordDate: this.toDate(r?.UpdatedDateUTC ?? r?.updatedDateUTC),
         status: String(r?.Status ?? r?.status ?? '') || null,
       }),
       fetcher: async (ifModifiedSince) => {
-        const fn = (xero.accountingApi as any).getRepeatingInvoices;
+        const fn = (xero!.accountingApi as any).getRepeatingInvoices;
         if (typeof fn !== 'function') return [];
-        const out = await fn.call(xero.accountingApi, tenantId, ifModifiedSince);
+        const out = await fn.call(xero!.accountingApi, tenantId, ifModifiedSince);
         return (out as any)?.body?.repeatingInvoices ?? [];
       },
     });
@@ -683,40 +721,40 @@ export class XeroDashboardService {
 
   private async cachedBalanceSheet(
     clientId: string,
-    xero: XeroClient,
+    xero: XeroClient | null,
     tenantId: string,
     force: boolean,
+    cacheOnly: boolean,
   ): Promise<any | null> {
-    const synced = await this.getSyncedFirst(clientId, 'Reports/BalanceSheet');
-    if (synced) return synced;
     const { payload } = await this.snapshot.fetchReport({
       clientId,
       tenantId,
       resource: 'Reports/BalanceSheet',
       cacheKey: 'today',
       force,
-      fetcher: () => xero.accountingApi.getReportBalanceSheet(tenantId),
+      cacheOnly,
+      fetcher: () => xero!.accountingApi.getReportBalanceSheet(tenantId),
     });
     return payload;
   }
 
   private async cachedPL(
     clientId: string,
-    xero: XeroClient,
+    xero: XeroClient | null,
     tenantId: string,
     from: string,
     to: string,
     force: boolean,
+    cacheOnly: boolean,
   ): Promise<any | null> {
-    const synced = await this.getSyncedFirst(clientId, 'Reports/ProfitAndLoss');
-    if (synced) return synced;
     const { payload } = await this.snapshot.fetchReport({
       clientId,
       tenantId,
       resource: 'Reports/ProfitAndLoss',
       cacheKey: `${from}..${to}`,
       force,
-      fetcher: () => xero.accountingApi.getReportProfitAndLoss(tenantId, from, to),
+      cacheOnly,
+      fetcher: () => xero!.accountingApi.getReportProfitAndLoss(tenantId, from, to),
     });
     return payload;
   }
@@ -735,7 +773,7 @@ export class XeroDashboardService {
     return all;
   }
 
-  private toDateValue(v: unknown): Date | null {
+  private toDate(v: unknown): Date | null {
     const iso = this.isoDate(v);
     return iso ? new Date(iso) : null;
   }
@@ -787,19 +825,7 @@ export class XeroDashboardService {
 
   private firstReport(report: any): any | null {
     const body = report?.body ?? report;
-    const wrapped = body?.reports?.[0] ?? body?.Reports?.[0];
-    if (wrapped) return wrapped;
-    if (body?.rows || body?.Rows) return body;
-    return null;
-  }
-
-  private async getSyncedFirst(clientId: string, resourceType: string): Promise<any | null> {
-    const rows = await this.repo.findSyncedRecordsAll(
-      clientId,
-      IntegrationProvider.XERO,
-      resourceType,
-    );
-    return (rows as Array<{ payload: unknown }>)[0]?.payload ?? null;
+    return body?.reports?.[0] ?? body?.Reports?.[0] ?? null;
   }
 
   /**
@@ -831,58 +857,109 @@ export class XeroDashboardService {
 
   // ─── Plumbing: connection + parallel-per-tenant execution ─────────────────
 
-  /** Load the connection, refresh tokens, build a single XeroClient, resolve selected tenants. */
-  private async prepare(clientId: string, tenantIds?: string[]) {
+  private async prepare(clientId: string, tenantIds?: string[]): Promise<DashboardContext> {
     const conn = await this.repo.findConnectionByClientProvider(
       clientId,
       IntegrationProvider.XERO,
     );
-    if (!conn) throw new BadRequestException('Xero is not connected');
 
-    const access = await this.tokens.ensureXeroAccessToken(conn);
-    const encryptionKey = this.config
-      .get<string>('integrations.encryptionKey')!
-      .trim();
-    const refreshPlain = conn.refreshTokenEnc
-      ? decryptIntegrationSecret(conn.refreshTokenEnc, encryptionKey)
-      : undefined;
-    const expiresIn = conn.tokenExpiresAt
-      ? Math.max(0, Math.floor((conn.tokenExpiresAt.getTime() - Date.now()) / 1000))
-      : 1800;
+    let primaryStatus = await this.computePrimaryStatus(clientId, conn);
+    let cacheOnly = primaryStatus === 'needs_reauth' || primaryStatus === 'disconnected';
 
-    const xero = await this.xeroOAuth.buildClient(access, refreshPlain, expiresIn);
-    // updateTenants() populates xero.tenants and initialises the SDK's internal
-    // tenant context — without it the accounting API throws "Unsupported state".
-    await xero.updateTenants();
+    if (!cacheOnly) {
+      try {
+        const access = await this.tokens.ensureXeroAccessToken(conn!);
+        const latest =
+          (await this.repo.findConnectionByClientProvider(
+            clientId,
+            IntegrationProvider.XERO,
+          )) ?? conn!;
+        const encryptionKey = this.config
+          .get<string>('integrations.encryptionKey')!
+          .trim();
+        const refreshPlain = latest.refreshTokenEnc
+          ? decryptIntegrationSecret(latest.refreshTokenEnc, encryptionKey)
+          : undefined;
+        const expiresIn = latest.tokenExpiresAt
+          ? Math.max(
+              0,
+              Math.floor((latest.tokenExpiresAt.getTime() - Date.now()) / 1000),
+            )
+          : 1800;
 
-    const companies = await this.companyRepo.findAllForClient(clientId);
-    const available =
-      companies.length > 0
-        ? companies.map((c) => ({
-            tenantId: c.tenantId,
-            tenantName: c.tenantName ?? 'Unknown',
-          }))
-        : [
-            {
-              tenantId: conn.externalOrgId!,
-              tenantName: conn.externalOrgName ?? 'Unknown',
-            },
-          ];
+        const xero = await this.xeroOAuth.buildClient(access, refreshPlain, expiresIn);
+        await xero.updateTenants();
 
-    const selected = this.filterTenants(available, tenantIds);
+        const companies = await this.companyRepo.findAllForClient(clientId);
+        const primaryTenantId =
+          companies.find((c) => c.isPrimary)?.tenantId ?? latest.externalOrgId ?? null;
+        const available =
+          companies.length > 0
+            ? companies.map((c) => ({
+                tenantId: c.tenantId,
+                tenantName: c.tenantName ?? 'Unknown',
+              }))
+            : [
+                {
+                  tenantId: latest.externalOrgId!,
+                  tenantName: latest.externalOrgName ?? 'Unknown',
+                },
+              ];
+
+        const selected = this.filterTenants(available, tenantIds, primaryTenantId);
+        if (selected.length === 0) {
+          throw new BadRequestException(
+            'No Xero tenants matched the selection. Connect or unignore at least one organisation.',
+          );
+        }
+        return { xero, tenants: selected, primaryStatus, cacheOnly: false };
+      } catch (err) {
+        primaryStatus = 'needs_reauth';
+        cacheOnly = true;
+      }
+    }
+
+    const allCached = await this.companyRepo.findCachedTenants(clientId);
+    const primaryTenantId =
+      allCached.find((t) => t.isPrimary && t.isActive && !t.isIgnored)?.tenantId ??
+      null;
+    const available = allCached
+      .filter((t) => !t.isIgnored)
+      .map((t) => ({ tenantId: t.tenantId, tenantName: t.tenantName }));
+    const selected = this.filterTenants(available, tenantIds, primaryTenantId);
     if (selected.length === 0) {
       throw new BadRequestException(
-        'No Xero tenants matched the selection. Connect or unignore at least one organisation.',
+        'Xero is not connected and no cached data is available. Reconnect to view dashboard data.',
       );
     }
-    return { xero, tenants: selected };
+    return { xero: null, tenants: selected, primaryStatus, cacheOnly: true };
+  }
+
+  private async computePrimaryStatus(
+    clientId: string,
+    conn: { status?: string | null } | null,
+  ): Promise<PrimaryStatus> {
+    if (!conn) return 'disconnected';
+    if (conn.status === 'needs_reauth' || conn.status === 'disconnected') return 'needs_reauth';
+    const primary = await this.companyRepo.findAll(clientId).then((rows) =>
+      rows.find((r) => r.isPrimary && r.isActive && !r.isIgnored),
+    );
+    if (!primary) return 'no_primary';
+    return 'ok';
   }
 
   private filterTenants(
     all: SelectedTenant[],
     requested: string[] | undefined,
+    primaryTenantId: string | null,
   ): SelectedTenant[] {
-    if (!requested || requested.length === 0) return all;
+    if (!requested || requested.length === 0) {
+      if (primaryTenantId) {
+        const primary = all.find((t) => t.tenantId === primaryTenantId);
+        if (primary) return [primary];
+      }
+      return all;
+    }
     const allowed = new Set(requested);
     return all.filter((t) => allowed.has(t.tenantId));
   }
@@ -966,39 +1043,6 @@ export class XeroDashboardService {
     );
   }
 
-  private invoiceBasedPAndL(
-    invoices: any[],
-    from: string,
-    to: string,
-  ): { totalIncome: number; totalExpenses: number; grossProfit: number; netProfit: number } {
-    const start = new Date(`${from}T00:00:00.000Z`).getTime();
-    const end = new Date(`${to}T23:59:59.999Z`).getTime();
-    const inRange = (inv: any) => {
-      const iso = this.isoDate(inv?.Date ?? inv?.date);
-      if (!iso) return false;
-      const t = new Date(iso).getTime();
-      return t >= start && t <= end;
-    };
-    const okStatus = (inv: any) => {
-      const status = String(inv?.Status ?? inv?.status ?? '').toUpperCase();
-      return status !== 'VOIDED' && status !== 'DELETED';
-    };
-    const bucket = (invoices ?? []).filter(inRange).filter(okStatus);
-    const totalIncome = bucket
-      .filter((inv) => String(inv?.Type ?? inv?.type) === 'ACCREC')
-      .reduce((s, inv) => s + Number(inv?.Total ?? inv?.total ?? 0), 0);
-    const totalExpenses = bucket
-      .filter((inv) => String(inv?.Type ?? inv?.type) === 'ACCPAY')
-      .reduce((s, inv) => s + Number(inv?.Total ?? inv?.total ?? 0), 0);
-    const netProfit = totalIncome - totalExpenses;
-    return {
-      totalIncome,
-      totalExpenses,
-      grossProfit: netProfit,
-      netProfit,
-    };
-  }
-
   private isoDate(d: unknown): string | null {
     if (!d) return null;
     if (typeof d === 'string') {
@@ -1049,4 +1093,19 @@ export class XeroDashboardService {
 interface SelectedTenant {
   tenantId: string;
   tenantName: string;
+}
+
+interface DashboardOptions {
+  tenantIds?: string[];
+  fromDate?: string;
+  toDate?: string;
+  force?: boolean;
+}
+
+export interface DashboardHealth {
+  primaryStatus: PrimaryStatus;
+  cacheOnly: boolean;
+  primaryTenantId: string | null;
+  primaryTenantName: string | null;
+  lastSyncAt: string | null;
 }

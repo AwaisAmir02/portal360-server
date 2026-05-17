@@ -4,6 +4,7 @@ import {
   Controller,
   Delete,
   Get,
+  Patch,
   Param,
   Post,
   Query,
@@ -26,13 +27,14 @@ import { Roles } from '../../../common/decorators/roles.decorator';
 import type { AuthenticatedUser } from '../../../common/interfaces/authenticated-user.interface';
 import { CreateXeroInvoiceDto } from './dto/create-xero-invoice.dto';
 import { XeroCallbackDto } from './dto/xero-callback.dto';
-import { XeroTenantActionDto } from './dto/xero-tenant.dto';
+import { XeroTenantActionDto, XeroTenantIgnoredDto } from './dto/xero-tenant.dto';
 import { UpdateXeroOnboardingDto } from './dto/xero-onboarding.dto';
 import { handleXeroOAuthBrowserCallback } from './xero-browser-callback.handler';
 import { XeroIntegrationService } from './xero-integration.service';
 import { XeroExceptionFilter } from './filters/xero-exception.filter';
 import { XeroPushService } from './xero-push.service';
 import { IntegrationSyncLogService } from '../integration-sync-log.service';
+import { SyncedDataPageDto } from '../mapping/dto/integration-sync-response.dto';
 
 @ApiTags('Integrations — Xero')
 @Controller('integrations/xero')
@@ -180,10 +182,124 @@ export class XeroIntegrationController {
 
   @ApiBearerAuth('access-token')
   @Roles(UserRole.USER)
+  @Patch('tenants/:tenantId')
+  @ApiOperation({ summary: 'Toggle a tenant ignored/active status' })
+  @ApiBody({ type: XeroTenantIgnoredDto })
+  updateTenantIgnored(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('tenantId') tenantId: string,
+    @Body() dto: XeroTenantIgnoredDto,
+  ) {
+    return this.xero.setTenantIgnored(actor, tenantId, dto.ignored);
+  }
+
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.USER)
+  @Patch('tenants/:tenantId/primary')
+  @ApiOperation({ summary: 'Set a tenant as the primary Xero organisation' })
+  setPrimaryTenant(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('tenantId') tenantId: string,
+  ) {
+    return this.xero.setPrimaryTenant(actor, tenantId);
+  }
+
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.USER)
   @Post('refresh-tenants')
   @ApiOperation({ summary: 'Refresh tenant list from Xero Connections API' })
   refreshTenants(@CurrentUser() actor: AuthenticatedUser) {
     return this.xero.refreshTenants(actor);
+  }
+
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.USER)
+  @Get('cached-records')
+  @ApiOperation({
+    summary:
+      'List cached Xero records from Postgres cache for the current primary tenant (used by Xero Overview tab).',
+  })
+  @ApiQuery({ name: 'resourceType', required: true, example: 'Invoices' })
+  @ApiQuery({ name: 'tenantId', required: false })
+  @ApiQuery({ name: 'page', required: false, example: 1 })
+  @ApiQuery({ name: 'pageSize', required: false, example: 50 })
+  @ApiQuery({ name: 'q', required: false, example: 'acme' })
+  @ApiQuery({
+    name: 'sortBy',
+    required: false,
+    enum: ['updatedAt', 'label', 'status', 'amount'],
+  })
+  @ApiQuery({ name: 'sortDir', required: false, enum: ['asc', 'desc'] })
+  @ApiQuery({ name: 'force', required: false, type: Boolean })
+  @ApiResponse({ status: 200, type: SyncedDataPageDto })
+  cachedRecords(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Query('resourceType') resourceType: string,
+    @Query('tenantId') tenantId?: string,
+    @Query('page') page?: string,
+    @Query('pageSize') pageSize?: string,
+    @Query('q') q?: string,
+    @Query('sortBy') sortBy?: 'updatedAt' | 'label' | 'status' | 'amount',
+    @Query('sortDir') sortDir?: 'asc' | 'desc',
+    @Query('force') force?: string,
+  ) {
+    if (!resourceType?.trim()) {
+      throw new BadRequestException('resourceType is required');
+    }
+    // #region debug-point A:cached-records
+    (() => {
+      try {
+        const fs = require('fs');
+        const p = '.dbg/xero-invoice-not-syncing.env';
+        let u = 'http://127.0.0.1:7777/event';
+        let s = 'xero-invoice-not-syncing';
+        try {
+          const e = fs.readFileSync(p, 'utf8');
+          u = e.match(/DEBUG_SERVER_URL=(.+)/)?.[1]?.trim() || u;
+          s = e.match(/DEBUG_SESSION_ID=(.+)/)?.[1]?.trim() || s;
+        } catch {}
+        const payload = {
+          sessionId: s,
+          runId: 'pre-fix',
+          hypothesisId: 'A',
+          location: 'xero.controller.ts:cached-records',
+          msg: '[DEBUG] xero_cached_records_request',
+          data: {
+            resourceType,
+            tenantId: tenantId ?? null,
+            page: page ?? null,
+            pageSize: pageSize ?? null,
+            sortBy: sortBy ?? null,
+            sortDir: sortDir ?? null,
+            q: q ? String(q).slice(0, 80) : null,
+            force: force ?? null,
+          },
+          ts: Date.now(),
+          traceId: `${Date.now()}-${Math.random().toString(16).slice(2)}`,
+        };
+        (globalThis as any).fetch
+          ?.(
+            u,
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(payload),
+            },
+          )
+          .catch(() => {});
+      } catch {}
+    })();
+    // #endregion
+    return this.xero.getCachedRecordsPageForPrimaryTenant(actor, {
+      resourceType,
+      tenantId: tenantId?.trim() || undefined,
+      page: page ? Number(page) : undefined,
+      pageSize: pageSize ? Number(pageSize) : undefined,
+      q,
+      sortBy,
+      sortDir,
+      force: force === 'true' || force === '1',
+    });
   }
 
   @ApiBearerAuth('access-token')
