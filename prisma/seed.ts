@@ -36,9 +36,21 @@ function subscriptionPeriodEnd(
   return end;
 }
 
+/** Fixed demo tenants (email local-part → assigned plan). Password: Dev0312@ */
+const PLAN_DEMO_ACCOUNTS = [
+  { demoLabel: 'demo1', emailLocal: 'demo1-free', planCode: 'professional_monthly' },
+  { demoLabel: 'demo2', emailLocal: 'demo2-discovery', planCode: 'discovery' },
+  { demoLabel: 'demo3', emailLocal: 'demo3-starter_monthly', planCode: 'starter_monthly' },
+  { demoLabel: 'demo4', emailLocal: 'demo4-professional_monthly', planCode: 'professional_monthly' },
+  { demoLabel: 'demo5', emailLocal: 'demo5-advanced_monthly', planCode: 'advanced_monthly' },
+  { demoLabel: 'demo6', emailLocal: 'demo6-starter_yearly', planCode: 'starter_yearly' },
+  { demoLabel: 'demo7', emailLocal: 'demo7-professional_yearly', planCode: 'professional_yearly' },
+  { demoLabel: 'demo8', emailLocal: 'demo8-advanced_yearly', planCode: 'advanced_yearly' },
+] as const;
+
 /**
- * One USER tenant per catalog plan: firstName `demo1`, `demo2`, … and full email
- * `demo{N}-{planCode}@<SEED_PLAN_DEMO_EMAIL_DOMAIN|portal360.demo>`.
+ * Sandbox USER tenants for plan QA. Emails stay stable (`demo1-free@…`); subscriptions
+ * are ACTIVE from today for one billing period (monthly +1 month, yearly +1 year).
  * Password: `SEED_PLAN_USERS_PASSWORD` or `Dev0312@`.
  */
 async function seedPlanSandboxUsers() {
@@ -48,31 +60,25 @@ async function seedPlanSandboxUsers() {
     process.env.SEED_PLAN_DEMO_EMAIL_DOMAIN?.trim() || 'portal360.demo'
   ).toLowerCase();
 
-  const planCodes = ['free', ...CMS_PLAN_CATALOG.map((p) => p.code)] as const;
   const passwordHash = await bcrypt.hash(plainPassword, 12);
   const now = new Date();
 
-  for (let i = 0; i < planCodes.length; i++) {
-    const planCode = planCodes[i];
-    const plan = await prisma.plan.findUnique({ where: { code: planCode } });
+  for (const account of PLAN_DEMO_ACCOUNTS) {
+    const plan = await prisma.plan.findUnique({
+      where: { code: account.planCode },
+    });
     if (!plan) {
-      console.warn(`seed: plan "${planCode}" missing — skip user`);
+      console.warn(`seed: plan "${account.planCode}" missing — skip ${account.emailLocal}`);
       continue;
     }
 
-    const demoLabel = `demo${i + 1}`;
-    const email = `${demoLabel}-${planCode}@${domain}`;
+    const email = `${account.emailLocal}@${domain}`;
     const isYearly = plan.billingInterval?.toLowerCase() === 'yearly';
     const billingCycle = isYearly ? BillingCycle.YEARLY : BillingCycle.MONTHLY;
     const end = subscriptionPeriodEnd(plan.billingInterval, now);
-    const subStatus =
-      plan.monthlyPrice === 0 &&
-      plan.annualPrice === 0 &&
-      plan.priceCents === 0
-        ? SubscriptionStatus.ACTIVE
-        : SubscriptionStatus.TRIALING;
+    const subStatus = SubscriptionStatus.ACTIVE;
 
-    const slug = `tenant-${planCode.replace(/_/g, '-')}`;
+    const slug = `tenant-${account.emailLocal.replace(/_/g, '-')}`;
     const workspaceName = `${plan.name} (sandbox)`;
 
     const existing = await prisma.user.findUnique({
@@ -97,17 +103,22 @@ async function seedPlanSandboxUsers() {
           endDate: end,
           currentPeriodStart: now,
           currentPeriodEnd: end,
+          cancelAtPeriodEnd: false,
         },
       });
       await prisma.user.update({
         where: { id: existing.id },
         data: {
           passwordHash,
-          firstName: demoLabel,
+          firstName: account.demoLabel,
           lastName: plan.name.slice(0, 80),
+          isActive: true,
+          profileCompleted: true,
         },
       });
-      console.log(`seed: refreshed ${email} → ${planCode}`);
+      console.log(
+        `seed: refreshed ${email} → ${account.planCode} (ACTIVE until ${end.toISOString().slice(0, 10)})`,
+      );
       continue;
     }
 
@@ -117,7 +128,7 @@ async function seedPlanSandboxUsers() {
           email,
           passwordHash,
           role: UserRole.USER,
-          firstName: demoLabel,
+          firstName: account.demoLabel,
           lastName: plan.name.slice(0, 80),
           profileCompleted: true,
         },
@@ -147,7 +158,9 @@ async function seedPlanSandboxUsers() {
       });
     });
 
-    console.log(`seed: created ${email} / plan ${planCode} / slug ${slug}`);
+    console.log(
+      `seed: created ${email} / plan ${account.planCode} / slug ${slug}`,
+    );
   }
 }
 
@@ -279,7 +292,7 @@ async function main() {
   await seedPlanSandboxUsers();
   await ensureTenantDeployments();
   console.log(
-    'Seed complete: free + CMS catalog plans, platform admin, per-plan demo users (demo1, demo2, …), tenant deployments.',
+    'Seed complete: catalog plans, platform admin, plan demo users (demo1-free … demo8-advanced_yearly), tenant deployments.',
   );
   console.log(
     `Admin login: ${adminEmail} (password: SEED_ADMIN_PASSWORD or DEFAULT_SEED_PASSWORD in prisma/seed.ts)`,

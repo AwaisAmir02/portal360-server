@@ -6,6 +6,8 @@ import { XeroOAuthService } from './xero-oauth.service';
 import { XeroLoggerService } from './xero-logger.service';
 import { IntegrationTokenService } from '../integration-token.service';
 import { IntegrationSyncLogService } from '../integration-sync-log.service';
+import { XeroSnapshotService } from './xero-snapshot.service';
+import { shouldSyncContactRecord } from './xero-data-integrity.util';
 
 // TTL for webhook event deduplication keys (24 hours).
 // Xero may redeliver events for up to several hours after a timeout.
@@ -43,6 +45,7 @@ export class XeroWebhookService {
     private readonly tokens: IntegrationTokenService,
     private readonly xeroLogger: XeroLoggerService,
     private readonly syncLog: IntegrationSyncLogService,
+    private readonly snapshot: XeroSnapshotService,
   ) {}
 
   async processEvents(events: XeroWebhookEvent[]): Promise<void> {
@@ -148,7 +151,39 @@ export class XeroWebhookService {
       return;
     }
 
-    await this.xeroRepo.upsertSyncedResourcePage(company.clientId, resourceType, [fetched as Record<string, unknown>]);
+    const record = fetched as Record<string, unknown>;
+
+    if (resourceType === 'Contacts' && !shouldSyncContactRecord(record)) {
+      await this.prisma.syncedExternalRecord.deleteMany({
+        where: {
+          clientId: company.clientId,
+          provider: 'XERO',
+          resourceType: 'Contacts',
+          externalId: resourceId,
+        },
+      });
+      return;
+    }
+
+    await this.xeroRepo.upsertSyncedResourcePage(company.clientId, resourceType, [record]);
+
+    if (resourceType === 'Contacts' || resourceType === 'Invoices') {
+      try {
+        await this.snapshot.upsertWebhookResource(
+          company.clientId,
+          tenantId,
+          resourceType,
+          record,
+        );
+      } catch (err) {
+        this.logger.warn({
+          msg: 'xero_webhook_snapshot_cache_failed',
+          clientId: company.clientId,
+          resourceType,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
 
     await this.syncLog.log({
       clientId: company.clientId,

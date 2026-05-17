@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { shouldSyncContactRecord, shouldSyncItemRecord } from './xero-data-integrity.util';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../../prisma/prisma.service';
 
@@ -28,41 +29,6 @@ export class XeroSnapshotService {
 
     return this.runOnce(lockKey, async () => {
       if (cacheOnly) {
-        // #region debug-point C:fetch-list-cache-only
-        (() => {
-          try {
-            const fs = require('fs');
-            const p = '.dbg/xero-invoice-not-syncing.env';
-            let u = 'http://127.0.0.1:7777/event';
-            let s = 'xero-invoice-not-syncing';
-            try {
-              const e = fs.readFileSync(p, 'utf8');
-              u = e.match(/DEBUG_SERVER_URL=(.+)/)?.[1]?.trim() || u;
-              s = e.match(/DEBUG_SESSION_ID=(.+)/)?.[1]?.trim() || s;
-            } catch {}
-            const payload = {
-              sessionId: s,
-              runId: 'pre-fix',
-              hypothesisId: 'C',
-              location: 'xero-snapshot.service.ts:fetchList(cacheOnly)',
-              msg: '[DEBUG] xero_snapshot_fetch_list_cache_only',
-              data: { clientId, tenantId, resource, force: Boolean(force) },
-              ts: Date.now(),
-              traceId: `${Date.now()}-${Math.random().toString(16).slice(2)}`,
-            };
-            (globalThis as any).fetch
-              ?.(
-                u,
-                {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify(payload),
-                },
-              )
-              .catch(() => {});
-          } catch {}
-        })();
-        // #endregion
         const items = await this.readItems(clientId, tenantId, resource);
         return { items, fetchedFromXero: false, itemsAdded: 0 };
       }
@@ -82,50 +48,6 @@ export class XeroSnapshotService {
         !force &&
         cursor &&
         Date.now() - cursor.fetchedAt.getTime() < XeroSnapshotService.LIST_FRESHNESS_MS;
-
-      // #region debug-point C:fetch-list-cursor
-      (() => {
-        try {
-          const fs = require('fs');
-          const p = '.dbg/xero-invoice-not-syncing.env';
-          let u = 'http://127.0.0.1:7777/event';
-          let s = 'xero-invoice-not-syncing';
-          try {
-            const e = fs.readFileSync(p, 'utf8');
-            u = e.match(/DEBUG_SERVER_URL=(.+)/)?.[1]?.trim() || u;
-            s = e.match(/DEBUG_SESSION_ID=(.+)/)?.[1]?.trim() || s;
-          } catch {}
-          const payload = {
-            sessionId: s,
-            runId: 'pre-fix',
-            hypothesisId: 'C',
-            location: 'xero-snapshot.service.ts:fetchList(cursor)',
-            msg: '[DEBUG] xero_snapshot_fetch_list_cursor',
-            data: {
-              clientId,
-              tenantId,
-              resource,
-              force: Boolean(force),
-              fresh,
-              cursorFetchedAt: cursor?.fetchedAt ? cursor.fetchedAt.toISOString?.() ?? String(cursor.fetchedAt) : null,
-              cursorUpdatedDateUTC: cursor?.cursorUpdatedDateUTC ? cursor.cursorUpdatedDateUTC.toISOString?.() ?? String(cursor.cursorUpdatedDateUTC) : null,
-            },
-            ts: Date.now(),
-            traceId: `${Date.now()}-${Math.random().toString(16).slice(2)}`,
-          };
-          (globalThis as any).fetch
-            ?.(
-              u,
-              {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(payload),
-              },
-            )
-            .catch(() => {});
-        } catch {}
-      })();
-      // #endregion
 
       if (fresh) {
         const items = await this.readItems(clientId, tenantId, resource);
@@ -150,50 +72,6 @@ export class XeroSnapshotService {
 
       const newCursor = this.computeWatermark(delta, cursor?.cursorUpdatedDateUTC ?? null);
       const itemsAdded = await this.applyDelta(clientId, tenantId, resource, delta, extract);
-
-      // #region debug-point D:fetch-list-result
-      (() => {
-        try {
-          const fs = require('fs');
-          const p = '.dbg/xero-invoice-not-syncing.env';
-          let u = 'http://127.0.0.1:7777/event';
-          let s = 'xero-invoice-not-syncing';
-          try {
-            const e = fs.readFileSync(p, 'utf8');
-            u = e.match(/DEBUG_SERVER_URL=(.+)/)?.[1]?.trim() || u;
-            s = e.match(/DEBUG_SESSION_ID=(.+)/)?.[1]?.trim() || s;
-          } catch {}
-          const payload = {
-            sessionId: s,
-            runId: 'pre-fix',
-            hypothesisId: 'D',
-            location: 'xero-snapshot.service.ts:fetchList(result)',
-            msg: '[DEBUG] xero_snapshot_fetch_list_result',
-            data: {
-              clientId,
-              tenantId,
-              resource,
-              ifModifiedSince: ifModifiedSince ? ifModifiedSince.toISOString?.() ?? String(ifModifiedSince) : null,
-              deltaCount: Array.isArray(delta) ? delta.length : null,
-              itemsAdded,
-              newCursor: newCursor ? newCursor.toISOString?.() ?? String(newCursor) : null,
-            },
-            ts: Date.now(),
-            traceId: `${Date.now()}-${Math.random().toString(16).slice(2)}`,
-          };
-          (globalThis as any).fetch
-            ?.(
-              u,
-              {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(payload),
-              },
-            )
-            .catch(() => {});
-        } catch {}
-      })();
-      // #endregion
 
       await (this.prisma as any).xeroResourceCache.upsert({
         where: {
@@ -408,6 +286,45 @@ export class XeroSnapshotService {
     return written;
   }
 
+  /** Upsert a single record from a Xero webhook into the tenant cache (Contacts / Invoices). */
+  async upsertWebhookResource(
+    clientId: string,
+    tenantId: string,
+    resource: 'Contacts' | 'Invoices' | 'Items',
+    raw: Record<string, unknown>,
+  ): Promise<void> {
+    if (resource === 'Contacts' && !shouldSyncContactRecord(raw)) return;
+    if (resource === 'Items' && !shouldSyncItemRecord(raw)) return;
+
+    const extract =
+      resource === 'Contacts'
+        ? (c: Record<string, unknown>) => ({
+            externalId: String(c?.ContactID ?? c?.contactID ?? ''),
+            updatedDateUTC: this.toDateValue(c?.UpdatedDateUTC ?? c?.updatedDateUTC),
+            recordDate: this.toDateValue(c?.UpdatedDateUTC ?? c?.updatedDateUTC),
+            status: String(c?.ContactStatus ?? c?.contactStatus ?? '') || null,
+          })
+        : resource === 'Items'
+          ? (item: Record<string, unknown>) => ({
+              externalId: String(item?.ItemID ?? item?.itemID ?? item?.Code ?? item?.code ?? ''),
+              updatedDateUTC: this.toDateValue(item?.UpdatedDateUTC ?? item?.updatedDateUTC),
+              recordDate: this.toDateValue(item?.UpdatedDateUTC ?? item?.updatedDateUTC),
+              status: null,
+            })
+          : (inv: Record<string, unknown>) => ({
+              externalId: String(inv?.InvoiceID ?? inv?.invoiceID ?? ''),
+              updatedDateUTC: this.toDateValue(inv?.UpdatedDateUTC ?? inv?.updatedDateUTC),
+              recordDate: this.toDateValue(inv?.Date ?? inv?.date),
+              status: String(inv?.Status ?? inv?.status ?? '') || null,
+            });
+    await this.applyDelta(clientId, tenantId, resource, [raw], extract);
+  }
+
+  private toDateValue(v: unknown): Date | null {
+    const ms = this.toMillis(v);
+    return ms != null ? new Date(ms) : null;
+  }
+
   private toMillis(v: unknown): number | null {
     if (v == null || v === '') return null;
     if (v instanceof Date) {
@@ -434,6 +351,8 @@ export type XeroListResource =
   | 'Quotes'
   | 'Payments'
   | 'Accounts'
+  | 'Items'
+  | 'TaxRates'
   | 'Employees'
   | 'RepeatingInvoices';
 

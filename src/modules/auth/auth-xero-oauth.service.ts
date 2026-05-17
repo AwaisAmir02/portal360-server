@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { createHash, randomBytes } from 'crypto';
-import { resolveXeroScopesString } from '../integrations/xero/xero-scopes';
+import { XERO_AUTH_SCOPES_STRING } from './xero-auth-scopes';
 
 export interface XeroAuthPkce {
   codeVerifier: string;
@@ -38,7 +38,7 @@ export class AuthXeroOAuthService {
       response_type: 'code',
       client_id: this.clientId(),
       redirect_uri: this.redirectUri(),
-      scope: resolveXeroScopesString(),
+      scope: XERO_AUTH_SCOPES_STRING,
       state,
       code_challenge: codeChallenge,
       code_challenge_method: 'S256',

@@ -72,6 +72,7 @@ import { XeroTxReportService } from './xero/xero-tx-report.service';
 import { XeroSnapshotService } from './xero/xero-snapshot.service';
 import { XeroConfigService } from './xero/xero-config.service';
 import { IntegrationNotificationService } from './integration-notification.service';
+import { IntegrationOffboardingService } from './integration-offboarding.service';
 
 @Module({
   controllers: [
@@ -147,6 +148,7 @@ import { IntegrationNotificationService } from './integration-notification.servi
     XpmGroupsService,
     // Other
     IntegrationNotificationService,
+    IntegrationOffboardingService,
     VerifymyService,
     IntegrationOAuthStateService,
     IntegrationTokenService,
@@ -168,6 +170,7 @@ import { IntegrationNotificationService } from './integration-notification.servi
     IntegrationSyncLogService,
     IntegrationEntityMappingService,
     XeroIntegrationService,
+    IntegrationOffboardingService,
   ],
 })
 export class IntegrationsModule { }

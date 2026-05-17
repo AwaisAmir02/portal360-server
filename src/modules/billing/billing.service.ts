@@ -16,12 +16,14 @@ import { RemoveAddonDto } from './dto/remove-addon.dto';
 import { SelectPlanDto } from './dto/select-plan.dto';
 import { CreateCheckoutSessionDto } from './dto/create-checkout-session.dto';
 import { StripeBillingService } from './stripe-billing.service';
+import { IntegrationOffboardingService } from '../integrations/integration-offboarding.service';
 
 @Injectable()
 export class BillingService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly stripeBilling: StripeBillingService,
+    private readonly integrationOffboarding: IntegrationOffboardingService,
     @Optional()
     @InjectQueue(QUEUE_EMAIL)
     private readonly emailQueue?: Queue<EmailJobData>,
@@ -232,6 +234,10 @@ export class BillingService {
         where: { id: sub.id },
         data: { status: SubscriptionStatus.EXPIRED },
       });
+      await this.integrationOffboarding.onSubscriptionEnded(
+        sub.clientId,
+        'subscription_expired',
+      );
       if (this.emailQueue) {
         await this.emailQueue.add('subscription_expired', {
           to: sub.client.owner.email,

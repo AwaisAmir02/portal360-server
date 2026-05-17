@@ -26,9 +26,11 @@ import { CurrentUser } from '../../../common/decorators/current-user.decorator';
 import { Roles } from '../../../common/decorators/roles.decorator';
 import type { AuthenticatedUser } from '../../../common/interfaces/authenticated-user.interface';
 import { CreateXeroInvoiceDto } from './dto/create-xero-invoice.dto';
+import { CreateXeroItemDto } from './dto/create-xero-item.dto';
 import { XeroCallbackDto } from './dto/xero-callback.dto';
 import { XeroTenantActionDto, XeroTenantIgnoredDto } from './dto/xero-tenant.dto';
 import { UpdateXeroOnboardingDto } from './dto/xero-onboarding.dto';
+import { UpdateXeroAccountingSettingsDto } from './dto/xero-accounting-settings.dto';
 import { handleXeroOAuthBrowserCallback } from './xero-browser-callback.handler';
 import { XeroIntegrationService } from './xero-integration.service';
 import { XeroExceptionFilter } from './filters/xero-exception.filter';
@@ -64,6 +66,14 @@ export class XeroIntegrationController {
   @ApiOperation({ summary: 'Get Xero OAuth authorization URL (legacy alias)' })
   async authorize(@CurrentUser() actor: AuthenticatedUser) {
     return this.xero.buildAuthorizeResponse(actor);
+  }
+
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.USER)
+  @Get('oauth-scopes')
+  @ApiOperation({ summary: 'OAuth scopes requested when connecting Xero (for consent UI)' })
+  getOAuthScopes(@CurrentUser() _actor: AuthenticatedUser) {
+    return this.xero.getOAuthScopeDescriptions();
   }
 
   @Public()
@@ -246,50 +256,6 @@ export class XeroIntegrationController {
     if (!resourceType?.trim()) {
       throw new BadRequestException('resourceType is required');
     }
-    // #region debug-point A:cached-records
-    (() => {
-      try {
-        const fs = require('fs');
-        const p = '.dbg/xero-invoice-not-syncing.env';
-        let u = 'http://127.0.0.1:7777/event';
-        let s = 'xero-invoice-not-syncing';
-        try {
-          const e = fs.readFileSync(p, 'utf8');
-          u = e.match(/DEBUG_SERVER_URL=(.+)/)?.[1]?.trim() || u;
-          s = e.match(/DEBUG_SESSION_ID=(.+)/)?.[1]?.trim() || s;
-        } catch {}
-        const payload = {
-          sessionId: s,
-          runId: 'pre-fix',
-          hypothesisId: 'A',
-          location: 'xero.controller.ts:cached-records',
-          msg: '[DEBUG] xero_cached_records_request',
-          data: {
-            resourceType,
-            tenantId: tenantId ?? null,
-            page: page ?? null,
-            pageSize: pageSize ?? null,
-            sortBy: sortBy ?? null,
-            sortDir: sortDir ?? null,
-            q: q ? String(q).slice(0, 80) : null,
-            force: force ?? null,
-          },
-          ts: Date.now(),
-          traceId: `${Date.now()}-${Math.random().toString(16).slice(2)}`,
-        };
-        (globalThis as any).fetch
-          ?.(
-            u,
-            {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify(payload),
-            },
-          )
-          .catch(() => {});
-      } catch {}
-    })();
-    // #endregion
     return this.xero.getCachedRecordsPageForPrimaryTenant(actor, {
       resourceType,
       tenantId: tenantId?.trim() || undefined,
@@ -510,6 +476,28 @@ export class XeroIntegrationController {
     return this.xero.getProfitAndLoss(this.requireClientId(actor));
   }
 
+  // ─── Accounting settings (account / tax mapping) ───────────────────────────
+
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.USER)
+  @Get('accounting-settings')
+  @ApiOperation({ summary: 'Default Xero account and tax codes for outbound pushes' })
+  getAccountingSettings(@CurrentUser() actor: AuthenticatedUser) {
+    return this.xero.getAccountingSettings(actor);
+  }
+
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.USER)
+  @Patch('accounting-settings')
+  @ApiOperation({ summary: 'Update default Xero account and tax codes' })
+  @ApiBody({ type: UpdateXeroAccountingSettingsDto })
+  updateAccountingSettings(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Body() dto: UpdateXeroAccountingSettingsDto,
+  ) {
+    return this.xero.updateAccountingSettings(actor, dto);
+  }
+
   // ─── Onboarding ────────────────────────────────────────────────────────────
 
   @ApiBearerAuth('access-token')
@@ -545,6 +533,15 @@ export class XeroIntegrationController {
     @Body() dto: CreateXeroInvoiceDto,
   ) {
     return this.xero.createDraftInvoice(actor, dto);
+  }
+
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.USER)
+  @Post('items')
+  @ApiOperation({ summary: 'Create an inventory item in Xero' })
+  @ApiBody({ type: CreateXeroItemDto })
+  createItem(@CurrentUser() actor: AuthenticatedUser, @Body() dto: CreateXeroItemDto) {
+    return this.xero.createInventoryItem(actor, dto);
   }
 
   // ─── Organisation mapping ──────────────────────────────────────────────────
@@ -641,8 +638,8 @@ export class XeroIntegrationController {
     if (!body.portalId) {
       return { pushed: 0, failed: 0, errors: [], message: 'Payment bulk push requires individual portalId. Use the sync button on a specific payment.' };
     }
-    if (!body.invoiceXeroId || !body.accountXeroId || !body.amount || !body.date) {
-      throw new BadRequestException('portalId, invoiceXeroId, accountXeroId, amount, date are required');
+    if (!body.invoiceXeroId || !body.amount || !body.date) {
+      throw new BadRequestException('portalId, invoiceXeroId, amount, and date are required');
     }
     return this.push.recordPayment(actor.clientId!, body as Parameters<typeof this.push.recordPayment>[1]);
   }

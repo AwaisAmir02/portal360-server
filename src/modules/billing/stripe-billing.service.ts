@@ -4,6 +4,7 @@ import { BillingCycle, Plan, SubscriptionStatus } from '@prisma/client';
 import Stripe from 'stripe';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CreateCheckoutSessionDto } from './dto/create-checkout-session.dto';
+import { IntegrationOffboardingService } from '../integrations/integration-offboarding.service';
 
 @Injectable()
 export class StripeBillingService {
@@ -15,6 +16,7 @@ export class StripeBillingService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly config: ConfigService,
+    private readonly integrationOffboarding: IntegrationOffboardingService,
   ) {
     const key =
       this.config.get<string>('stripe.secretKey') ??
@@ -535,12 +537,12 @@ export class StripeBillingService {
           unpaid: SubscriptionStatus.PAST_DUE,
           trialing: SubscriptionStatus.TRIALING,
         };
+        const mappedStatus =
+          statusMap[(sub.status ?? '').toLowerCase()] ?? SubscriptionStatus.ACTIVE;
         await this.prisma.subscription.updateMany({
           where: { stripeSubscriptionId: sub.id },
           data: {
-            status:
-              statusMap[(sub.status ?? '').toLowerCase()] ??
-              SubscriptionStatus.ACTIVE,
+            status: mappedStatus,
             currentPeriodStart: sub.current_period_start
               ? new Date(sub.current_period_start * 1000)
               : undefined,
@@ -549,6 +551,21 @@ export class StripeBillingService {
               : undefined,
           },
         });
+        if (
+          mappedStatus === SubscriptionStatus.CANCELED &&
+          event.type === 'customer.subscription.deleted'
+        ) {
+          const subs = await this.prisma.subscription.findMany({
+            where: { stripeSubscriptionId: sub.id },
+            select: { clientId: true },
+          });
+          for (const row of subs) {
+            await this.integrationOffboarding.onSubscriptionEnded(
+              row.clientId,
+              'stripe_subscription_deleted',
+            );
+          }
+        }
         return { processed: true };
       }
     }
