@@ -553,4 +553,85 @@ export class EmailMessagesService {
 
     return message;
   }
+
+  async markMessage(
+    clientId: string,
+    messageId: string,
+    data: { markedEntityId: string | null; markLabel: string | null },
+  ) {
+    const message = await this.prisma.emailMessage.findFirst({
+      where: { id: messageId, clientId },
+    });
+    if (!message) throw new NotFoundException('Message not found');
+    return this.prisma.emailMessage.update({
+      where: { id: messageId },
+      data: {
+        markedEntityId: data.markedEntityId,
+        markLabel: data.markLabel,
+      },
+    });
+  }
+
+  async draftWithAi(
+    clientId: string,
+    userId: string,
+    opts: {
+      prompt: string;
+      entityId?: string;
+      existingBody?: string;
+      tone?: 'professional' | 'friendly' | 'formal';
+    },
+  ) {
+    const OpenAI = (await import('openai')).default;
+    const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
+
+    let entityContext = '';
+    if (opts.entityId) {
+      const entity = await this.prisma.crmEntityV2.findFirst({
+        where: { id: opts.entityId, clientId },
+        select: {
+          entityName: true,
+          entityType: true,
+          email: true,
+          phone: true,
+          notes: true,
+          activities: {
+            orderBy: { happenedAt: 'desc' },
+            take: 5,
+            select: { title: true, notes: true, happenedAt: true, type: true },
+          },
+        },
+      });
+      if (entity) {
+        entityContext = `\nClient: ${entity.entityName} (${entity.entityType})\nEmail: ${entity.email ?? 'N/A'}\n`;
+        if (entity.notes) entityContext += `Notes: ${entity.notes}\n`;
+        if (entity.activities.length > 0) {
+          entityContext += `Recent activity:\n${entity.activities.map((a) => `- [${a.type}] ${a.title}: ${a.notes ?? ''}`).join('\n')}\n`;
+        }
+      }
+    }
+
+    const toneInstruction =
+      opts.tone === 'formal'
+        ? 'Use formal, professional language.'
+        : opts.tone === 'friendly'
+          ? 'Use a warm, friendly tone.'
+          : 'Use clear and professional language.';
+
+    const systemPrompt = `You are an email drafting assistant for an accounting firm. ${toneInstruction} Write only the email body (no subject line, no greeting unless requested). Keep it concise.`;
+
+    const userContent = `${entityContext}\nRequest: ${opts.prompt}${opts.existingBody ? `\n\nExisting draft:\n${opts.existingBody}` : ''}`;
+
+    const response = await openai.chat.completions.create({
+      model: 'gpt-4o-mini',
+      messages: [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: userContent },
+      ],
+      max_tokens: 800,
+    });
+
+    const draft = response.choices[0]?.message?.content ?? '';
+    return { draft };
+  }
 }

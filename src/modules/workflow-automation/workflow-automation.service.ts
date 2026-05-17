@@ -62,6 +62,8 @@ type DraftPayload = {
 type PromptActionPlan = {
   intent:
     | 'create_task'
+    | 'create_contact'
+    | 'create_client_record'
     | 'create_entity'
     | 'create_worksheet'
     | 'send_chat_message'
@@ -1044,6 +1046,10 @@ export class WorkflowAutomationService {
     switch (node.actionKey) {
       case 'create_task':
         return this.actionCreateTask(actor, clientId, config);
+      case 'create_contact':
+        return this.actionCreateContact(actor, clientId, config);
+      case 'create_client_record':
+        return this.actionCreateClientRecord(actor, clientId, config);
       case 'add_crm_note':
       case 'create_crm_note':
         return this.actionAddCrmNote(actor, clientId, config);
@@ -1339,6 +1345,200 @@ export class WorkflowAutomationService {
     return { kind: 'entity', ...created };
   }
 
+  private splitContactName(config: Record<string, unknown>): {
+    firstName: string;
+    lastName: string;
+  } {
+    const firstName = this.asTrimmedString(config.firstName);
+    const lastName = this.asTrimmedString(config.lastName);
+    if (firstName && lastName) return { firstName, lastName };
+
+    const fullName =
+      this.asTrimmedString(config.fullName) ||
+      this.asTrimmedString(config.name) ||
+      '';
+    const parts = fullName.split(/\s+/).filter(Boolean);
+    if (parts.length >= 2) {
+      return {
+        firstName: parts.slice(0, -1).join(' '),
+        lastName: parts[parts.length - 1]!,
+      };
+    }
+    return {
+      firstName: firstName || parts[0] || 'New',
+      lastName: lastName || 'Contact',
+    };
+  }
+
+  private async actionCreateContact(
+    actor: AuthenticatedUser,
+    clientId: string,
+    config: Record<string, unknown>,
+  ) {
+    const { firstName, lastName } = this.splitContactName(config);
+    const email = this.asTrimmedString(config.email);
+    const phone =
+      this.asTrimmedString(config.phone) ||
+      this.asTrimmedString(config.mobile) ||
+      'Not provided';
+    const entity = await this.resolveCrmEntityForAutomation(
+      clientId,
+      this.asTrimmedString(config.entityId),
+      this.asTrimmedString(config.entityName) ||
+        this.asTrimmedString(config.clientName),
+    );
+
+    if (email) {
+      const existing = await this.prisma.crmContactV2.findFirst({
+        where: { clientId, email: { equals: email, mode: 'insensitive' } },
+        select: { id: true, firstName: true, lastName: true, email: true },
+      });
+      if (existing) {
+        return { kind: 'contact', ...existing, existing: true };
+      }
+    }
+
+    const created = await this.prisma.crmContactV2.create({
+      data: {
+        clientId,
+        entityId: entity?.id ?? null,
+        firstName,
+        lastName,
+        email:
+          email ||
+          `${Date.now()}-${Math.random().toString(36).slice(2, 8)}@automation.local`,
+        phone,
+        role: this.asTrimmedString(config.role) || null,
+        title: this.asTrimmedString(config.title) || null,
+        notes: this.asTrimmedString(config.notes) || null,
+        contactStatus: this.asTrimmedString(config.status) || 'Active',
+        createdById: actor.userId,
+      },
+      select: {
+        id: true,
+        firstName: true,
+        lastName: true,
+        email: true,
+        entityId: true,
+      },
+    });
+
+    const clientRecordId = this.asTrimmedString(config.clientRecordId);
+    if (clientRecordId) {
+      const record = await this.prisma.crmClientRecordV2.findFirst({
+        where: { id: clientRecordId, clientId },
+        select: { id: true },
+      });
+      if (record) {
+        await this.prisma.crmClientRecordContactLinkV2.upsert({
+          where: {
+            recordId_contactId: {
+              recordId: record.id,
+              contactId: created.id,
+            },
+          },
+          create: {
+            clientId,
+            recordId: record.id,
+            contactId: created.id,
+            allowedEntityIds: entity?.id ? [entity.id] : [],
+          },
+          update: {
+            allowedEntityIds: entity?.id ? [entity.id] : [],
+          },
+        });
+      }
+    }
+
+    return {
+      kind: 'contact',
+      ...created,
+      entityName: entity?.entityName ?? null,
+    };
+  }
+
+  private async actionCreateClientRecord(
+    actor: AuthenticatedUser,
+    clientId: string,
+    config: Record<string, unknown>,
+  ) {
+    const clientName =
+      this.asTrimmedString(config.clientName) ||
+      this.asTrimmedString(config.name);
+    if (!clientName) {
+      throw new BadRequestException('Client name is required');
+    }
+
+    const existing = await this.prisma.crmClientRecordV2.findFirst({
+      where: {
+        clientId,
+        clientName: { equals: clientName, mode: 'insensitive' },
+      },
+      select: { id: true, clientName: true, clientStatus: true },
+    });
+    if (existing) {
+      return { kind: 'client_record', ...existing, existing: true };
+    }
+
+    const entity = await this.resolveCrmEntityForAutomation(
+      clientId,
+      this.asTrimmedString(config.primaryEntityId),
+      this.asTrimmedString(config.primaryEntityName) ||
+        this.asTrimmedString(config.entityName),
+    );
+
+    const record = await this.prisma.crmClientRecordV2.create({
+      data: {
+        clientId,
+        clientName,
+        clientType:
+          this.asTrimmedString(config.clientType) ||
+          this.asTrimmedString(config.type) ||
+          'Local Business Group',
+        clientStatus:
+          this.asTrimmedString(config.clientStatus) ||
+          this.asTrimmedString(config.status) ||
+          'ACTIVE',
+        clientTier: this.asTrimmedString(config.clientTier) || null,
+        industry: this.asTrimmedString(config.industry) || null,
+        primaryEntityId: entity?.id ?? null,
+        profile: {
+          source: 'workflow_automation',
+          ...(this.asTrimmedString(config.notes)
+            ? { notes: this.asTrimmedString(config.notes) }
+            : {}),
+        } as Prisma.InputJsonValue,
+        createdById: actor.userId,
+      },
+      select: {
+        id: true,
+        clientName: true,
+        clientType: true,
+        clientStatus: true,
+        primaryEntityId: true,
+      },
+    });
+
+    if (entity) {
+      await this.prisma.crmClientRecordEntityLinkV2.upsert({
+        where: {
+          recordId_entityId: {
+            recordId: record.id,
+            entityId: entity.id,
+          },
+        },
+        create: { clientId, recordId: record.id, entityId: entity.id },
+        update: {},
+      });
+    }
+
+    return {
+      kind: 'client_record',
+      ...record,
+      primaryEntityName: entity?.entityName ?? null,
+    };
+  }
+
   private async actionCreateWorksheet(
     actor: AuthenticatedUser,
     clientId: string,
@@ -1359,7 +1559,6 @@ export class WorkflowAutomationService {
     if (existing) {
       return { kind: 'worksheet', ...existing, existing: true };
     }
-    await this.planLimits.assertCanCreateWorksheet(clientId);
     const created = await this.prisma.worksheet.create({
       data: {
         name,
@@ -1447,12 +1646,12 @@ export class WorkflowAutomationService {
       .filter(Boolean)
       .join('\n')
       .trim();
-    const row = await this.meetingsService.createMeeting(
+    const row = await this.meetingsService.createMeeting({
       clientId,
       meetingTitle,
-      dt,
-      notes.length ? notes : undefined,
-    );
+      dateTime: dt,
+      notes: notes.length ? notes : undefined,
+    });
     return {
       kind: 'meeting',
       id: row.id,
@@ -1470,6 +1669,10 @@ export class WorkflowAutomationService {
     switch (plan.intent) {
       case 'create_task':
         return this.executeCreateTaskPlan(actor, clientId, plan.parameters);
+      case 'create_contact':
+        return this.actionCreateContact(actor, clientId, plan.parameters);
+      case 'create_client_record':
+        return this.actionCreateClientRecord(actor, clientId, plan.parameters);
       case 'create_entity':
         return this.actionCreateEntity(actor, clientId, plan.parameters);
       case 'create_worksheet':
@@ -1750,16 +1953,18 @@ export class WorkflowAutomationService {
             content: [
               'Convert the user request into exactly ONE executable Portal360 action for "Run now".',
               'Silently normalize the text (typos, shorthand) but output only valid JSON as specified.',
-              'Allowed intents: create_task, create_entity, create_worksheet, send_chat_message, send_email, schedule_meeting.',
+              'Allowed intents: create_task, create_contact, create_client_record, create_entity, create_worksheet, send_chat_message, send_email, schedule_meeting.',
               'If the user asks for a task plus a CRM timeline note in one request, use intent create_task and include parameters.crmTimelineNote as an object: { title, description, entityName? } (entityName when a client/company is named). Still one intent; the server creates the task then the CRM NOTE.',
               'crmTimelineNote.entityName must be a real CRM company or contact name from the user text (e.g. "Acme Pty Ltd"). Do not use placeholders like "the client", "a client", or "Portal 360 client" — omit entityName when no specific named client is given.',
-              'If the user describes other multi-step flows without a clear combined pattern, pick the single best immediate action (create_task, send_email, schedule_meeting, or send_chat_message).',
+              'If the user describes other multi-step flows without a clear combined pattern, pick the single best immediate action (create_task, create_contact, create_client_record, send_email, schedule_meeting, or send_chat_message).',
               'Use schedule_meeting for: set/book/schedule a meeting, call, appointment, or "meet with [name]" including "next Monday" style dates.',
               'For schedule_meeting: parameters.meetingTitle (short), parameters.dateTime ISO-8601 (infer next occurrence for weekday names), parameters.clientName when a person is named, optional parameters.notes for agenda/CRM context.',
               'Use send_email only when the user gave a recipient email or clear mailto-style intent with enough to send now; otherwise prefer create_task to track the work.',
               'send_chat_message parameters: { body: text to post, roomKey?: optional channel key default general }. This executes Portal 360\'s in-app workspace chat — the same chat feature in the product. Use it when the user asks to send/post a message or chat WITHOUT asking for email — phrases like "send a message", "chat pe likho", "platform message", "team chat", "notify in chat" map here.',
               'Do NOT use send_chat_message when the user clearly wants an external email (give send_email) or a CRM timeline note on a named client (use create_task with crmTimelineNote or add_crm_note when appropriate).',
               'For create_task: parameters.title (required, concise, max ~120 chars), optional parameters.description (longer context), optional parameters.priority one of LOW, MEDIUM, HIGH, URGENT (use HIGH or URGENT for high priority / urgent / ASAP), optional parameters.dueDate ISO string, parameters.useDefaultWorksheet true when no sheet is named, optional parameters.worksheetName / worksheetId, optional parameters.crmTimelineNote { title, description, entityName? } when the user also wants a CRM timeline note.',
+              'For create_contact: parameters.fullName or firstName/lastName, optional email, phone, role, entityName/clientName. Use when the user asks to add a person/contact/director/owner.',
+              'For create_client_record: parameters.clientName, optional clientType, industry, clientTier, primaryEntityName. Use when the user asks to add/create a client group/client record.',
               'Use polished professional English in summary, title, description, and any note text suitable for an accounting/tax practice (Portal 360).',
               'Payment, invoice, billing, overdue, approval, onboarding, or "when X happens" style requests: use create_task with a specific title and description capturing the rule; set priority HIGH or URGENT when the user asks.',
               '"Every Friday / daily at 6 PM" schedules are not executed here—use create_task titled as a recurring reminder to configure in automation, useDefaultWorksheet true.',
@@ -1790,6 +1995,8 @@ export class WorkflowAutomationService {
 
   private readonly allowedPromptIntents = new Set<PromptActionPlan['intent']>([
     'create_task',
+    'create_contact',
+    'create_client_record',
     'create_entity',
     'create_worksheet',
     'send_chat_message',
@@ -1848,6 +2055,8 @@ export class WorkflowAutomationService {
               'ACTION TYPES:',
               'create_task: {title, description?, priority: HIGH|MEDIUM|LOW|URGENT, worksheetName?, dueDate?}',
               'add_crm_note: {title, description, entityName?}',
+              'create_contact: {fullName, firstName?, lastName?, email?, phone?, role?, entityName?}',
+              'create_client_record: {clientName, clientType?, industry?, clientTier?, primaryEntityName?}',
               'send_chat_message: {body, roomKey?} — THIS IS PORTAL 360\'S IN-APP TEAM CHAT (workspace channels; default roomKey "general"). When the user says "send a message", "post in chat", "chat pe message", "platform chat", "team chat", or "message bhejo" WITHOUT giving an email address, they usually mean THIS action — put the actual words they want posted in body.',
               'send_email: {to, subject, bodyText} — external email only when the user gives an address or explicit "email / mail to …@…".',
               'schedule_meeting: {meetingTitle, dateTime, clientName?, notes?}',
@@ -2349,6 +2558,10 @@ export class WorkflowAutomationService {
     switch (action.type) {
       case 'create_task':
         return this.executeCreateTaskPlan(actor, clientId, action.config);
+      case 'create_contact':
+        return this.actionCreateContact(actor, clientId, action.config);
+      case 'create_client_record':
+        return this.actionCreateClientRecord(actor, clientId, action.config);
       case 'add_crm_note':
       case 'create_crm_note':
         return this.actionAddCrmNote(actor, clientId, action.config);
@@ -2399,9 +2612,11 @@ export class WorkflowAutomationService {
               `Available trigger types: ${allTriggers}.`,
               'Choose the most specific trigger: EMAIL_RECEIVED for email-based triggers, TASK_CREATED for task triggers, TASK_STATUS_CHANGED for task status changes, CLIENT_ADDED for new clients, SCHEDULED for time-based/recurring, MANUAL for on-demand.',
               '',
-              'Available action keys: create_task, add_crm_note, create_entity, create_worksheet, send_chat_message, send_email, schedule_meeting.',
+              'Available action keys: create_task, add_crm_note, create_contact, create_client_record, create_entity, create_worksheet, send_chat_message, send_email, schedule_meeting.',
               'create_task config: {title, description?, priority: HIGH|MEDIUM|LOW|URGENT, worksheetName?}',
               'add_crm_note config: {title, description, entityName?}',
+              'create_contact config: {fullName, firstName?, lastName?, email?, phone?, role?, entityName?}',
+              'create_client_record config: {clientName, clientType?, industry?, clientTier?, primaryEntityName?}',
               'send_email config: {to, subject, bodyText}',
               'send_chat_message config: {body, roomKey?} — Portal 360 in-app workspace chat (team channel); use when user wants a chat post, not an email.',
               'schedule_meeting config: {meetingTitle, dateTime, clientName?, notes?}',

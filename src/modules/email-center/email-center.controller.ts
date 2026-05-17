@@ -603,6 +603,64 @@ export class EmailCenterController {
   
 
 
+  // ── Out of Office ─────────────────────────────────────────────────────────
+
+  @Patch('accounts/:id/out-of-office')
+  @ApiOperation({ summary: 'Set out-of-office mode for an account' })
+  async setOutOfOffice(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('id') accountId: string,
+    @Body()
+    body: {
+      enabled: boolean;
+      message?: string;
+      startDate?: string;
+      endDate?: string;
+    },
+  ) {
+    if (!actor.clientId) throw new BadRequestException('Client context required');
+    return this.accountsService.setOutOfOffice(actor.clientId, accountId, actor.userId, {
+      enabled: body.enabled,
+      message: body.message,
+      startDate: body.startDate ? new Date(body.startDate) : undefined,
+      endDate: body.endDate ? new Date(body.endDate) : undefined,
+    });
+  }
+
+  // ── MARK (link email to CRM entity) ───────────────────────────────────────
+
+  @Patch('messages/:id/mark')
+  @ApiOperation({ summary: 'Mark an email with a CRM entity and optional label' })
+  async markMessage(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('id') messageId: string,
+    @Body() body: { markedEntityId?: string | null; markLabel?: string | null },
+  ) {
+    if (!actor.clientId) throw new BadRequestException('Client context required');
+    return this.messagesService.markMessage(actor.clientId, messageId, {
+      markedEntityId: body.markedEntityId ?? null,
+      markLabel: body.markLabel ?? null,
+    });
+  }
+
+  // ── Write with AI ─────────────────────────────────────────────────────────
+
+  @Post('ai/draft')
+  @ApiOperation({ summary: 'Draft an email with AI using CRM context' })
+  async aiDraft(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Body()
+    body: {
+      prompt: string;
+      entityId?: string;
+      existingBody?: string;
+      tone?: 'professional' | 'friendly' | 'formal';
+    },
+  ) {
+    if (!actor.clientId) throw new BadRequestException('Client context required');
+    return this.messagesService.draftWithAi(actor.clientId, actor.userId, body);
+  }
+
   // ── Rules ──────────────────────────────────────────────────────────────────
 
 

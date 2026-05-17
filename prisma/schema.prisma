@@ -339,6 +339,8 @@ model Client {
   verifimeSchedules         VerifimeClientSchedule[]
   verifimeCheckResults      VerifimeCheckResult[]
   emailRuleExecutionLogs    EmailRuleExecutionLog[]
+  broadcasts                Broadcast[]
+  chatChannels              ChatChannel[]
   crmHubPreferences         Json?
   billingItems              BillingItem[]
   createdAt                 DateTime                     @default(now())
@@ -449,6 +451,10 @@ model User {
   emailRulesCreated               EmailRule[]           @relation("EmailRuleCreator")
   sharedMailboxesCreated          SharedMailbox[]       @relation("SharedMailboxCreator")
   sharedMailboxMemberships        SharedMailboxMember[] @relation("SharedMailboxMembership")
+  broadcastsCreated               Broadcast[]           @relation("BroadcastCreator")
+  chatChannelsCreated             ChatChannel[]         @relation("ChatChannelCreator")
+  chatChannelMemberships          ChatChannelMember[]   @relation("ChatChannelMembership")
+  meetingsCreated                 Meeting[]             @relation("MeetingCreator")
   verifimeConnectionsCreated      VerifimeConnection[]  @relation("VerifimeConnectionCreator")
   verifimeOrdersCreated           VerifimeOrder[]       @relation("VerifimeOrderCreator")
   verifimeSuggestionsCreated      VerifimeSuggestion[]  @relation("VerifimeSuggestionCreator")
@@ -1578,6 +1584,9 @@ model CrmEntityV2 {
   portalCallLogs        PortalCallLog[]
   customFieldValues     CrmCustomFieldValueV2[]
   emailMessages         EmailMessage[]
+  markedEmails          EmailMessage[]      @relation("EmailMessageMark")
+  markedMeetings        Meeting[]           @relation("MeetingMark")
+  broadcastRecipients   BroadcastRecipient[] @relation("BroadcastRecipientEntity")
   sharedMailboxes       SharedMailbox[]
   notes                 String?
   /// Default billing rate for this CRM client (entity), not the tenant `Client` row.
@@ -1967,17 +1976,123 @@ model Reminder {
 }
 
 model Meeting {
-  id           String   @id @default(cuid())
+  id           String          @id @default(cuid())
   clientId     String
-  client       Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  client       Client          @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  createdById  String?
+  createdBy    User?           @relation("MeetingCreator", fields: [createdById], references: [id], onDelete: SetNull)
   meetingTitle String
   dateTime     DateTime
   notes        String?
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  platform     MeetingPlatform @default(PORTAL360)
+  externalLink String?
+  tags         String[]
+  markLabel    String?
+  markedEntityId String?
+  markedEntity   CrmEntityV2?  @relation("MeetingMark", fields: [markedEntityId], references: [id], onDelete: SetNull)
+  createdAt    DateTime        @default(now())
+  updatedAt    DateTime        @updatedAt
 
   @@index([clientId])
   @@index([dateTime])
+  @@index([clientId, createdById])
+}
+
+enum MeetingPlatform {
+  PORTAL360
+  TEAMS
+  GOOGLE_MEET
+  ZOOM
+  EXTERNAL
+}
+
+/// Broadcast campaign: one-to-many email sends to selected clients.
+model Broadcast {
+  id          String          @id @default(cuid())
+  clientId    String
+  client      Client          @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  createdById String
+  createdBy   User            @relation("BroadcastCreator", fields: [createdById], references: [id], onDelete: Cascade)
+  subject     String
+  bodyHtml    String
+  bodyText    String?
+  status      BroadcastStatus @default(DRAFT)
+  scheduledAt DateTime?
+  sentAt      DateTime?
+  recipients  BroadcastRecipient[]
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+
+  @@index([clientId, status])
+  @@index([clientId, createdById])
+  @@index([scheduledAt])
+}
+
+model BroadcastRecipient {
+  id          String            @id @default(cuid())
+  broadcastId String
+  broadcast   Broadcast         @relation(fields: [broadcastId], references: [id], onDelete: Cascade)
+  entityId    String?
+  entity      CrmEntityV2?      @relation("BroadcastRecipientEntity", fields: [entityId], references: [id], onDelete: SetNull)
+  email       String
+  name        String?
+  status      BroadcastRecipientStatus @default(PENDING)
+  sentAt      DateTime?
+  errorMessage String?
+  createdAt   DateTime          @default(now())
+
+  @@index([broadcastId, status])
+  @@index([entityId])
+}
+
+enum BroadcastStatus {
+  DRAFT
+  SCHEDULED
+  SENDING
+  SENT
+  FAILED
+  CANCELLED
+}
+
+enum BroadcastRecipientStatus {
+  PENDING
+  SENT
+  FAILED
+  BOUNCED
+  UNSUBSCRIBED
+}
+
+/// Chat channel: named room with optional member restrictions (max 50 channels per client).
+model ChatChannel {
+  id          String   @id @default(cuid())
+  clientId    String
+  client      Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  createdById String
+  createdBy   User     @relation("ChatChannelCreator", fields: [createdById], references: [id], onDelete: Cascade)
+  name        String
+  description String?
+  isPrivate   Boolean  @default(false)
+  isArchived  Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  members ChatChannelMember[]
+
+  @@unique([clientId, name])
+  @@index([clientId, isArchived])
+}
+
+model ChatChannelMember {
+  id        String      @id @default(cuid())
+  channelId String
+  channel   ChatChannel @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User        @relation("ChatChannelMembership", fields: [userId], references: [id], onDelete: Cascade)
+  role      String      @default("member")
+  createdAt DateTime    @default(now())
+
+  @@unique([channelId, userId])
+  @@index([userId])
 }
 
 model WorkflowAutomation {
@@ -2178,6 +2293,13 @@ model EmailAccount {
   orgVisible             Boolean              @default(false)
   orgVisibleClientMapped Boolean              @default(false)
   allowOrgSend           Boolean              @default(false)
+  /// Out-of-office auto-reply settings
+  outOfOfficeEnabled     Boolean              @default(false)
+  outOfOfficeMessage     String?
+  outOfOfficeStartDate   DateTime?
+  outOfOfficeEndDate     DateTime?
+  /// Makes all new incoming emails public temporarily (out-of-office mode)
+  oooPublicUntil         DateTime?
   /// Shared mailbox this account belongs to (null = personal)
   sharedMailboxId        String?
   sharedMailbox          SharedMailbox?       @relation(fields: [sharedMailboxId], references: [id], onDelete: SetNull)
@@ -2240,6 +2362,11 @@ model EmailMessage {
   /// CRM lead created from this email
   crmEntityId String?
   crmEntity   CrmEntityV2?      @relation(fields: [crmEntityId], references: [id], onDelete: SetNull)
+  /// MARK: manually linked CRM entity (distinct from auto-lead crmEntityId)
+  markedEntityId String?
+  markedEntity   CrmEntityV2?   @relation("EmailMessageMark", fields: [markedEntityId], references: [id], onDelete: SetNull)
+  /// MARK label (free-form, e.g. "Invoice", "Deductible", "Follow Up")
+  markLabel      String?
 
   @@unique([accountId, externalId])
   @@index([clientId, accountId, folder, receivedAt])
