@@ -23,6 +23,11 @@ import { XeroCompanyRepository } from './xero-company.repository';
 import { XeroLoggerService } from './xero-logger.service';
 import { XeroOAuthService } from './xero-oauth.service';
 import { CreateXeroInvoiceDto } from './dto/create-xero-invoice.dto';
+import { buildIntegrationRecordDetail } from '../mapping/integration-detail.builder';
+import { integrationDetailToDto } from '../mapping/integration-detail.serialize';
+import { mapSyncedPayloadToListSummary } from '../mapping/synced-record-list.mapper';
+import { XeroSnapshotService } from './xero-snapshot.service';
+import { XeroClient } from 'xero-node';
 
 @Injectable()
 export class XeroIntegrationService {
@@ -38,6 +43,7 @@ export class XeroIntegrationService {
     private readonly xeroRepo: XeroRepository,
     private readonly companyRepo: XeroCompanyRepository,
     private readonly xeroLogger: XeroLoggerService,
+    private readonly snapshot: XeroSnapshotService,
     private readonly prisma: PrismaService,
     @Optional()
     @InjectQueue(QUEUE_INTEGRATION_SYNC)
@@ -292,7 +298,10 @@ export class XeroIntegrationService {
   async getConnectionStatus(actor: AuthenticatedUser) {
     this.ensureXeroMarketplaceEnabled();
     const clientId = this.requireOwner(actor);
-    const conn = await this.repo.findConnectionByClientProvider(clientId, IntegrationProvider.XERO);
+    const conn = await this.repo.findConnectionByClientProvider(
+      clientId,
+      IntegrationProvider.XERO,
+    );
     if (!conn) {
       return {
         connected: false,
@@ -303,20 +312,38 @@ export class XeroIntegrationService {
         readiness: { accounting: false, practiceManager: false },
       };
     }
-    const meta = (conn.metadata ?? {}) as Record<string, unknown>;
+    let current = conn;
+    try {
+      await this.tokens.ensureXeroAccessToken(conn);
+      const refreshed = await this.repo.findConnectionByClientProvider(
+        clientId,
+        IntegrationProvider.XERO,
+      );
+      if (refreshed) current = refreshed;
+    } catch (err: unknown) {
+      this.logger.warn({
+        msg: 'xero_status_token_refresh_failed',
+        clientId,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      const refreshed = await this.repo.findConnectionByClientProvider(
+        clientId,
+        IntegrationProvider.XERO,
+      );
+      if (refreshed) current = refreshed;
+    }
+
+    const meta = (current.metadata ?? {}) as Record<string, unknown>;
     const pmSync = meta.pmSync as { ok?: boolean } | undefined;
-    const expiresAt = conn.tokenExpiresAt?.getTime() ?? 0;
+    const expiresAt = current.tokenExpiresAt?.getTime() ?? 0;
     const remainingMs = Math.max(0, expiresAt - Date.now());
-    const tokenFreshnessWindowMinutes = Math.floor(remainingMs / 60000);
-    // Only set reconnectRequired when the connection is definitively needs_reauth.
-    // Transient errors (network blip, 5xx from Xero) must not show the Reconnect button.
-    const reconnectRequired = conn.status === 'needs_reauth';
-    const connectionHealth =
-      reconnectRequired || tokenFreshnessWindowMinutes <= 0
-        ? 'degraded'
-        : conn.lastSyncError
-          ? 'warning'
-          : 'healthy';
+    const tokenFreshnessWindowMinutes = Math.ceil(remainingMs / 60000);
+    const reconnectRequired = current.status === 'needs_reauth';
+    const connectionHealth = reconnectRequired
+      ? 'degraded'
+      : current.lastSyncError
+        ? 'warning'
+        : 'healthy';
 
     const companies = await this.companyRepo.findAllForClient(clientId);
 
@@ -325,11 +352,11 @@ export class XeroIntegrationService {
       connectionHealth,
       reconnectRequired,
       tokenFreshnessWindowMinutes,
-      tenant: { id: conn.externalOrgId, name: conn.externalOrgName },
+      tenant: { id: current.externalOrgId, name: current.externalOrgName },
       totalOrganisations: companies.length,
       readiness: { accounting: true, practiceManager: Boolean(pmSync?.ok) },
-      lastSyncAt: conn.lastSyncAt,
-      lastSyncError: conn.lastSyncError,
+      lastSyncAt: current.lastSyncAt,
+      lastSyncError: current.lastSyncError,
     };
   }
 
@@ -337,6 +364,7 @@ export class XeroIntegrationService {
 
   async listTenants(actor: AuthenticatedUser) {
     const clientId = this.requireOwner(actor);
+    await this.companyRepo.ensureSinglePrimary(clientId);
     return this.companyRepo.findAll(clientId);
   }
 
@@ -360,6 +388,341 @@ export class XeroIntegrationService {
     const clientId = this.requireOwner(actor);
     await this.companyRepo.setIgnored(clientId, tenantId, false);
     return { restored: true, tenantId };
+  }
+
+  async setTenantIgnored(actor: AuthenticatedUser, tenantId: string, ignored: boolean) {
+    const clientId = this.requireOwner(actor);
+    await this.companyRepo.setIgnored(clientId, tenantId, ignored);
+    return { updated: true };
+  }
+
+  async setPrimaryTenant(actor: AuthenticatedUser, tenantId: string) {
+    const clientId = this.requireOwner(actor);
+    const updated = await this.companyRepo.setPrimary(clientId, tenantId);
+    if (updated) {
+      await this.repo.updateConnectionExternalOrg(clientId, IntegrationProvider.XERO, {
+        externalOrgId: updated.tenantId,
+        externalOrgName: updated.tenantName ?? 'Unknown',
+      });
+    }
+    return { updated: Boolean(updated) };
+  }
+
+  private toDateValue(value: unknown): Date | null {
+    if (!value) return null;
+    if (value instanceof Date) return value;
+    if (typeof value === 'string') {
+      const s = value.trim();
+      const jsonMatch = s.match(/\/Date\((\d+)(?:[+-]\d+)?\)\//);
+      if (jsonMatch?.[1]) return new Date(Number(jsonMatch[1]));
+      const d = new Date(s);
+      return Number.isNaN(d.getTime()) ? null : d;
+    }
+    if (typeof value === 'number') {
+      const d = new Date(value);
+      return Number.isNaN(d.getTime()) ? null : d;
+    }
+    return null;
+  }
+
+  private async pageAll<T>(fn: (page: number) => Promise<T[]>): Promise<T[]> {
+    const out: T[] = [];
+    for (let page = 1; page <= 200; page++) {
+      const items = await fn(page);
+      if (!Array.isArray(items) || items.length === 0) break;
+      out.push(...items);
+      if (items.length < 100) break;
+    }
+    return out;
+  }
+
+  private async buildXeroClient(conn: any): Promise<XeroClient> {
+    const access = await this.tokens.ensureXeroAccessToken(conn);
+    const latest =
+      (conn?.clientId &&
+        (await this.repo.findConnectionByClientProvider(
+          conn.clientId,
+          IntegrationProvider.XERO,
+        ))) ||
+      conn;
+    const encryptionKey = this.getEncryptionKey();
+    const refreshPlain = latest?.refreshTokenEnc
+      ? decryptIntegrationSecret(latest.refreshTokenEnc, encryptionKey)
+      : undefined;
+    const expiresIn = latest?.tokenExpiresAt
+      ? Math.max(0, Math.floor((latest.tokenExpiresAt.getTime() - Date.now()) / 1000))
+      : 1800;
+    const xero = await this.xeroOAuth.buildClient(access, refreshPlain, expiresIn);
+    await xero.updateTenants();
+    return xero;
+  }
+
+  private async refreshPrimaryTenantCache(params: {
+    clientId: string;
+    tenantId: string;
+    conn: any;
+    resourceType: string;
+    force: boolean;
+  }) {
+    const { clientId, tenantId, conn, resourceType, force } = params;
+    // #region debug-point B:refresh-primary-cache
+    (() => {
+      try {
+        const fs = require('fs');
+        const p = '.dbg/xero-invoice-not-syncing.env';
+        let u = 'http://127.0.0.1:7777/event';
+        let s = 'xero-invoice-not-syncing';
+        try {
+          const e = fs.readFileSync(p, 'utf8');
+          u = e.match(/DEBUG_SERVER_URL=(.+)/)?.[1]?.trim() || u;
+          s = e.match(/DEBUG_SESSION_ID=(.+)/)?.[1]?.trim() || s;
+        } catch {}
+        const payload = {
+          sessionId: s,
+          runId: 'pre-fix',
+          hypothesisId: 'B',
+          location: 'xero-integration.service.ts:refreshPrimaryTenantCache',
+          msg: '[DEBUG] xero_refresh_primary_cache_enter',
+          data: {
+            clientId,
+            tenantId,
+            resourceType,
+            force,
+            connStatus: conn?.status ?? null,
+            connExternalOrgId: conn?.externalOrgId ?? null,
+          },
+          ts: Date.now(),
+          traceId: `${Date.now()}-${Math.random().toString(16).slice(2)}`,
+        };
+        (globalThis as any).fetch
+          ?.(
+            u,
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(payload),
+            },
+          )
+          .catch(() => {});
+      } catch {}
+    })();
+    // #endregion
+    if (!conn || conn.status === 'needs_reauth' || conn.status === 'disconnected') return;
+
+    const rt = resourceType.trim();
+    if (rt !== 'Contacts' && rt !== 'Invoices' && rt !== 'Accounts') return;
+
+    const xero = await this.buildXeroClient(conn);
+
+    if (rt === 'Contacts') {
+      await this.snapshot.fetchList({
+        clientId,
+        tenantId,
+        resource: 'Contacts',
+        force,
+        extract: (c) => ({
+          externalId: String(c?.ContactID ?? c?.contactID ?? ''),
+          updatedDateUTC: this.toDateValue(c?.UpdatedDateUTC ?? c?.updatedDateUTC),
+          recordDate: this.toDateValue(c?.UpdatedDateUTC ?? c?.updatedDateUTC),
+          status: String(c?.ContactStatus ?? c?.contactStatus ?? '') || null,
+        }),
+        fetcher: (ifModifiedSince) =>
+          this.pageAll<any>(async (page) => {
+            const r = await xero.accountingApi.getContacts(
+              tenantId,
+              ifModifiedSince,
+              undefined,
+              'UpdatedDateUTC ASC',
+              undefined,
+              page,
+              undefined,
+              undefined,
+              undefined,
+              100,
+            );
+            return ((r as any)?.body?.contacts ?? []) as any[];
+          }),
+      });
+      return;
+    }
+
+    if (rt === 'Invoices') {
+      await this.snapshot.fetchList({
+        clientId,
+        tenantId,
+        resource: 'Invoices',
+        force,
+        extract: (inv) => ({
+          externalId: String(inv?.InvoiceID ?? inv?.invoiceID ?? ''),
+          updatedDateUTC: this.toDateValue(inv?.UpdatedDateUTC ?? inv?.updatedDateUTC),
+          recordDate: this.toDateValue(inv?.Date ?? inv?.date),
+          status: String(inv?.Status ?? inv?.status ?? '') || null,
+        }),
+        fetcher: (ifModifiedSince) =>
+          this.pageAll<any>(async (page) => {
+            const r = await xero.accountingApi.getInvoices(
+              tenantId,
+              ifModifiedSince,
+              undefined,
+              'UpdatedDateUTC ASC',
+              undefined,
+              undefined,
+              undefined,
+              undefined,
+              page,
+            );
+            return ((r as any)?.body?.invoices ?? []) as any[];
+          }),
+      });
+      return;
+    }
+
+    await this.snapshot.fetchList({
+      clientId,
+      tenantId,
+      resource: 'Accounts',
+      force,
+      extract: (a) => ({
+        externalId: String(a?.AccountID ?? a?.accountID ?? ''),
+        updatedDateUTC: this.toDateValue(a?.UpdatedDateUTC ?? a?.updatedDateUTC),
+        recordDate: this.toDateValue(a?.UpdatedDateUTC ?? a?.updatedDateUTC),
+        status: String(a?.Status ?? a?.status ?? '') || null,
+      }),
+      fetcher: async (ifModifiedSince) => {
+        const r = await xero.accountingApi.getAccounts(tenantId, ifModifiedSince);
+        return (r as any)?.body?.accounts ?? [];
+      },
+    });
+  }
+
+  async getCachedRecordsPageForPrimaryTenant(
+    actor: AuthenticatedUser,
+    params: {
+      resourceType: string;
+      page?: number;
+      pageSize?: number;
+      q?: string;
+      sortBy?: 'updatedAt' | 'label' | 'status' | 'amount';
+      sortDir?: 'asc' | 'desc';
+      tenantId?: string;
+      force?: boolean;
+    },
+  ) {
+    const clientId = this.requireOwner(actor);
+    const conn = await this.repo.findConnectionByClientProvider(
+      clientId,
+      IntegrationProvider.XERO,
+    );
+    if (!conn?.externalOrgId) {
+      throw new BadRequestException('Xero is not connected');
+    }
+
+    const tenantId = params.tenantId ?? conn.externalOrgId;
+    const resourceType = params.resourceType.trim();
+    const force = params.force === true;
+
+    try {
+      await this.refreshPrimaryTenantCache({ clientId, tenantId, conn, resourceType, force });
+    } catch (err) {
+      this.logger.warn({
+        msg: 'xero_cached_records_refresh_failed',
+        clientId,
+        tenantId,
+        resourceType,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+    const page = Math.max(1, params.page ?? 1);
+    const pageSize = Math.min(200, Math.max(1, params.pageSize ?? 50));
+    const sortBy = params.sortBy ?? 'updatedAt';
+    const sortDir = params.sortDir ?? 'desc';
+    const q = params.q?.trim().toLowerCase() ?? '';
+
+    const MAX_ROWS = 5000;
+    const rows = await (this.prisma as any).xeroResourceItem.findMany({
+      where: { clientId, tenantId, resource: resourceType },
+      take: MAX_ROWS,
+      orderBy: { updatedAt: 'desc' },
+      select: {
+        id: true,
+        externalId: true,
+        payload: true,
+        createdAt: true,
+        updatedAt: true,
+      },
+    });
+
+    const mapped = rows.map((row) => {
+      const detail = buildIntegrationRecordDetail(
+        IntegrationProvider.XERO,
+        resourceType,
+        row.externalId,
+        row.payload,
+      );
+      return {
+        id: row.id,
+        externalId: row.externalId,
+        payload: row.payload,
+        syncedAt: row.createdAt,
+        updatedAt: row.updatedAt,
+        summary: mapSyncedPayloadToListSummary(
+          IntegrationProvider.XERO,
+          resourceType,
+          row.externalId,
+          row.payload,
+        ),
+        detail: integrationDetailToDto(detail),
+      };
+    });
+
+    const filtered = q
+      ? mapped.filter((row) => {
+          const hay = [
+            row.summary.label,
+            row.summary.sublabel,
+            row.summary.status,
+            row.externalId,
+            row.detail?.xeroContact?.name,
+            row.detail?.xeroContact?.email,
+            row.detail?.xeroInvoice?.invoiceNumber,
+            row.detail?.xeroInvoice?.contact?.name,
+          ]
+            .filter(Boolean)
+            .join(' ')
+            .toLowerCase();
+          return hay.includes(q);
+        })
+      : mapped;
+
+    filtered.sort((a, b) => {
+      const dir = sortDir === 'asc' ? 1 : -1;
+      if (sortBy === 'label') {
+        return (
+          (a.summary.label ?? '').localeCompare(b.summary.label ?? '', undefined, {
+            sensitivity: 'base',
+          }) * dir
+        );
+      }
+      if (sortBy === 'status') {
+        return (
+          (a.summary.status ?? '').localeCompare(b.summary.status ?? '', undefined, {
+            sensitivity: 'base',
+          }) * dir
+        );
+      }
+      if (sortBy === 'amount') {
+        const av = a.summary.amount ?? 0;
+        const bv = b.summary.amount ?? 0;
+        return (av - bv) * dir;
+      }
+      return (a.updatedAt.getTime() - b.updatedAt.getTime()) * dir;
+    });
+
+    const total = filtered.length;
+    const start = (page - 1) * pageSize;
+    const items = filtered.slice(start, start + pageSize);
+
+    return { items, total, page, pageSize };
   }
 
   // ─── Sync ─────────────────────────────────────────────────────────────────

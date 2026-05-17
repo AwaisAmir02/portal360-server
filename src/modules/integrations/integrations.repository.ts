@@ -69,6 +69,20 @@ export class IntegrationsRepository {
     });
   }
 
+  updateConnectionExternalOrg(
+    clientId: string,
+    provider: IntegrationProvider,
+    data: Pick<
+      Prisma.IntegrationConnectionUpdateInput,
+      'externalOrgId' | 'externalOrgName'
+    >,
+  ) {
+    return this.prisma.integrationConnection.updateMany({
+      where: { clientId, provider },
+      data,
+    });
+  }
+
   updateManyLastSync(
     clientId: string,
     provider: IntegrationProvider,

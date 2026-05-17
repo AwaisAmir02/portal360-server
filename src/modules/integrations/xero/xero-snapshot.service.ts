@@ -10,7 +10,6 @@ export class XeroSnapshotService {
   private static readonly REPORT_FRESHNESS_MS = 5 * 60_000;
 
   private readonly inflight = new Map<string, Promise<unknown>>();
-  private readonly serial = new Map<string, Promise<void>>();
 
   constructor(private readonly prisma: PrismaService) {}
 
@@ -21,70 +20,114 @@ export class XeroSnapshotService {
     force?: boolean;
     extract: (record: any) => XeroItemFields;
     fetcher: (ifModifiedSince: Date | undefined) => Promise<T[]>;
-  }): Promise<{
-    items: any[];
-    fetchedFromXero: boolean;
-    itemsAdded: number;
-  }> {
-    const { clientId, tenantId, resource, force, extract, fetcher } = args;
+    cacheOnly?: boolean;
+  }): Promise<{ items: any[]; fetchedFromXero: boolean; itemsAdded: number }> {
+    const { clientId, tenantId, resource, force, extract, fetcher, cacheOnly } = args;
     const cacheKey = '';
     const lockKey = `list:${clientId}:${tenantId}:${resource}`;
 
     return this.runOnce(lockKey, async () => {
-      let cursor: any = null;
-      try {
-        cursor = await (this.prisma as any).xeroResourceCache.findUnique({
-          where: {
-            clientId_tenantId_resource_cacheKey: {
-              clientId,
-              tenantId,
-              resource,
-              cacheKey,
-            },
-          },
-        });
-      } catch (err) {
-        // #region debug-point B:xero-snapshot-db-error
-        await (typeof (globalThis as any).fetch === 'function'
-          ? fetch('http://127.0.0.1:7777/event', {
-              method: 'POST',
-              body: JSON.stringify({
-                sessionId: 'xero-dashboard-no-data',
-                runId: 'pre',
-                hypothesisId: 'B',
-                location: 'xero-snapshot.service.ts:fetchList:findUnique',
-                msg: '[DEBUG] xero_snapshot_db_error',
-                data: { resource, error: err instanceof Error ? err.message : String(err) },
-                ts: Date.now(),
-              }),
-            }).catch(() => {})
-          : Promise.resolve());
+      if (cacheOnly) {
+        // #region debug-point C:fetch-list-cache-only
+        (() => {
+          try {
+            const fs = require('fs');
+            const p = '.dbg/xero-invoice-not-syncing.env';
+            let u = 'http://127.0.0.1:7777/event';
+            let s = 'xero-invoice-not-syncing';
+            try {
+              const e = fs.readFileSync(p, 'utf8');
+              u = e.match(/DEBUG_SERVER_URL=(.+)/)?.[1]?.trim() || u;
+              s = e.match(/DEBUG_SESSION_ID=(.+)/)?.[1]?.trim() || s;
+            } catch {}
+            const payload = {
+              sessionId: s,
+              runId: 'pre-fix',
+              hypothesisId: 'C',
+              location: 'xero-snapshot.service.ts:fetchList(cacheOnly)',
+              msg: '[DEBUG] xero_snapshot_fetch_list_cache_only',
+              data: { clientId, tenantId, resource, force: Boolean(force) },
+              ts: Date.now(),
+              traceId: `${Date.now()}-${Math.random().toString(16).slice(2)}`,
+            };
+            (globalThis as any).fetch
+              ?.(
+                u,
+                {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify(payload),
+                },
+              )
+              .catch(() => {});
+          } catch {}
+        })();
         // #endregion
-        throw err;
+        const items = await this.readItems(clientId, tenantId, resource);
+        return { items, fetchedFromXero: false, itemsAdded: 0 };
       }
+
+      const cursor = await (this.prisma as any).xeroResourceCache.findUnique({
+        where: {
+          clientId_tenantId_resource_cacheKey: {
+            clientId,
+            tenantId,
+            resource,
+            cacheKey,
+          },
+        },
+      });
 
       const fresh =
         !force &&
         cursor &&
         Date.now() - cursor.fetchedAt.getTime() < XeroSnapshotService.LIST_FRESHNESS_MS;
 
+      // #region debug-point C:fetch-list-cursor
+      (() => {
+        try {
+          const fs = require('fs');
+          const p = '.dbg/xero-invoice-not-syncing.env';
+          let u = 'http://127.0.0.1:7777/event';
+          let s = 'xero-invoice-not-syncing';
+          try {
+            const e = fs.readFileSync(p, 'utf8');
+            u = e.match(/DEBUG_SERVER_URL=(.+)/)?.[1]?.trim() || u;
+            s = e.match(/DEBUG_SESSION_ID=(.+)/)?.[1]?.trim() || s;
+          } catch {}
+          const payload = {
+            sessionId: s,
+            runId: 'pre-fix',
+            hypothesisId: 'C',
+            location: 'xero-snapshot.service.ts:fetchList(cursor)',
+            msg: '[DEBUG] xero_snapshot_fetch_list_cursor',
+            data: {
+              clientId,
+              tenantId,
+              resource,
+              force: Boolean(force),
+              fresh,
+              cursorFetchedAt: cursor?.fetchedAt ? cursor.fetchedAt.toISOString?.() ?? String(cursor.fetchedAt) : null,
+              cursorUpdatedDateUTC: cursor?.cursorUpdatedDateUTC ? cursor.cursorUpdatedDateUTC.toISOString?.() ?? String(cursor.cursorUpdatedDateUTC) : null,
+            },
+            ts: Date.now(),
+            traceId: `${Date.now()}-${Math.random().toString(16).slice(2)}`,
+          };
+          (globalThis as any).fetch
+            ?.(
+              u,
+              {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload),
+              },
+            )
+            .catch(() => {});
+        } catch {}
+      })();
+      // #endregion
+
       if (fresh) {
-        // #region debug-point C:xero-snapshot-list-cache-hit
-        await (typeof (globalThis as any).fetch === 'function'
-          ? fetch('http://127.0.0.1:7777/event', {
-              method: 'POST',
-              body: JSON.stringify({
-                sessionId: 'xero-dashboard-no-data',
-                runId: 'pre',
-                hypothesisId: 'C',
-                location: 'xero-snapshot.service.ts:fetchList',
-                msg: '[DEBUG] xero_snapshot_list_cache_hit',
-                data: { resource, tenantId },
-                ts: Date.now(),
-              }),
-            }).catch(() => {})
-          : Promise.resolve());
-        // #endregion
         const items = await this.readItems(clientId, tenantId, resource);
         return { items, fetchedFromXero: false, itemsAdded: 0 };
       }
@@ -92,31 +135,8 @@ export class XeroSnapshotService {
       const ifModifiedSince = cursor?.cursorUpdatedDateUTC ?? undefined;
       let delta: T[] = [];
       try {
-        delta = await this.runSerial(`tenant:${clientId}:${tenantId}`, () =>
-          fetcher(ifModifiedSince),
-        );
+        delta = await fetcher(ifModifiedSince);
       } catch (err) {
-        // #region debug-point C:xero-snapshot-list-fetch-error
-        await (typeof (globalThis as any).fetch === 'function'
-          ? fetch('http://127.0.0.1:7777/event', {
-              method: 'POST',
-              body: JSON.stringify({
-                sessionId: 'xero-dashboard-no-data',
-                runId: 'pre',
-                hypothesisId: 'C',
-                location: 'xero-snapshot.service.ts:fetchList:fetcher',
-                msg: '[DEBUG] xero_snapshot_list_fetch_error',
-                data: {
-                  resource,
-                  tenantId,
-                  ifModifiedSince: ifModifiedSince ? ifModifiedSince.toISOString() : null,
-                  error: err instanceof Error ? err.message : String(err),
-                },
-                ts: Date.now(),
-              }),
-            }).catch(() => {})
-          : Promise.resolve());
-        // #endregion
         this.logger.warn({
           msg: 'xero_snapshot_fetch_failed',
           clientId,
@@ -130,6 +150,50 @@ export class XeroSnapshotService {
 
       const newCursor = this.computeWatermark(delta, cursor?.cursorUpdatedDateUTC ?? null);
       const itemsAdded = await this.applyDelta(clientId, tenantId, resource, delta, extract);
+
+      // #region debug-point D:fetch-list-result
+      (() => {
+        try {
+          const fs = require('fs');
+          const p = '.dbg/xero-invoice-not-syncing.env';
+          let u = 'http://127.0.0.1:7777/event';
+          let s = 'xero-invoice-not-syncing';
+          try {
+            const e = fs.readFileSync(p, 'utf8');
+            u = e.match(/DEBUG_SERVER_URL=(.+)/)?.[1]?.trim() || u;
+            s = e.match(/DEBUG_SESSION_ID=(.+)/)?.[1]?.trim() || s;
+          } catch {}
+          const payload = {
+            sessionId: s,
+            runId: 'pre-fix',
+            hypothesisId: 'D',
+            location: 'xero-snapshot.service.ts:fetchList(result)',
+            msg: '[DEBUG] xero_snapshot_fetch_list_result',
+            data: {
+              clientId,
+              tenantId,
+              resource,
+              ifModifiedSince: ifModifiedSince ? ifModifiedSince.toISOString?.() ?? String(ifModifiedSince) : null,
+              deltaCount: Array.isArray(delta) ? delta.length : null,
+              itemsAdded,
+              newCursor: newCursor ? newCursor.toISOString?.() ?? String(newCursor) : null,
+            },
+            ts: Date.now(),
+            traceId: `${Date.now()}-${Math.random().toString(16).slice(2)}`,
+          };
+          (globalThis as any).fetch
+            ?.(
+              u,
+              {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload),
+              },
+            )
+            .catch(() => {});
+        } catch {}
+      })();
+      // #endregion
 
       await (this.prisma as any).xeroResourceCache.upsert({
         where: {
@@ -157,22 +221,6 @@ export class XeroSnapshotService {
       });
 
       const items = await this.readItems(clientId, tenantId, resource);
-      // #region debug-point C:xero-snapshot-list-cache-refresh
-      await (typeof (globalThis as any).fetch === 'function'
-        ? fetch('http://127.0.0.1:7777/event', {
-            method: 'POST',
-            body: JSON.stringify({
-              sessionId: 'xero-dashboard-no-data',
-              runId: 'pre',
-              hypothesisId: 'C',
-              location: 'xero-snapshot.service.ts:fetchList',
-              msg: '[DEBUG] xero_snapshot_list_cache_refresh',
-              data: { resource, tenantId, deltaCount: Array.isArray(delta) ? delta.length : null, itemsAdded },
-              ts: Date.now(),
-            }),
-          }).catch(() => {})
-        : Promise.resolve());
-      // #endregion
       return { items, fetchedFromXero: true, itemsAdded };
     });
   }
@@ -187,7 +235,7 @@ export class XeroSnapshotService {
       where: { clientId, tenantId, resource, ...where },
       orderBy: { recordDate: 'desc' },
     });
-    return rows.map((r: any) => r.payload);
+    return rows.map((r) => r.payload);
   }
 
   async pageItems(args: {
@@ -215,41 +263,25 @@ export class XeroSnapshotService {
     cacheKey: string;
     force?: boolean;
     fetcher: () => Promise<T>;
+    cacheOnly?: boolean;
   }): Promise<{ payload: T | null; fetchedFromXero: boolean }> {
-    const { clientId, tenantId, resource, cacheKey, force, fetcher } = args;
+    const { clientId, tenantId, resource, cacheKey, force, fetcher, cacheOnly } = args;
     const lockKey = `report:${clientId}:${tenantId}:${resource}:${cacheKey}`;
 
     return this.runOnce(lockKey, async () => {
-      let cached: any = null;
-      try {
-        cached = await (this.prisma as any).xeroResourceCache.findUnique({
-          where: {
-            clientId_tenantId_resource_cacheKey: {
-              clientId,
-              tenantId,
-              resource,
-              cacheKey,
-            },
+      const cached = await (this.prisma as any).xeroResourceCache.findUnique({
+        where: {
+          clientId_tenantId_resource_cacheKey: {
+            clientId,
+            tenantId,
+            resource,
+            cacheKey,
           },
-        });
-      } catch (err) {
-        // #region debug-point B:xero-snapshot-report-db-error
-        await (typeof (globalThis as any).fetch === 'function'
-          ? fetch('http://127.0.0.1:7777/event', {
-              method: 'POST',
-              body: JSON.stringify({
-                sessionId: 'xero-dashboard-no-data',
-                runId: 'pre',
-                hypothesisId: 'B',
-                location: 'xero-snapshot.service.ts:fetchReport:findUnique',
-                msg: '[DEBUG] xero_snapshot_report_db_error',
-                data: { resource, cacheKey, error: err instanceof Error ? err.message : String(err) },
-                ts: Date.now(),
-              }),
-            }).catch(() => {})
-          : Promise.resolve());
-        // #endregion
-        throw err;
+        },
+      });
+
+      if (cacheOnly) {
+        return { payload: (cached?.payload as T) ?? null, fetchedFromXero: false };
       }
 
       const fresh =
@@ -258,45 +290,13 @@ export class XeroSnapshotService {
         Date.now() - cached.fetchedAt.getTime() < XeroSnapshotService.REPORT_FRESHNESS_MS;
 
       if (fresh && cached?.payload != null) {
-        // #region debug-point C:xero-snapshot-report-cache-hit
-        await (typeof (globalThis as any).fetch === 'function'
-          ? fetch('http://127.0.0.1:7777/event', {
-              method: 'POST',
-              body: JSON.stringify({
-                sessionId: 'xero-dashboard-no-data',
-                runId: 'pre',
-                hypothesisId: 'C',
-                location: 'xero-snapshot.service.ts:fetchReport',
-                msg: '[DEBUG] xero_snapshot_report_cache_hit',
-                data: { resource, tenantId, cacheKey },
-                ts: Date.now(),
-              }),
-            }).catch(() => {})
-          : Promise.resolve());
-        // #endregion
         return { payload: cached.payload as T, fetchedFromXero: false };
       }
 
       let payload: T | null = null;
       try {
-        payload = await this.runSerial(`tenant:${clientId}:${tenantId}`, () => fetcher());
+        payload = await fetcher();
       } catch (err) {
-        // #region debug-point C:xero-snapshot-report-fetch-error
-        await (typeof (globalThis as any).fetch === 'function'
-          ? fetch('http://127.0.0.1:7777/event', {
-              method: 'POST',
-              body: JSON.stringify({
-                sessionId: 'xero-dashboard-no-data',
-                runId: 'pre',
-                hypothesisId: 'C',
-                location: 'xero-snapshot.service.ts:fetchReport:fetcher',
-                msg: '[DEBUG] xero_snapshot_report_fetch_error',
-                data: { resource, tenantId, cacheKey, error: err instanceof Error ? err.message : String(err) },
-                ts: Date.now(),
-              }),
-            }).catch(() => {})
-          : Promise.resolve());
-        // #endregion
         this.logger.warn({
           msg: 'xero_snapshot_report_failed',
           clientId,
@@ -331,22 +331,6 @@ export class XeroSnapshotService {
         },
       });
 
-      // #region debug-point C:xero-snapshot-report-cache-refresh
-      await (typeof (globalThis as any).fetch === 'function'
-        ? fetch('http://127.0.0.1:7777/event', {
-            method: 'POST',
-            body: JSON.stringify({
-              sessionId: 'xero-dashboard-no-data',
-              runId: 'pre',
-              hypothesisId: 'C',
-              location: 'xero-snapshot.service.ts:fetchReport',
-              msg: '[DEBUG] xero_snapshot_report_cache_refresh',
-              data: { resource, tenantId, cacheKey, fetchedFromXero: true },
-              ts: Date.now(),
-            }),
-          }).catch(() => {})
-        : Promise.resolve());
-      // #endregion
       return { payload, fetchedFromXero: true };
     });
   }
@@ -363,19 +347,6 @@ export class XeroSnapshotService {
     })();
     this.inflight.set(lockKey, promise);
     return promise;
-  }
-
-  private runSerial<T>(groupKey: string, fn: () => Promise<T>): Promise<T> {
-    const prev = this.serial.get(groupKey) ?? Promise.resolve();
-    const next = prev.then(fn, fn);
-    this.serial.set(
-      groupKey,
-      next.then(
-        () => undefined,
-        () => undefined,
-      ),
-    );
-    return next;
   }
 
   private computeWatermark(items: any[], prev: Date | null): Date | null {

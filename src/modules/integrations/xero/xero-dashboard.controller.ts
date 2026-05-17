@@ -61,6 +61,17 @@ export class XeroDashboardController {
 
   @ApiBearerAuth('access-token')
   @Roles(UserRole.USER)
+  @Get('health')
+  @ApiOperation({
+    summary:
+      "Lightweight probe for primary-file connection state. Doesn't hit Xero — safe to poll.",
+  })
+  getHealth(@CurrentUser() actor: AuthenticatedUser) {
+    return this.dashboard.getHealth(this.requireClientId(actor));
+  }
+
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.USER)
   @Get()
   @ApiOperation({
     summary:
@@ -70,80 +81,16 @@ export class XeroDashboardController {
   @ApiQuery({ name: 'fromDate', required: false, type: String })
   @ApiQuery({ name: 'toDate', required: false, type: String })
   @ApiQuery({ name: 'force', required: false, type: Boolean })
-  async getDashboard(
+  getDashboard(
     @CurrentUser() actor: AuthenticatedUser,
     @Query() q: XeroDashboardQueryDto,
   ) {
-    const clientId = this.requireClientId(actor);
-    // #region debug-point E:xero-dashboard-controller-entry
-    await (typeof (globalThis as any).fetch === 'function'
-      ? fetch('http://127.0.0.1:7777/event', {
-          method: 'POST',
-          body: JSON.stringify({
-            sessionId: 'xero-dashboard-no-data',
-            runId: 'pre',
-            hypothesisId: 'E',
-            location: 'xero-dashboard.controller.ts:getDashboard',
-            msg: '[DEBUG] xero_dashboard_controller_entry',
-            data: {
-              clientId,
-              tenantIds: q.tenantIds ?? [],
-              fromDate: q.fromDate ?? null,
-              toDate: q.toDate ?? null,
-              force: q.force ?? null,
-            },
-            ts: Date.now(),
-          }),
-        }).catch(() => {})
-      : Promise.resolve());
-    // #endregion
-    try {
-      const out = await this.dashboard.getDashboard(clientId, {
-        tenantIds: q.tenantIds,
-        fromDate: q.fromDate,
-        toDate: q.toDate,
-        force: q.force,
-      });
-      // #region debug-point A:xero-dashboard-controller-ok
-      await (typeof (globalThis as any).fetch === 'function'
-        ? fetch('http://127.0.0.1:7777/event', {
-            method: 'POST',
-            body: JSON.stringify({
-              sessionId: 'xero-dashboard-no-data',
-              runId: 'pre',
-              hypothesisId: 'A',
-              location: 'xero-dashboard.controller.ts:getDashboard',
-              msg: '[DEBUG] xero_dashboard_controller_ok',
-              data: {
-                tenantsIncluded: Array.isArray((out as any)?.tenantsIncluded)
-                  ? (out as any).tenantsIncluded.length
-                  : null,
-              },
-              ts: Date.now(),
-            }),
-          }).catch(() => {})
-        : Promise.resolve());
-      // #endregion
-      return out;
-    } catch (err) {
-      // #region debug-point A:xero-dashboard-controller-error
-      await (typeof (globalThis as any).fetch === 'function'
-        ? fetch('http://127.0.0.1:7777/event', {
-            method: 'POST',
-            body: JSON.stringify({
-              sessionId: 'xero-dashboard-no-data',
-              runId: 'pre',
-              hypothesisId: 'A',
-              location: 'xero-dashboard.controller.ts:getDashboard',
-              msg: '[DEBUG] xero_dashboard_controller_error',
-              data: { error: err instanceof Error ? err.message : String(err) },
-              ts: Date.now(),
-            }),
-          }).catch(() => {})
-        : Promise.resolve());
-      // #endregion
-      throw err;
-    }
+    return this.dashboard.getDashboard(this.requireClientId(actor), {
+      tenantIds: q.tenantIds,
+      fromDate: q.fromDate,
+      toDate: q.toDate,
+      force: q.force,
+    });
   }
 
   // ─── Card-by-card endpoints (each links to its own deeper report view) ───
@@ -178,6 +125,7 @@ export class XeroDashboardController {
     summary: 'Balance sheet summary: Total Assets / Liabilities / Equity',
   })
   @ApiQuery({ name: 'tenantIds', required: false, type: String, isArray: true })
+  @ApiQuery({ name: 'force', required: false, type: Boolean })
   getBalanceSheet(
     @CurrentUser() actor: AuthenticatedUser,
     @Query() q: XeroDashboardQueryDto,
