@@ -69,6 +69,7 @@ import { XeroDashboardService } from './xero/xero-dashboard.service';
 import { XeroPLReportService } from './xero/xero-pl-report.service';
 import { XeroBSReportService } from './xero/xero-bs-report.service';
 import { XeroTxReportService } from './xero/xero-tx-report.service';
+import { XeroSnapshotService } from './xero/xero-snapshot.service';
 import { XeroConfigService } from './xero/xero-config.service';
 import { IntegrationNotificationService } from './integration-notification.service';
 
@@ -113,6 +114,7 @@ import { IntegrationNotificationService } from './integration-notification.servi
     XeroPLReportService,
     XeroBSReportService,
     XeroTxReportService,
+    XeroSnapshotService,
     // MYOB
     MyobIntegrationService,
     MyobOAuthService,

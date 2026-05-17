@@ -1185,6 +1185,67 @@ export class TasksService {
     return comment;
   }
 
+  async updateComment(
+    actor: AuthenticatedUser,
+    taskId: string,
+    commentId: string,
+    dto: AddCommentDto,
+  ) {
+    const task = await this.getTaskForActor(actor, taskId);
+    const comment = await this.prisma.comment.findFirst({
+      where: { id: commentId, taskId: task.id },
+      select: { id: true, userId: true, content: true },
+    });
+    if (!comment) throw new NotFoundException('Comment not found');
+
+    const canManage =
+      actor.userId === comment.userId ||
+      actor.role === UserRole.USER ||
+      actor.role === UserRole.ADMIN;
+    if (!canManage) throw new ForbiddenException('You can only edit your own comments');
+
+    const content = dto.content.trim();
+    const updated = await this.prisma.comment.update({
+      where: { id: comment.id },
+      data: { content },
+    });
+    await this.createLog({
+      taskId: task.id,
+      action: 'comment_edit',
+      performedBy: actor.userId,
+      notes: content,
+      changes: { commentId: comment.id },
+    });
+    this.statsPulse(task.clientId);
+    return updated;
+  }
+
+  async deleteComment(actor: AuthenticatedUser, taskId: string, commentId: string) {
+    const task = await this.getTaskForActor(actor, taskId);
+    const comment = await this.prisma.comment.findFirst({
+      where: { id: commentId, taskId: task.id },
+      select: { id: true, userId: true, content: true },
+    });
+    if (!comment) throw new NotFoundException('Comment not found');
+
+    const canManage =
+      actor.userId === comment.userId ||
+      actor.role === UserRole.USER ||
+      actor.role === UserRole.ADMIN;
+    if (!canManage) throw new ForbiddenException('You can only delete your own comments');
+
+    const deleted = await this.prisma.comment.delete({ where: { id: comment.id } });
+    await this.createLog({
+      taskId: task.id,
+      action: 'comment_delete',
+      performedBy: actor.userId,
+      notes: comment.content,
+      changes: { commentId: comment.id },
+    });
+    this.statsPulse(task.clientId);
+    return deleted;
+  }
+
   async addAttachment(
     actor: AuthenticatedUser,
     id: string,

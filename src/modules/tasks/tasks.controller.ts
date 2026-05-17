@@ -141,6 +141,29 @@ export class TasksController {
   }
 
   @Roles(UserRole.USER, UserRole.CLIENT)
+  @Patch(':taskId/comments/:commentId')
+  @ApiOperation({ summary: 'Update task comment' })
+  updateComment(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('taskId') taskId: string,
+    @Param('commentId') commentId: string,
+    @Body() dto: AddCommentDto,
+  ) {
+    return this.tasksService.updateComment(actor, taskId, commentId, dto);
+  }
+
+  @Roles(UserRole.USER, UserRole.CLIENT)
+  @Delete(':taskId/comments/:commentId')
+  @ApiOperation({ summary: 'Delete task comment' })
+  deleteComment(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('taskId') taskId: string,
+    @Param('commentId') commentId: string,
+  ) {
+    return this.tasksService.deleteComment(actor, taskId, commentId);
+  }
+
+  @Roles(UserRole.USER, UserRole.CLIENT)
   @Post(':id/start-timer')
   @ApiOperation({ summary: 'Start task timer' })
   startTimer(@CurrentUser() actor: AuthenticatedUser, @Param('id') id: string) {
