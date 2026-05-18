@@ -13,11 +13,14 @@ import {
   UserRole,
 } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
+import { RedisService } from '../../redis/redis.service';
 import { slugify } from '../../common/utils/slug.util';
 import type { AuthenticatedUser } from '../../common/interfaces/authenticated-user.interface';
 import { StorageService } from '../../storage/storage.service';
 import { CreateClientDto } from './dto/create-client.dto';
 import { UpdateClientDto } from './dto/update-client.dto';
+
+const CLIENT_ME_CACHE_TTL_SEC = 60;
 
 @Injectable()
 export class ClientService {
@@ -25,12 +28,20 @@ export class ClientService {
     private readonly prisma: PrismaService,
     private readonly storage: StorageService,
     private readonly config: ConfigService,
+    private readonly redis: RedisService,
   ) {}
 
   async getMe(user: AuthenticatedUser) {
     if (!user.clientId) {
       throw new ForbiddenException('No client context for this account');
     }
+
+    const cacheKey = `client:me:${user.clientId}`;
+    const cached = await this.redis.cacheGet<Record<string, unknown>>(cacheKey);
+    if (cached) {
+      return cached as ReturnType<ClientService['withRequiresStripeCheckout']>;
+    }
+
     const client = await this.prisma.client.findUnique({
       where: { id: user.clientId },
       include: {
@@ -44,7 +55,21 @@ export class ClientService {
             role: true,
           },
         },
-        subscription: { include: { plan: { include: { features: true } } } },
+        subscription: {
+          include: {
+            plan: {
+              select: {
+                id: true,
+                code: true,
+                name: true,
+                priceCents: true,
+                monthlyPrice: true,
+                annualPrice: true,
+                billingInterval: true,
+              },
+            },
+          },
+        },
       },
     });
     if (!client) {
@@ -54,7 +79,9 @@ export class ClientService {
     void this.refreshClientLogoInBackground(client.id, client.logo).catch(() => {
       /* non-blocking */
     });
-    return this.withRequiresStripeCheckout(client);
+    const payload = this.withRequiresStripeCheckout(client);
+    void this.redis.cacheSet(cacheKey, CLIENT_ME_CACHE_TTL_SEC, payload);
+    return payload;
   }
 
   /** Best-effort logo URL refresh; does not block session/bootstrap APIs. */
@@ -320,11 +347,18 @@ export class ClientService {
     const sub = client.subscription;
     const priceCents = sub?.plan?.priceCents ?? 0;
     const stripeSubId = sub?.stripeSubscriptionId;
+    const status = (
+      sub as { status?: SubscriptionStatus } | null | undefined
+    )?.status;
+    const hasStripeSub =
+      typeof stripeSubId === 'string' && stripeSubId.trim().length > 0;
+    // Migrated / manually activated tenants: ACTIVE without Stripe must not be trapped on checkout.
     const requiresStripeCheckout =
       stripeConfigured &&
       Boolean(sub) &&
       priceCents > 0 &&
-      !(typeof stripeSubId === 'string' && stripeSubId.trim().length > 0);
+      !hasStripeSub &&
+      status !== SubscriptionStatus.ACTIVE;
 
     return { ...client, requiresStripeCheckout };
   }

@@ -1,15 +1,22 @@
-/**
- * Redis and BullMQ queues are **hard-disabled** in this build (`ENABLE_REDIS`, `DISABLE_REDIS`,
- * `ENABLE_QUEUES`, etc. are ignored). In-memory fallbacks + noop queues apply everywhere.
- *
- * To re-enable, restore env-driven logic in this file from git history.
- */
 type EnvMap = NodeJS.ProcessEnv | Record<string, string | undefined>;
 
-export function isRedisDisabled(_env?: EnvMap): boolean {
-  return true;
+function envTruthy(v?: string): boolean {
+  const s = (v ?? '').trim().toLowerCase();
+  return s === '1' || s === 'true' || s === 'yes';
 }
 
-export function isQueuesDisabled(_env?: EnvMap): boolean {
-  return true;
+/** Off when `DISABLE_REDIS=1` or `ENABLE_REDIS` is not truthy. */
+export function isRedisDisabled(env: EnvMap = process.env): boolean {
+  if (envTruthy(env.DISABLE_REDIS)) {
+    return true;
+  }
+  return !envTruthy(env.ENABLE_REDIS);
+}
+
+/** Off when `DISABLE_QUEUES=1` or `ENABLE_QUEUES` is not truthy. */
+export function isQueuesDisabled(env: EnvMap = process.env): boolean {
+  if (envTruthy(env.DISABLE_QUEUES)) {
+    return true;
+  }
+  return !envTruthy(env.ENABLE_QUEUES);
 }

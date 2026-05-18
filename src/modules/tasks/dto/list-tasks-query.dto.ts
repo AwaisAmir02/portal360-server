@@ -4,9 +4,12 @@ import { Transform } from 'class-transformer';
 import {
   IsBoolean,
   IsEnum,
+  IsInt,
   IsOptional,
   IsString,
+  Max,
   MaxLength,
+  Min,
 } from 'class-validator';
 
 export class ListTasksQueryDto {
@@ -43,4 +46,24 @@ export class ListTasksQueryDto {
   @Transform(({ value }) => value === true || value === 'true' || value === '1')
   @IsBoolean()
   includeSubtasks?: boolean;
+
+  @ApiPropertyOptional({ default: 1, minimum: 1 })
+  @IsOptional()
+  @Transform(({ value }) => (value != null ? Number(value) : 1))
+  @IsInt()
+  @Min(1)
+  page?: number;
+
+  @ApiPropertyOptional({
+    default: 200,
+    minimum: 1,
+    maximum: 500,
+    description: 'Page size (max 500)',
+  })
+  @IsOptional()
+  @Transform(({ value }) => (value != null ? Number(value) : 200))
+  @IsInt()
+  @Min(1)
+  @Max(500)
+  pageSize?: number;
 }

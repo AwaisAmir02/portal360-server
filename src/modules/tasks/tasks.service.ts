@@ -68,6 +68,12 @@ const subtasksInclude = {
   },
 } satisfies Prisma.TaskInclude;
 
+/** List/kanban payload — no comments, attachments, time entries, or checklist. */
+const taskListInclude = {
+  worksheet: { select: { id: true, name: true } },
+  ...taskWithAssigneesInclude,
+} satisfies Prisma.TaskInclude;
+
 const taskReturnInclude = {
   ...taskWithAssigneesInclude,
   ...subtasksInclude,
@@ -915,19 +921,94 @@ export class TasksService {
       });
     }
 
-    return this.prisma.task.findMany({
-      where: { AND: andParts },
-      include: {
-        worksheet: { select: { id: true, name: true } },
-        comments: true,
-        attachments: true,
-        checklistItems: true,
-        timeEntries: true,
-        ...taskWithAssigneesInclude,
-        ...(query?.includeSubtasks ? subtasksInclude : {}),
-      },
-      orderBy: { createdAt: 'desc' },
-    });
+    const where = { AND: andParts };
+    const page = query?.page ?? 1;
+    const pageSize = query?.pageSize ?? 200;
+    const skip = (page - 1) * pageSize;
+
+    const listInclude = query?.includeSubtasks
+      ? { ...taskListInclude, ...subtasksInclude }
+      : taskListInclude;
+
+    const [items, total] = await Promise.all([
+      this.prisma.task.findMany({
+        where,
+        include: listInclude,
+        orderBy: { createdAt: 'desc' },
+        skip,
+        take: pageSize,
+      }),
+      this.prisma.task.count({ where }),
+    ]);
+
+    return {
+      items,
+      total,
+      page,
+      pageSize,
+      hasMore: skip + items.length < total,
+    };
+  }
+
+  async getSummary(actor: AuthenticatedUser) {
+    const clientId = this.requireClient(actor);
+    const andParts: Prisma.TaskWhereInput[] = [{ clientId, isDeleted: false }];
+
+    if (actor.role === UserRole.CLIENT) {
+      andParts.push({
+        OR: [
+          { assignedTo: actor.userId },
+          { assignees: { some: { userId: actor.userId } } },
+        ],
+      });
+    }
+
+    const where = { AND: andParts };
+
+    const [byStatus, byPriority, openByWorksheet] = await Promise.all([
+      this.prisma.task.groupBy({
+        by: ['status'],
+        where,
+        _count: { _all: true },
+      }),
+      this.prisma.task.groupBy({
+        by: ['priority'],
+        where,
+        _count: { _all: true },
+      }),
+      this.prisma.task.groupBy({
+        by: ['worksheetId'],
+        where: {
+          ...where,
+          status: { not: TaskStatus.COMPLETED },
+        },
+        _count: { _all: true },
+      }),
+    ]);
+
+    const statusCounts: Record<string, number> = {};
+    let total = 0;
+    for (const g of byStatus) {
+      statusCounts[g.status] = g._count._all;
+      total += g._count._all;
+    }
+
+    const priorityCounts: Record<string, number> = {};
+    for (const g of byPriority) {
+      priorityCounts[g.priority] = g._count._all;
+    }
+
+    const openTasksByWorksheetId: Record<string, number> = {};
+    for (const g of openByWorksheet) {
+      openTasksByWorksheetId[g.worksheetId] = g._count._all;
+    }
+
+    return {
+      total,
+      byStatus: statusCounts,
+      byPriority: priorityCounts,
+      openTasksByWorksheetId,
+    };
   }
 
   async findOne(actor: AuthenticatedUser, id: string) {

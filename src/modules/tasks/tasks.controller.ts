@@ -61,10 +61,19 @@ export class TasksController {
   }
 
   @Roles(UserRole.USER, UserRole.CLIENT)
+  @Get('summary')
+  @ApiOperation({
+    summary: 'Task counts by status/priority and open tasks per worksheet (fast)',
+  })
+  summary(@CurrentUser() actor: AuthenticatedUser) {
+    return this.tasksService.getSummary(actor);
+  }
+
+  @Roles(UserRole.USER, UserRole.CLIENT)
   @Get()
   @ApiOperation({
     summary:
-      'List tasks (optional filters: status, worksheetId, assignedToUserId, q)',
+      'List tasks (paginated; filters: status, worksheetId, assignedToUserId, q)',
   })
   list(
     @CurrentUser() actor: AuthenticatedUser,
