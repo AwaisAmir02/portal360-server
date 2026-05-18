@@ -70,12 +70,15 @@ export class XeroCompanyRepository {
     clientId: string,
     userId: string | undefined,
     tenants: Array<{ tenantId: string; tenantName: string; tenantType: string }>,
-  ) {
+  ): Promise<string[]> {
     const existing = await this.findAll(clientId);
     const existingIds = new Set(existing.map((e) => e.tenantId));
+    const newTenantIds: string[] = [];
 
     for (let i = 0; i < tenants.length; i++) {
       const t = tenants[i];
+      const isNew = !existingIds.has(t.tenantId);
+      if (isNew) newTenantIds.push(t.tenantId);
       await this.prisma.xeroCompanyConnection.upsert({
         where: { clientId_tenantId: { clientId, tenantId: t.tenantId } },
         create: {
@@ -85,7 +88,7 @@ export class XeroCompanyRepository {
           tenantName: t.tenantName,
           tenantType: t.tenantType,
           isActive: true,
-          isPrimary: i === 0 && !existingIds.has(t.tenantId),
+          isPrimary: i === 0 && isNew,
         },
         update: {
           tenantName: t.tenantName,
@@ -94,6 +97,40 @@ export class XeroCompanyRepository {
         },
       });
     }
+
+    return newTenantIds;
+  }
+
+  async findActiveNonIgnoredTenantIds(clientId: string): Promise<string[]> {
+    const rows = await this.prisma.xeroCompanyConnection.findMany({
+      where: { clientId, isActive: true, isIgnored: false },
+      select: { tenantId: true },
+    });
+    return rows.map((r) => r.tenantId);
+  }
+
+  async findAllWithStats(clientId: string) {
+    const companies = await this.prisma.xeroCompanyConnection.findMany({
+      where: { clientId },
+      orderBy: [{ isPrimary: 'desc' }, { tenantName: 'asc' }],
+    });
+
+    const counts = await (this.prisma as any).xeroResourceItem.groupBy({
+      by: ['tenantId', 'resource'],
+      where: { clientId },
+      _count: { id: true },
+    });
+
+    const countMap = new Map<string, Record<string, number>>();
+    for (const row of counts) {
+      if (!countMap.has(row.tenantId)) countMap.set(row.tenantId, {});
+      countMap.get(row.tenantId)![row.resource] = row._count.id;
+    }
+
+    return companies.map((c) => ({
+      ...c,
+      recordCounts: countMap.get(c.tenantId) ?? {},
+    }));
   }
 
   setIgnored(clientId: string, tenantId: string, ignored: boolean) {

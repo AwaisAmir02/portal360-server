@@ -9,7 +9,6 @@ import {
   Res,
   UseInterceptors,
   UploadedFile,
-  UseGuards,
   HttpCode,
   HttpStatus,
 } from '@nestjs/common';
@@ -25,7 +24,6 @@ import {
 } from '@nestjs/swagger';
 
 import { ESignService } from './esign.service';
-import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import {
   CreateDocumentDto,
   SendDocumentDto,
@@ -84,8 +82,7 @@ export class ESignController {
   }
 
   @Post()
-  @UseGuards(JwtAuthGuard)
-  @Roles(UserRole.USER, UserRole.CLIENT)
+  @Roles(UserRole.USER)
   @HttpCode(HttpStatus.CREATED)
   @ApiOperation({ summary: 'Create eSign document (upload PDF)' })
   @ApiConsumes('multipart/form-data')
@@ -113,7 +110,6 @@ export class ESignController {
   }
 
   @Get()
-  @UseGuards(JwtAuthGuard)
   @Roles(UserRole.USER, UserRole.CLIENT)
   async listDocuments(
     @Query() query: ListDocumentsQueryDto,
@@ -123,14 +119,12 @@ export class ESignController {
   }
 
   @Get(':id')
-  @UseGuards(JwtAuthGuard)
   @Roles(UserRole.USER, UserRole.CLIENT)
   async getDocument(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser) {
     return this.esignService.getDocument(id, user.userId);
   }
 
   @Post(':id/send')
-  @UseGuards(JwtAuthGuard)
   @Roles(UserRole.USER, UserRole.CLIENT)
   async sendDocument(
     @Param('id') id: string,
@@ -141,7 +135,6 @@ export class ESignController {
   }
 
   @Post(':id/void')
-  @UseGuards(JwtAuthGuard)
   @Roles(UserRole.USER, UserRole.CLIENT)
   async voidDocument(
     @Param('id') id: string,
@@ -159,7 +152,6 @@ export class ESignController {
   }
 
   @Post(':id/remind')
-  @UseGuards(JwtAuthGuard)
   @Roles(UserRole.USER, UserRole.CLIENT)
   async sendReminder(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser) {
     const senderName = `${user.firstName ?? ''} ${user.lastName ?? ''}`.trim();
@@ -167,7 +159,6 @@ export class ESignController {
   }
 
   @Get(':id/download')
-  @UseGuards(JwtAuthGuard)
   @Roles(UserRole.USER, UserRole.CLIENT)
   async downloadSignedPdf(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser, @Res() res: Response) {
     const { buffer, documentId } = await this.esignService.downloadSignedPdf(id, user.userId);

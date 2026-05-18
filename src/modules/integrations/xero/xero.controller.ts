@@ -185,9 +185,36 @@ export class XeroIntegrationController {
   @ApiBearerAuth('access-token')
   @Roles(UserRole.USER)
   @Get('tenants')
-  @ApiOperation({ summary: 'List all connected Xero organisations' })
+  @ApiOperation({ summary: 'List all Xero organisations with record counts' })
   listTenants(@CurrentUser() actor: AuthenticatedUser) {
-    return this.xero.listTenants(actor);
+    return this.xero.listTenantsWithStats(actor);
+  }
+
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.USER)
+  @Get('tenants/cached')
+  @ApiOperation({ summary: 'List Xero organisations that have cached data' })
+  getCachedTenants(@CurrentUser() actor: AuthenticatedUser) {
+    return this.xero.getCachedTenants(actor);
+  }
+
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.USER)
+  @Post('tenants/add')
+  @ApiOperation({ summary: 'Add more Xero organisations via OAuth (returns auth URL)' })
+  addTenants(@CurrentUser() actor: AuthenticatedUser) {
+    return this.xero.buildAuthorizeResponse(actor);
+  }
+
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.USER)
+  @Delete('tenants/:tenantId/disconnect')
+  @ApiOperation({ summary: 'Disconnect a single Xero organisation (hides data, does not delete)' })
+  disconnectOneTenant(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('tenantId') tenantId: string,
+  ) {
+    return this.xero.disconnectTenant(actor, tenantId);
   }
 
   @ApiBearerAuth('access-token')

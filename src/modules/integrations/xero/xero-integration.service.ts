@@ -206,7 +206,7 @@ export class XeroIntegrationService {
       },
     });
 
-    await this.companyRepo.upsertTenants(
+    const newTenantIds = await this.companyRepo.upsertTenants(
       params.clientId,
       params.userId,
       tenants,
@@ -229,9 +229,12 @@ export class XeroIntegrationService {
       msg: 'xero_connected',
       clientId: params.clientId,
       tenants: tenants.map((t) => t.tenantId),
+      newTenants: newTenantIds,
     });
 
-    void this.scheduleInitialSync(params.clientId, params.userId);
+    if (newTenantIds.length > 0) {
+      void this.scheduleInitialSync(params.clientId, params.userId);
+    }
 
     return {
       provider: 'XERO' as const,
@@ -428,6 +431,52 @@ export class XeroIntegrationService {
     return this.companyRepo.findAll(clientId);
   }
 
+  async listTenantsWithStats(actor: AuthenticatedUser) {
+    const clientId = this.requireOwner(actor);
+    await this.companyRepo.ensureSinglePrimary(clientId);
+    return this.companyRepo.findAllWithStats(clientId);
+  }
+
+  async getCachedTenants(actor: AuthenticatedUser) {
+    const clientId = this.requireOwner(actor);
+    return this.companyRepo.findCachedTenants(clientId);
+  }
+
+  async disconnectTenant(actor: AuthenticatedUser, tenantId: string) {
+    this.ensureXeroMarketplaceEnabled();
+    const clientId = this.requireOwner(actor);
+
+    await this.prisma.xeroCompanyConnection.updateMany({
+      where: { clientId, tenantId },
+      data: { isActive: false, isIgnored: true },
+    });
+
+    await this.companyRepo.ensureSinglePrimary(clientId);
+    const remaining = await this.companyRepo.findAllForClient(clientId);
+    if (remaining.length > 0 && !remaining.some((c) => c.isPrimary)) {
+      await this.companyRepo.setPrimary(clientId, remaining[0].tenantId);
+      await this.repo.updateConnectionExternalOrg(clientId, IntegrationProvider.XERO, {
+        externalOrgId: remaining[0].tenantId,
+        externalOrgName: remaining[0].tenantName ?? 'Unknown',
+      });
+    }
+
+    await this.xeroLogger.logEvent({
+      clientId,
+      userId: actor.userId,
+      event: 'TENANT_DISCONNECT',
+      status: 'success',
+      meta: { tenantId, triggeredBy: 'user' },
+    });
+
+    if (remaining.length === 0) {
+      await this.disconnectForClient(clientId, 'user', actor.userId);
+      return { disconnected: true, fullDisconnect: true };
+    }
+
+    return { disconnected: true, tenantId, remainingTenants: remaining.length };
+  }
+
   async refreshTenants(actor: AuthenticatedUser) {
     const clientId = this.requireOwner(actor);
     const conn = await this.repo.findConnectionByClientProvider(clientId, IntegrationProvider.XERO);
@@ -441,6 +490,11 @@ export class XeroIntegrationService {
   async ignoreTenant(actor: AuthenticatedUser, tenantId: string) {
     const clientId = this.requireOwner(actor);
     await this.companyRepo.setIgnored(clientId, tenantId, true);
+    await this.companyRepo.ensureSinglePrimary(clientId);
+    const companies = await this.companyRepo.findAllForClient(clientId);
+    if (companies.length > 0 && !companies.some((c) => c.isPrimary)) {
+      await this.companyRepo.setPrimary(clientId, companies[0].tenantId);
+    }
     return { ignored: true, tenantId };
   }
 
@@ -464,6 +518,7 @@ export class XeroIntegrationService {
         externalOrgId: updated.tenantId,
         externalOrgName: updated.tenantName ?? 'Unknown',
       });
+      void this.scheduleInitialSync(clientId, actor.userId);
     }
     return { updated: Boolean(updated) };
   }
@@ -714,6 +769,11 @@ export class XeroIntegrationService {
     const tenantId = params.tenantId ?? conn.externalOrgId;
     const resourceType = params.resourceType.trim();
     const force = params.force === true;
+
+    const activeNonIgnoredIds = await this.companyRepo.findActiveNonIgnoredTenantIds(clientId);
+    if (!activeNonIgnoredIds.includes(tenantId)) {
+      return { items: [], total: 0, page: 1, pageSize: params.pageSize ?? 50 };
+    }
 
     try {
       await this.refreshPrimaryTenantCache({ clientId, tenantId, conn, resourceType, force });

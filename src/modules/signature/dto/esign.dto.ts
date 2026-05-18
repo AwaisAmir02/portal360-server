@@ -11,7 +11,7 @@ import {
   Max,
 } from 'class-validator';
 import { ESignDocumentStatus } from '@prisma/client';
-import { Type, Transform } from 'class-transformer';
+import { Type, Transform, plainToInstance } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
 
@@ -45,7 +45,10 @@ export class CreateDocumentDto {
   @ApiPropertyOptional() @IsOptional() @IsString() description?: string;
 
   @ApiProperty({ type: () => [SignerDto] })
-  @Transform(({ value }) => (typeof value === 'string' ? JSON.parse(value) : value))
+  @Transform(({ value }) => {
+    const parsed = typeof value === 'string' ? JSON.parse(value) : value;
+    return Array.isArray(parsed) ? plainToInstance(SignerDto, parsed) : parsed;
+  })
   @IsArray()
   @ValidateNested({ each: true })
   @Type(() => SignerDto)
@@ -53,7 +56,10 @@ export class CreateDocumentDto {
 
   @ApiPropertyOptional({ type: () => [SignatureFieldDto] })
   @IsOptional()
-  @Transform(({ value }) => (typeof value === 'string' ? JSON.parse(value) : value))
+  @Transform(({ value }) => {
+    const parsed = typeof value === 'string' ? JSON.parse(value) : value;
+    return Array.isArray(parsed) ? plainToInstance(SignatureFieldDto, parsed) : parsed;
+  })
   @IsArray()
   @ValidateNested({ each: true })
   @Type(() => SignatureFieldDto)
