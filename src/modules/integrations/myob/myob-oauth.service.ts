@@ -72,7 +72,20 @@ export class MyobOAuthService {
       },
       body: body.toString(),
     });
-    const data = (await res.json()) as Record<string, unknown>;
+    
+    const text = await res.text();
+    let data: Record<string, unknown>;
+    try {
+      data = JSON.parse(text);
+    } catch {
+      this.logger.warn({
+        msg: 'myob_token_exchange_non_json',
+        status: res.status,
+        text: text.slice(0, 500),
+      });
+      throw new Error(`MYOB token exchange returned invalid response (${res.status}): ${text.slice(0, 200)}`);
+    }
+
     if (!res.ok) {
       this.logger.warn({
         msg: 'myob_token_exchange_failed',
@@ -112,7 +125,20 @@ export class MyobOAuthService {
       },
       body: body.toString(),
     });
-    const data = (await res.json()) as Record<string, unknown>;
+    
+    const text = await res.text();
+    let data: Record<string, unknown>;
+    try {
+      data = JSON.parse(text);
+    } catch {
+      this.logger.warn({
+        msg: 'myob_refresh_non_json',
+        status: res.status,
+        text: text.slice(0, 500),
+      });
+      throw new Error(`MYOB token refresh returned invalid response (${res.status}): ${text.slice(0, 200)}`);
+    }
+
     if (!res.ok) {
       this.logger.warn({
         msg: 'myob_refresh_failed',
@@ -143,19 +169,31 @@ export class MyobOAuthService {
     const res = await fetch(`${MYOB_API_ROOT}/`, {
       headers: this.apiHeaders(accessToken),
     });
-    const raw = (await res.json()) as
-      | { Items?: MyobCompanyFile[] }
-      | MyobCompanyFile[];
+    
     if (!res.ok) {
+      const text = await res.text();
       this.logger.warn({
         msg: 'myob_company_files_failed',
         status: res.status,
+        text: text.slice(0, 500),
       });
       return [];
     }
-    let files: MyobCompanyFile[] = [];
-    if (Array.isArray(raw)) files = raw;
-    else if (raw && Array.isArray(raw.Items)) files = raw.Items;
-    return files;
+
+    try {
+      const raw = (await res.json()) as
+        | { Items?: MyobCompanyFile[] }
+        | MyobCompanyFile[];
+      let files: MyobCompanyFile[] = [];
+      if (Array.isArray(raw)) files = raw;
+      else if (raw && Array.isArray(raw.Items)) files = raw.Items;
+      return files;
+    } catch (err) {
+      this.logger.warn({
+        msg: 'myob_company_files_parse_failed',
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return [];
+    }
   }
 }
