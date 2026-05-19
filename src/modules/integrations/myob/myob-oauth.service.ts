@@ -2,7 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
 const MYOB_AUTH = 'https://secure.myob.com/oauth2/account/authorize';
-const MYOB_TOKEN = 'https://secure.myob.com/oauth2/v1/token';
+const MYOB_TOKEN = 'https://secure.myob.com/oauth2/v1/authorize';
 const MYOB_API_ROOT = 'https://api.myob.com/accountright';
 
 export type MyobCompanyFile = {
