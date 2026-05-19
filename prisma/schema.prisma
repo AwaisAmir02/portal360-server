@@ -2132,23 +2132,28 @@ enum MeetingPlatform {
 
 /// Broadcast campaign: one-to-many email sends to selected clients.
 model Broadcast {
-  id          String          @id @default(cuid())
-  clientId    String
-  client      Client          @relation(fields: [clientId], references: [id], onDelete: Cascade)
-  createdById String
-  createdBy   User            @relation("BroadcastCreator", fields: [createdById], references: [id], onDelete: Cascade)
-  subject     String
-  bodyHtml    String
-  bodyText    String?
-  status      BroadcastStatus @default(DRAFT)
-  scheduledAt DateTime?
-  sentAt      DateTime?
-  recipients  BroadcastRecipient[]
-  createdAt   DateTime        @default(now())
-  updatedAt   DateTime        @updatedAt
+  id             String           @id @default(cuid())
+  clientId       String
+  client         Client           @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  createdById    String
+  createdBy      User             @relation("BroadcastCreator", fields: [createdById], references: [id], onDelete: Cascade)
+  channel        BroadcastChannel @default(EMAIL)
+  emailAccountId String?
+  emailAccount   EmailAccount?    @relation("BroadcastEmailAccount", fields: [emailAccountId], references: [id], onDelete: SetNull)
+  subject        String
+  bodyHtml       String
+  bodyText       String?
+  status         BroadcastStatus  @default(DRAFT)
+  scheduledAt    DateTime?
+  sentAt         DateTime?
+  recipients     BroadcastRecipient[]
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
 
   @@index([clientId, status])
   @@index([clientId, createdById])
+  @@index([clientId, channel])
+  @@index([emailAccountId])
   @@index([scheduledAt])
 }
 
@@ -2176,6 +2181,11 @@ enum BroadcastStatus {
   SENT
   FAILED
   CANCELLED
+}
+
+enum BroadcastChannel {
+  EMAIL
+  MESSAGE
 }
 
 enum BroadcastRecipientStatus {
@@ -2433,6 +2443,7 @@ model EmailAccount {
   messages   EmailMessage[]
   drafts     EmailDraft[]
   signatures EmailSignature[]
+  broadcasts Broadcast[] @relation("BroadcastEmailAccount")
 
   @@unique([clientId, userId, emailAddress])
   @@index([clientId, userId, status])

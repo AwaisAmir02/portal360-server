@@ -44,3 +44,35 @@ Startup command (recommended)
 Working directory
 -----------------
    /home/site/wwwroot   (default when deploying this repo as the site root)
+
+Google Sign-In (production)
+---------------------------
+Sign-in uses Google Identity Services (ID token), not the Gmail OAuth redirect.
+
+1) Google Cloud Console → APIs & Services → Credentials → OAuth 2.0 Web client:
+   - Authorized JavaScript origins (must include exact frontend URL, no trailing slash):
+       https://portal360v2frontend-aeh9exdegkfkf2ac.australiaeast-01.azurewebsites.net
+       http://localhost:3000
+   - Authorized redirect URIs: only needed for Gmail connect (/api/v2/google/callback), not GIS login.
+
+2) Backend App Settings:
+   - GOOGLE_CLIENT_ID = same Web client ID as frontend NEXT_PUBLIC_GOOGLE_CLIENT_ID
+   - ENABLE_GOOGLE_AUTH = true
+
+3) Frontend App Settings (rebuild required after change — baked at build time):
+   - NEXT_PUBLIC_GOOGLE_CLIENT_ID = same Web client ID
+   - NEXT_PUBLIC_API_BASE_URL = https://portal360v2backend-chhyc3dccdcug6d9.australiaeast-01.azurewebsites.net
+   - NEXT_PUBLIC_BACKEND_URL = same as API base (tenant API, not admin)
+
+4) Backend CORS_ORIGIN must list the frontend URL (comma-separated if multiple).
+
+5) Common errors:
+   - "Not a valid origin" → add frontend URL to Authorized JavaScript origins
+   - "Google OAuth is not configured" → GOOGLE_CLIENT_ID missing on backend
+   - 401 / invalid token → frontend and backend client IDs differ
+
+Client task approvals (Upwork-style)
+------------------------------------
+Already built in. Staff moves task to status "Awaiting Client Approval" (kanban).
+Requires at least one Team invite with memberKind CLIENT_PORTAL.
+Client logs in → Approvals → Client tab → Vote Approve/Reject.

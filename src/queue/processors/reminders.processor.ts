@@ -5,6 +5,7 @@ import { QUEUE_REMINDERS } from '../queue.constants';
 import { PrismaService } from '../../prisma/prisma.service';
 import { RedisService } from '../../redis/redis.service';
 import { WorkflowAutomationService } from '../../modules/workflow-automation/workflow-automation.service';
+import { EmailService } from '../../email/email.service';
 
 export interface ReminderJobPayload {
   type: 'message_reminder' | 'meeting_alert';
@@ -21,6 +22,7 @@ export class RemindersProcessor extends WorkerHost {
     private readonly prisma: PrismaService,
     private readonly redis: RedisService,
     private readonly workflowAutomation: WorkflowAutomationService,
+    private readonly email: EmailService,
   ) {
     super();
   }
@@ -67,17 +69,33 @@ export class RemindersProcessor extends WorkerHost {
 
       // Emit specific user notification natively via Redis wrapper.
       await this.redis.publishWs({
-        event: 'notification.received',
+        event: 'notification',
         clientId: reminder.clientId,
         userId: reminder.userId,
-        payload: { notification },
+        payload: {
+          title: notification.title,
+          body: notification.body,
+          event: notification.event,
+          type: notification.type ?? undefined,
+          meta: { messageId: reminder.messageId, reminderId: reminder.id },
+        },
       });
+      if (reminder.user?.email) {
+        await this.email.sendNotificationEmail(
+          reminder.user.email,
+          notification.title,
+          notification.body,
+        );
+      }
     }
     
     if (job.data.type === 'meeting_alert' && job.data.meetingId) {
       const meeting = await this.prisma.meeting.findUnique({
         where: { id: job.data.meetingId },
-        include: { client: true }
+        include: {
+          client: true,
+          createdBy: { select: { id: true, email: true } },
+        },
       });
 
       if (!meeting) return;
@@ -85,6 +103,7 @@ export class RemindersProcessor extends WorkerHost {
       const notification = await this.prisma.notification.create({
         data: {
           clientId: meeting.clientId,
+          userId: meeting.createdById ?? null,
           event: 'meeting.upcoming',
           type: 'meeting',
           title: 'Upcoming Meeting',
@@ -95,10 +114,24 @@ export class RemindersProcessor extends WorkerHost {
 
       // Broadcast to client room if needed, or tenant users
       await this.redis.publishWs({
-        event: 'notification.received',
+        event: 'notification',
         clientId: meeting.clientId,
-        payload: { notification },
+        userId: meeting.createdById ?? undefined,
+        payload: {
+          title: notification.title,
+          body: notification.body,
+          event: notification.event,
+          type: notification.type ?? undefined,
+          meta: { meetingId: meeting.id },
+        },
       });
+      if (meeting.createdBy?.email) {
+        await this.email.sendNotificationEmail(
+          meeting.createdBy.email,
+          notification.title,
+          notification.body,
+        );
+      }
     }
 
     return { done: true };

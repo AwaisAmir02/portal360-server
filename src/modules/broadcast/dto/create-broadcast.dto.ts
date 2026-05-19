@@ -5,6 +5,7 @@ import {
   IsArray,
   ValidateNested,
   IsEmail,
+  IsIn,
 } from 'class-validator';
 import { Type } from 'class-transformer';
 
@@ -22,8 +23,17 @@ class BroadcastRecipientInputDto {
 }
 
 export class CreateBroadcastDto {
+  @IsOptional()
   @IsString()
-  subject!: string;
+  subject?: string;
+
+  @IsOptional()
+  @IsIn(['EMAIL', 'MESSAGE'])
+  channel?: 'EMAIL' | 'MESSAGE';
+
+  @IsOptional()
+  @IsString()
+  accountId?: string;
 
   @IsString()
   bodyHtml!: string;

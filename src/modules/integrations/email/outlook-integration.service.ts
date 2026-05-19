@@ -5,7 +5,11 @@ import {
   Logger,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { EmailAccountProvider, EmailAccountStatus, IntegrationProvider } from '@prisma/client';
+import {
+  EmailAccountProvider,
+  EmailAccountStatus,
+  IntegrationProvider,
+} from '@prisma/client';
 import { encryptIntegrationSecret } from '../../../common/crypto/integration-token.crypto';
 import type { AuthenticatedUser } from '../../../common/interfaces/authenticated-user.interface';
 import { PrismaService } from '../../../prisma/prisma.service';
@@ -42,6 +46,22 @@ export class OutlookIntegrationService {
     return key;
   }
 
+  private async resolveSharedMailboxId(
+    clientId: string,
+    sharedMailboxId?: string | null,
+  ): Promise<string | null> {
+    const trimmed = sharedMailboxId?.trim();
+    if (!trimmed) return null;
+    const mailbox = await this.prisma.sharedMailbox.findFirst({
+      where: { id: trimmed, clientId, isActive: true },
+      select: { id: true },
+    });
+    if (!mailbox) {
+      throw new BadRequestException('Shared mailbox not found');
+    }
+    return mailbox.id;
+  }
+
   async buildAuthorizeResponse(actor: AuthenticatedUser) {
     const clientId = this.requireOwner(actor);
     const state = await this.oauthState.createState({
@@ -60,12 +80,21 @@ export class OutlookIntegrationService {
     }
     const encryptionKey = this.getEncryptionKey();
     const tokens = await this.outlookOAuth.exchangeCodeForTokens(code);
-    const emailAddr = await this.outlookOAuth.fetchGraphPrimaryEmail(tokens.access_token);
+    const emailAddr = await this.outlookOAuth.fetchGraphPrimaryEmail(
+      tokens.access_token,
+    );
     const expiresAt = new Date(Date.now() + (tokens.expires_in ?? 3600) * 1000);
-    const accessEnc = encryptIntegrationSecret(tokens.access_token, encryptionKey);
+    const accessEnc = encryptIntegrationSecret(
+      tokens.access_token,
+      encryptionKey,
+    );
     const refreshEnc = tokens.refresh_token
       ? encryptIntegrationSecret(tokens.refresh_token, encryptionKey)
       : null;
+    const sharedMailboxId = await this.resolveSharedMailboxId(
+      payload.clientId,
+      payload.sharedMailboxId,
+    );
 
     await this.repo.upsertConnection({
       where: {
@@ -102,11 +131,18 @@ export class OutlookIntegrationService {
     });
 
     if (payload.source === 'email_center') {
-      const isFirst = (await this.prisma.emailAccount.count({
-        where: { clientId: payload.clientId, userId: payload.userId },
-      })) === 0;
+      const isFirst =
+        (await this.prisma.emailAccount.count({
+          where: { clientId: payload.clientId, userId: payload.userId },
+        })) === 0;
       await this.prisma.emailAccount.upsert({
-        where: { clientId_userId_emailAddress: { clientId: payload.clientId, userId: payload.userId, emailAddress: emailAddr.toLowerCase() } },
+        where: {
+          clientId_userId_emailAddress: {
+            clientId: payload.clientId,
+            userId: payload.userId,
+            emailAddress: emailAddr.toLowerCase(),
+          },
+        },
         create: {
           clientId: payload.clientId,
           userId: payload.userId,
@@ -117,6 +153,8 @@ export class OutlookIntegrationService {
           refreshTokenEnc: refreshEnc,
           tokenExpiresAt: expiresAt,
           ...emailAccountSettingsCreateData(payload.emailAccountSettings ?? {}),
+          sharedMailboxId,
+          isShared: Boolean(sharedMailboxId),
           isDefault: isFirst,
           status: EmailAccountStatus.ACTIVE,
         },
@@ -125,6 +163,8 @@ export class OutlookIntegrationService {
           refreshTokenEnc: refreshEnc ?? undefined,
           tokenExpiresAt: expiresAt,
           ...emailAccountSettingsCreateData(payload.emailAccountSettings ?? {}),
+          sharedMailboxId,
+          isShared: Boolean(sharedMailboxId),
           status: EmailAccountStatus.ACTIVE,
           lastSyncError: null,
         },
