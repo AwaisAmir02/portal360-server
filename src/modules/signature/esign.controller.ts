@@ -2,6 +2,7 @@ import {
   Controller,
   Get,
   Post,
+  Patch,
   Param,
   Body,
   Query,
@@ -9,7 +10,6 @@ import {
   Res,
   UseInterceptors,
   UploadedFile,
-  UseGuards,
   HttpCode,
   HttpStatus,
 } from '@nestjs/common';
@@ -25,7 +25,6 @@ import {
 } from '@nestjs/swagger';
 
 import { ESignService } from './esign.service';
-import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import {
   CreateDocumentDto,
   SendDocumentDto,
@@ -33,6 +32,12 @@ import {
   DeclineDocumentDto,
   VoidDocumentDto,
   ListDocumentsQueryDto,
+  ESignConsentDto,
+  AccessCodeDto,
+  OtpVerifyDto,
+  ExtendExpiryDto,
+  DelegateDto,
+  RemindSignerDto,
 } from './dto/esign.dto';
 
 import type { AuthenticatedUser } from 'src/common/interfaces/authenticated-user.interface';
@@ -83,9 +88,64 @@ export class ESignController {
     return this.esignService.declineDocument(token, dto.reason ?? '', ip);
   }
 
+  @Post(':token/consent')
+  @Public()
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Record signer consent (ETA 1999 §10)' })
+  async recordConsent(
+    @Param('token') token: string,
+    @Body() dto: ESignConsentDto,
+    @Req() req: Request,
+  ) {
+    return this.esignService.recordConsent(token, dto, req.ip ?? '', req.headers['user-agent'] ?? '');
+  }
+
+  @Post(':token/access-code')
+  @Public()
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Verify access code' })
+  async verifyAccessCode(
+    @Param('token') token: string,
+    @Body() dto: AccessCodeDto,
+    @Req() req: Request,
+  ) {
+    return this.esignService.verifyAccessCode(token, dto.code, req.ip ?? '');
+  }
+
+  @Post(':token/otp/request')
+  @Public()
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Send SMS OTP to signer phone' })
+  async requestOtp(@Param('token') token: string) {
+    return this.esignService.requestOtp(token);
+  }
+
+  @Post(':token/otp/verify')
+  @Public()
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Verify SMS OTP code' })
+  async verifyOtp(
+    @Param('token') token: string,
+    @Body() dto: OtpVerifyDto,
+    @Req() req: Request,
+  ) {
+    return this.esignService.verifyOtp(token, dto.code, req.ip ?? '');
+  }
+
+  @Post(':token/delegate')
+  @Public()
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Delegate signing to another recipient' })
+  async delegate(
+    @Param('token') token: string,
+    @Body() dto: DelegateDto,
+    @Req() req: Request,
+  ) {
+    return this.esignService.delegate(token, dto, req.ip ?? '');
+  }
+
   @Post()
-  @UseGuards(JwtAuthGuard)
-  @Roles(UserRole.USER, UserRole.CLIENT)
+  @Roles(UserRole.USER)
   @HttpCode(HttpStatus.CREATED)
   @ApiOperation({ summary: 'Create eSign document (upload PDF)' })
   @ApiConsumes('multipart/form-data')
@@ -113,7 +173,6 @@ export class ESignController {
   }
 
   @Get()
-  @UseGuards(JwtAuthGuard)
   @Roles(UserRole.USER, UserRole.CLIENT)
   async listDocuments(
     @Query() query: ListDocumentsQueryDto,
@@ -123,14 +182,12 @@ export class ESignController {
   }
 
   @Get(':id')
-  @UseGuards(JwtAuthGuard)
   @Roles(UserRole.USER, UserRole.CLIENT)
   async getDocument(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser) {
     return this.esignService.getDocument(id, user.userId);
   }
 
   @Post(':id/send')
-  @UseGuards(JwtAuthGuard)
   @Roles(UserRole.USER, UserRole.CLIENT)
   async sendDocument(
     @Param('id') id: string,
@@ -141,7 +198,6 @@ export class ESignController {
   }
 
   @Post(':id/void')
-  @UseGuards(JwtAuthGuard)
   @Roles(UserRole.USER, UserRole.CLIENT)
   async voidDocument(
     @Param('id') id: string,
@@ -159,15 +215,36 @@ export class ESignController {
   }
 
   @Post(':id/remind')
-  @UseGuards(JwtAuthGuard)
   @Roles(UserRole.USER, UserRole.CLIENT)
   async sendReminder(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser) {
     const senderName = `${user.firstName ?? ''} ${user.lastName ?? ''}`.trim();
     return this.esignService.sendReminder(id, user.userId, senderName);
   }
 
+  @Patch(':id/expiry')
+  @Roles(UserRole.USER, UserRole.CLIENT)
+  @ApiOperation({ summary: 'Extend document expiry date' })
+  async extendExpiry(
+    @Param('id') id: string,
+    @Body() dto: ExtendExpiryDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.esignService.extendExpiry(id, user.userId, dto.expiresAt);
+  }
+
+  @Post(':id/remind-signer')
+  @Roles(UserRole.USER, UserRole.CLIENT)
+  @ApiOperation({ summary: 'Remind a specific signer' })
+  async remindSigner(
+    @Param('id') id: string,
+    @Body() dto: RemindSignerDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    const senderName = `${user.firstName ?? ''} ${user.lastName ?? ''}`.trim();
+    return this.esignService.remindSigner(id, user.userId, dto.signerId, senderName);
+  }
+
   @Get(':id/download')
-  @UseGuards(JwtAuthGuard)
   @Roles(UserRole.USER, UserRole.CLIENT)
   async downloadSignedPdf(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser, @Res() res: Response) {
     const { buffer, documentId } = await this.esignService.downloadSignedPdf(id, user.userId);

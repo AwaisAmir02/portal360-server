@@ -13,9 +13,11 @@ import type { AuthenticatedUser } from '../../../common/interfaces/authenticated
 import { XeroDashboardQueryDto } from './dto/xero-dashboard.dto';
 import { XeroPLReportQueryDto } from './dto/xero-pl-report.dto';
 import { XeroBSReportQueryDto } from './dto/xero-bs-report.dto';
+import { XeroTxReportQueryDto } from './dto/xero-tx-report.dto';
 import { XeroDashboardService } from './xero-dashboard.service';
 import { XeroPLReportService } from './xero-pl-report.service';
 import { XeroBSReportService } from './xero-bs-report.service';
+import { XeroTxReportService } from './xero-tx-report.service';
 import { XeroExceptionFilter } from './filters/xero-exception.filter';
 
 /**
@@ -36,6 +38,7 @@ export class XeroDashboardController {
     private readonly dashboard: XeroDashboardService,
     private readonly plReport: XeroPLReportService,
     private readonly bsReport: XeroBSReportService,
+    private readonly txReport: XeroTxReportService,
   ) {}
 
   // ─── Tenant picker ────────────────────────────────────────────────────────
@@ -58,6 +61,17 @@ export class XeroDashboardController {
 
   @ApiBearerAuth('access-token')
   @Roles(UserRole.USER)
+  @Get('health')
+  @ApiOperation({
+    summary:
+      "Lightweight probe for primary-file connection state. Doesn't hit Xero — safe to poll.",
+  })
+  getHealth(@CurrentUser() actor: AuthenticatedUser) {
+    return this.dashboard.getHealth(this.requireClientId(actor));
+  }
+
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.USER)
   @Get()
   @ApiOperation({
     summary:
@@ -66,6 +80,7 @@ export class XeroDashboardController {
   @ApiQuery({ name: 'tenantIds', required: false, type: String, isArray: true })
   @ApiQuery({ name: 'fromDate', required: false, type: String })
   @ApiQuery({ name: 'toDate', required: false, type: String })
+  @ApiQuery({ name: 'force', required: false, type: Boolean })
   getDashboard(
     @CurrentUser() actor: AuthenticatedUser,
     @Query() q: XeroDashboardQueryDto,
@@ -74,6 +89,7 @@ export class XeroDashboardController {
       tenantIds: q.tenantIds,
       fromDate: q.fromDate,
       toDate: q.toDate,
+      force: q.force,
     });
   }
 
@@ -89,6 +105,7 @@ export class XeroDashboardController {
   @ApiQuery({ name: 'tenantIds', required: false, type: String, isArray: true })
   @ApiQuery({ name: 'fromDate', required: false, type: String })
   @ApiQuery({ name: 'toDate', required: false, type: String })
+  @ApiQuery({ name: 'force', required: false, type: Boolean })
   getSummary(
     @CurrentUser() actor: AuthenticatedUser,
     @Query() q: XeroDashboardQueryDto,
@@ -97,6 +114,7 @@ export class XeroDashboardController {
       tenantIds: q.tenantIds,
       fromDate: q.fromDate,
       toDate: q.toDate,
+      force: q.force,
     });
   }
 
@@ -107,6 +125,7 @@ export class XeroDashboardController {
     summary: 'Balance sheet summary: Total Assets / Liabilities / Equity',
   })
   @ApiQuery({ name: 'tenantIds', required: false, type: String, isArray: true })
+  @ApiQuery({ name: 'force', required: false, type: Boolean })
   getBalanceSheet(
     @CurrentUser() actor: AuthenticatedUser,
     @Query() q: XeroDashboardQueryDto,
@@ -114,6 +133,7 @@ export class XeroDashboardController {
     return this.dashboard.getBalanceSheetSummary(
       this.requireClientId(actor),
       q.tenantIds,
+      q.force,
     );
   }
 
@@ -126,6 +146,7 @@ export class XeroDashboardController {
   @ApiQuery({ name: 'tenantIds', required: false, type: String, isArray: true })
   @ApiQuery({ name: 'fromDate', required: false, type: String })
   @ApiQuery({ name: 'toDate', required: false, type: String })
+  @ApiQuery({ name: 'force', required: false, type: Boolean })
   getProfitAndLoss(
     @CurrentUser() actor: AuthenticatedUser,
     @Query() q: XeroDashboardQueryDto,
@@ -134,6 +155,7 @@ export class XeroDashboardController {
       tenantIds: q.tenantIds,
       fromDate: q.fromDate,
       toDate: q.toDate,
+      force: q.force,
     });
   }
 
@@ -145,11 +167,12 @@ export class XeroDashboardController {
       'Counts row: Employees, Active Contacts, Accounts Receivable, Accounts Payable',
   })
   @ApiQuery({ name: 'tenantIds', required: false, type: String, isArray: true })
+  @ApiQuery({ name: 'force', required: false, type: Boolean })
   getCounts(
     @CurrentUser() actor: AuthenticatedUser,
     @Query() q: XeroDashboardQueryDto,
   ) {
-    return this.dashboard.getCounts(this.requireClientId(actor), q.tenantIds);
+    return this.dashboard.getCounts(this.requireClientId(actor), q.tenantIds, q.force);
   }
 
   @ApiBearerAuth('access-token')
@@ -161,6 +184,7 @@ export class XeroDashboardController {
   @ApiQuery({ name: 'tenantIds', required: false, type: String, isArray: true })
   @ApiQuery({ name: 'fromDate', required: false, type: String })
   @ApiQuery({ name: 'toDate', required: false, type: String })
+  @ApiQuery({ name: 'force', required: false, type: Boolean })
   getTrend(
     @CurrentUser() actor: AuthenticatedUser,
     @Query() q: XeroDashboardQueryDto,
@@ -169,6 +193,7 @@ export class XeroDashboardController {
       tenantIds: q.tenantIds,
       fromDate: q.fromDate,
       toDate: q.toDate,
+      force: q.force,
     });
   }
 
@@ -178,6 +203,7 @@ export class XeroDashboardController {
   @ApiOperation({ summary: 'Recent invoices across selected tenants' })
   @ApiQuery({ name: 'tenantIds', required: false, type: String, isArray: true })
   @ApiQuery({ name: 'limit', required: false, type: Number })
+  @ApiQuery({ name: 'force', required: false, type: Boolean })
   getRecentInvoices(
     @CurrentUser() actor: AuthenticatedUser,
     @Query() q: XeroDashboardQueryDto,
@@ -187,6 +213,7 @@ export class XeroDashboardController {
       this.requireClientId(actor),
       q.tenantIds,
       limit ? Number(limit) : 10,
+      q.force,
     );
   }
 
@@ -196,6 +223,7 @@ export class XeroDashboardController {
   @ApiOperation({ summary: 'Recent bank transactions across selected tenants' })
   @ApiQuery({ name: 'tenantIds', required: false, type: String, isArray: true })
   @ApiQuery({ name: 'limit', required: false, type: Number })
+  @ApiQuery({ name: 'force', required: false, type: Boolean })
   getRecentBankTransactions(
     @CurrentUser() actor: AuthenticatedUser,
     @Query() q: XeroDashboardQueryDto,
@@ -205,6 +233,7 @@ export class XeroDashboardController {
       this.requireClientId(actor),
       q.tenantIds,
       limit ? Number(limit) : 10,
+      q.force,
     );
   }
 
@@ -218,6 +247,7 @@ export class XeroDashboardController {
   @ApiQuery({ name: 'tenantIds', required: false, type: String, isArray: true })
   @ApiQuery({ name: 'fromDate', required: false, type: String })
   @ApiQuery({ name: 'toDate', required: false, type: String })
+  @ApiQuery({ name: 'force', required: false, type: Boolean })
   getQuickStats(
     @CurrentUser() actor: AuthenticatedUser,
     @Query() q: XeroDashboardQueryDto,
@@ -226,6 +256,7 @@ export class XeroDashboardController {
       tenantIds: q.tenantIds,
       fromDate: q.fromDate,
       toDate: q.toDate,
+      force: q.force,
     });
   }
 
@@ -247,6 +278,7 @@ export class XeroDashboardController {
   @ApiQuery({ name: 'trackingOptionID', required: false, type: String })
   @ApiQuery({ name: 'standardLayout', required: false, type: Boolean })
   @ApiQuery({ name: 'paymentsOnly', required: false, type: Boolean, description: 'true = cash basis' })
+  @ApiQuery({ name: 'force', required: false, type: Boolean })
   getProfitAndLossReport(
     @CurrentUser() actor: AuthenticatedUser,
     @Query() q: XeroPLReportQueryDto,
@@ -261,6 +293,7 @@ export class XeroDashboardController {
       trackingOptionID: q.trackingOptionID,
       standardLayout: q.standardLayout,
       paymentsOnly: q.paymentsOnly,
+      force: q.force,
     });
   }
 
@@ -279,6 +312,7 @@ export class XeroDashboardController {
   @ApiQuery({ name: 'trackingOptionID2', required: false, type: String })
   @ApiQuery({ name: 'standardLayout', required: false, type: Boolean })
   @ApiQuery({ name: 'paymentsOnly', required: false, type: Boolean, description: 'true = cash basis' })
+  @ApiQuery({ name: 'force', required: false, type: Boolean })
   getBalanceSheetReport(
     @CurrentUser() actor: AuthenticatedUser,
     @Query() q: XeroBSReportQueryDto,
@@ -292,7 +326,21 @@ export class XeroDashboardController {
       trackingOptionID2: q.trackingOptionID2,
       standardLayout: q.standardLayout,
       paymentsOnly: q.paymentsOnly,
+      force: q.force,
     });
+  }
+
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.USER)
+  @Get('reports/transactions')
+  @ApiOperation({
+    summary: 'Consolidated transaction report across selected Xero tenants',
+  })
+  getTransactionsReport(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Query() q: XeroTxReportQueryDto,
+  ) {
+    return this.txReport.getTransactions(this.requireClientId(actor), q);
   }
 
   // ─── Helpers ──────────────────────────────────────────────────────────────

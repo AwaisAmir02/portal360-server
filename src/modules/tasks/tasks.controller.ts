@@ -61,10 +61,19 @@ export class TasksController {
   }
 
   @Roles(UserRole.USER, UserRole.CLIENT)
+  @Get('summary')
+  @ApiOperation({
+    summary: 'Task counts by status/priority and open tasks per worksheet (fast)',
+  })
+  summary(@CurrentUser() actor: AuthenticatedUser) {
+    return this.tasksService.getSummary(actor);
+  }
+
+  @Roles(UserRole.USER, UserRole.CLIENT)
   @Get()
   @ApiOperation({
     summary:
-      'List tasks (optional filters: status, worksheetId, assignedToUserId, q)',
+      'List tasks (paginated; filters: status, worksheetId, assignedToUserId, q)',
   })
   list(
     @CurrentUser() actor: AuthenticatedUser,
@@ -138,6 +147,29 @@ export class TasksController {
     @Body() dto: AddCommentDto,
   ) {
     return this.tasksService.addComment(actor, id, dto);
+  }
+
+  @Roles(UserRole.USER, UserRole.CLIENT)
+  @Patch(':taskId/comments/:commentId')
+  @ApiOperation({ summary: 'Update task comment' })
+  updateComment(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('taskId') taskId: string,
+    @Param('commentId') commentId: string,
+    @Body() dto: AddCommentDto,
+  ) {
+    return this.tasksService.updateComment(actor, taskId, commentId, dto);
+  }
+
+  @Roles(UserRole.USER, UserRole.CLIENT)
+  @Delete(':taskId/comments/:commentId')
+  @ApiOperation({ summary: 'Delete task comment' })
+  deleteComment(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('taskId') taskId: string,
+    @Param('commentId') commentId: string,
+  ) {
+    return this.tasksService.deleteComment(actor, taskId, commentId);
   }
 
   @Roles(UserRole.USER, UserRole.CLIENT)

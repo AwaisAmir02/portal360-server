@@ -5,7 +5,7 @@ import {
   Injectable,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import { UserRole } from '@prisma/client';
+import { SubscriptionStatus, UserRole } from '@prisma/client';
 import { ConfigService } from '@nestjs/config';
 import { IS_PUBLIC_KEY } from '../decorators/public.decorator';
 import type { AuthenticatedUser } from '../interfaces/authenticated-user.interface';
@@ -78,6 +78,7 @@ export class SubscriptionPaymentGuard implements CanActivate {
     const row = await this.prisma.subscription.findUnique({
       where: { clientId: user.clientId },
       select: {
+        status: true,
         stripeSubscriptionId: true,
         plan: { select: { priceCents: true } },
       },
@@ -86,6 +87,10 @@ export class SubscriptionPaymentGuard implements CanActivate {
       return true;
     }
     if (!row.plan || row.plan.priceCents === 0) {
+      return true;
+    }
+    // Migrated / manually activated tenants (Mongo → Postgres) may lack Stripe IDs.
+    if (row.status === SubscriptionStatus.ACTIVE) {
       return true;
     }
     const sid = row.stripeSubscriptionId?.trim();

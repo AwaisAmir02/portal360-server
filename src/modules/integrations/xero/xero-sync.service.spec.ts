@@ -1,5 +1,6 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
+import { IntegrationsRepository } from '../integrations.repository';
 import { XeroSyncService } from './xero-sync.service';
 import { XeroRepository } from './xero.repository';
 import { XeroCompanyRepository } from './xero-company.repository';
@@ -104,6 +105,10 @@ describe('XeroSyncService', () => {
         { provide: XeroPracticeManagerSyncService, useValue: xpmSync },
         { provide: XeroLoggerService, useValue: xeroLogger },
         { provide: XeroOAuthService, useValue: xeroOAuth },
+        {
+          provide: IntegrationsRepository,
+          useValue: { patchConnectionMetadata: jest.fn().mockResolvedValue(undefined) },
+        },
         { provide: ConfigService, useValue: config },
       ],
     }).compile();

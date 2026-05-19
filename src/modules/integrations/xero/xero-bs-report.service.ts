@@ -7,6 +7,7 @@ import { IntegrationsRepository } from '../integrations.repository';
 import { IntegrationTokenService } from '../integration-token.service';
 import { XeroCompanyRepository } from './xero-company.repository';
 import { XeroOAuthService } from './xero-oauth.service';
+import { XeroSnapshotService } from './xero-snapshot.service';
 import type { XeroBSTimeframe } from './dto/xero-bs-report.dto';
 
 /**
@@ -30,6 +31,7 @@ export class XeroBSReportService {
     private readonly tokens: IntegrationTokenService,
     private readonly companyRepo: XeroCompanyRepository,
     private readonly xeroOAuth: XeroOAuthService,
+    private readonly snapshot: XeroSnapshotService,
   ) {}
 
   // ─── Public entry point ───────────────────────────────────────────────────
@@ -43,7 +45,7 @@ export class XeroBSReportService {
     const periods = opts.periods ?? 0;
     const timeframe = opts.timeframe ?? 'MONTH';
 
-    const perTenantReports = await this.fetchPerTenant(xero, tenants, {
+    const perTenantReports = await this.fetchPerTenant(clientId, xero, tenants, {
       date,
       periods,
       timeframe,
@@ -51,6 +53,7 @@ export class XeroBSReportService {
       trackingOptionID2: opts.trackingOptionID2,
       standardLayout: opts.standardLayout,
       paymentsOnly: opts.paymentsOnly,
+      force: !!opts.force,
     });
 
     const columns = this.unionColumns(perTenantReports);
@@ -81,12 +84,13 @@ export class XeroBSReportService {
   // ─── Per-tenant fetch + parse ─────────────────────────────────────────────
 
   private async fetchPerTenant(
+    clientId: string,
     xero: XeroClient,
     tenants: SelectedTenant[],
     args: XeroBSApiArgs,
   ): Promise<ParsedBSReport[]> {
     const settled = await Promise.allSettled(
-      tenants.map((t) => this.fetchAndParseOne(xero, t, args)),
+      tenants.map((t) => this.fetchAndParseOne(clientId, xero, t, args)),
     );
     const reports: ParsedBSReport[] = [];
     settled.forEach((res, i) => {
@@ -105,22 +109,40 @@ export class XeroBSReportService {
   }
 
   private async fetchAndParseOne(
+    clientId: string,
     xero: XeroClient,
     tenant: SelectedTenant,
     args: XeroBSApiArgs,
   ): Promise<ParsedBSReport | null> {
+    const cacheKey = [
+      args.date,
+      `p${args.periods}`,
+      args.timeframe,
+      args.trackingOptionID1 ?? '-',
+      args.trackingOptionID2 ?? '-',
+      args.standardLayout ? 'std' : '-',
+      args.paymentsOnly ? 'cash' : 'accrual',
+    ].join('|');
     try {
-      const resp = await xero.accountingApi.getReportBalanceSheet(
-        tenant.tenantId,
-        args.date,
-        args.periods || undefined,
-        args.periods ? (args.timeframe as any) : undefined,
-        args.trackingOptionID1,
-        args.trackingOptionID2,
-        args.standardLayout,
-        args.paymentsOnly,
-      );
-      const report = (resp as any)?.body?.reports?.[0] ?? (resp as any)?.body?.Reports?.[0];
+      const { payload } = await this.snapshot.fetchReport({
+        clientId,
+        tenantId: tenant.tenantId,
+        resource: 'Reports/BalanceSheet',
+        cacheKey,
+        force: !!args.force,
+        fetcher: () =>
+          xero.accountingApi.getReportBalanceSheet(
+            tenant.tenantId,
+            args.date,
+            args.periods || undefined,
+            args.periods ? (args.timeframe as any) : undefined,
+            args.trackingOptionID1,
+            args.trackingOptionID2,
+            args.standardLayout,
+            args.paymentsOnly,
+          ),
+      });
+      const report = (payload as any)?.body?.reports?.[0] ?? (payload as any)?.body?.Reports?.[0];
       if (!report) return null;
       return this.parseReport(tenant, report);
     } catch (err) {
@@ -612,14 +634,19 @@ export class XeroBSReportService {
     if (!conn) throw new BadRequestException('Xero is not connected');
 
     const access = await this.tokens.ensureXeroAccessToken(conn);
+    const latest =
+      (await this.repo.findConnectionByClientProvider(
+        clientId,
+        IntegrationProvider.XERO,
+      )) ?? conn;
     const encryptionKey = this.config
       .get<string>('integrations.encryptionKey')!
       .trim();
-    const refreshPlain = conn.refreshTokenEnc
-      ? decryptIntegrationSecret(conn.refreshTokenEnc, encryptionKey)
+    const refreshPlain = latest.refreshTokenEnc
+      ? decryptIntegrationSecret(latest.refreshTokenEnc, encryptionKey)
       : undefined;
-    const expiresIn = conn.tokenExpiresAt
-      ? Math.max(0, Math.floor((conn.tokenExpiresAt.getTime() - Date.now()) / 1000))
+    const expiresIn = latest.tokenExpiresAt
+      ? Math.max(0, Math.floor((latest.tokenExpiresAt.getTime() - Date.now()) / 1000))
       : 1800;
 
     const xero = await this.xeroOAuth.buildClient(access, refreshPlain, expiresIn);
@@ -633,8 +660,8 @@ export class XeroBSReportService {
           }))
         : [
             {
-              tenantId: conn.externalOrgId!,
-              tenantName: conn.externalOrgName ?? 'Unknown',
+              tenantId: latest.externalOrgId!,
+              tenantName: latest.externalOrgName ?? 'Unknown',
             },
           ];
 
@@ -672,6 +699,7 @@ export interface XeroBSReportOptions {
   trackingOptionID2?: string;
   standardLayout?: boolean;
   paymentsOnly?: boolean;
+  force?: boolean;
 }
 
 interface XeroBSApiArgs {
@@ -682,6 +710,7 @@ interface XeroBSApiArgs {
   trackingOptionID2?: string;
   standardLayout?: boolean;
   paymentsOnly?: boolean;
+  force?: boolean;
 }
 
 type GroupKind = 'ASSETS' | 'LIABILITIES' | 'EQUITY' | 'OTHER';

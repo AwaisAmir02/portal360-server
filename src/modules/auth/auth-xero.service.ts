@@ -5,7 +5,6 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { XeroIntegrationService } from '../integrations/xero/xero-integration.service';
 import { accountExistsMessage } from './auth-signup-provider';
 import { AuthService } from './auth.service';
 import { AuthXeroOAuthService } from './auth-xero-oauth.service';
@@ -30,7 +29,6 @@ export class AuthXeroService {
     private readonly auth: AuthService,
     private readonly xeroOAuth: AuthXeroOAuthService,
     private readonly oauthState: AuthXeroOAuthStateService,
-    private readonly xeroIntegration: XeroIntegrationService,
   ) {}
 
   isXeroAuthEnabled(): boolean {
@@ -130,13 +128,8 @@ export class AuthXeroService {
       throw new BadRequestException('Xero sign-in could not be completed');
     }
 
-    await this.tryConnectXeroMarketplace({
-      clientId: loginResult.clientId,
-      userId: loginResult.userId,
-      accessToken: tokenData.access_token,
-      refreshToken: tokenData.refresh_token,
-      expiresIn: tokenData.expires_in,
-    });
+    // Accounting connection uses a separate Marketplace OAuth flow (full scopes).
+    // Sign in / Sign up only requests identity scopes (openid, profile, offline_access).
 
     const ticket = await this.oauthState.createSessionTicket({
       accessToken: loginResult.accessToken,
@@ -198,38 +191,4 @@ export class AuthXeroService {
     return v;
   }
 
-  private async tryConnectXeroMarketplace(opts: {
-    clientId: string | null;
-    userId: string;
-    accessToken: string;
-    refreshToken?: string;
-    expiresIn?: number;
-  }): Promise<void> {
-    if (!opts.clientId?.trim()) {
-      this.logger.warn({
-        msg: 'xero_auth_marketplace_connect_skipped',
-        reason: 'no_client_id',
-        userId: opts.userId,
-      });
-      return;
-    }
-    try {
-      await this.xeroIntegration.connectFromOAuthTokens({
-        clientId: opts.clientId,
-        userId: opts.userId,
-        accessToken: opts.accessToken,
-        refreshToken: opts.refreshToken,
-        expiresIn: opts.expiresIn,
-        connectNote: 'Connected via Sign in with Xero',
-      });
-    } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : String(err);
-      this.logger.warn({
-        msg: 'xero_auth_marketplace_connect_failed',
-        clientId: opts.clientId,
-        userId: opts.userId,
-        message,
-      });
-    }
-  }
 }

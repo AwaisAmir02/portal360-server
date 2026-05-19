@@ -114,17 +114,7 @@ export class EmailCenterController {
       emailAccountSettings: this.buildOAuthEmailSettings(query),
     });
     const url = this.gmailOAuth.buildAuthorizeUrl(state);
-    const oauthRedirectUri =
-      this.config.get<string>('integrations.gmail.redirectUri')?.trim() || '';
-    const oauthClientId =
-      this.config.get<string>('integrations.gmail.clientId')?.trim() || '';
-    return {
-      url,
-      oauthRedirectUri,
-      oauthClientId,
-      browserRedirectBase:
-        this.config.get<string>('oauthBrowserRedirectBase')?.trim() || '',
-    };
+    return { url };
   }
 
   @Roles(UserRole.USER, UserRole.CLIENT)

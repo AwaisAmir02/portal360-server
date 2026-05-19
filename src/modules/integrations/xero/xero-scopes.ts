@@ -85,6 +85,75 @@ export function resolveXeroScopesArray(): string[] {
     .filter(Boolean);
 }
 
+/** Human-readable labels for OAuth consent UI (Xero Marketplace certification). */
+export const XERO_SCOPE_LABELS: Record<string, { label: string; purpose: string }> = {
+  openid: { label: 'Sign in', purpose: 'Verify your Xero identity when connecting' },
+  email: { label: 'Email', purpose: 'Read your Xero account email address' },
+  profile: { label: 'Profile', purpose: 'Read your name from your Xero profile' },
+  offline_access: {
+    label: 'Stay connected',
+    purpose: 'Maintain a secure connection so data can sync without signing in again',
+  },
+  'accounting.contacts.read': {
+    label: 'Read contacts',
+    purpose: 'Import customers and suppliers from Xero into Portal 360',
+  },
+  'accounting.contacts': {
+    label: 'Manage contacts',
+    purpose: 'Create or update contacts in Xero when you push from Portal 360',
+  },
+  'accounting.transactions.read': {
+    label: 'Read transactions',
+    purpose: 'Import invoices, payments, and bank activity from Xero',
+  },
+  'accounting.transactions': {
+    label: 'Manage transactions',
+    purpose: 'Create invoices and record payments in Xero from Portal 360',
+  },
+  'accounting.settings.read': {
+    label: 'Read settings',
+    purpose: 'Import chart of accounts, tax rates, and organisation details',
+  },
+  'accounting.reports.read': {
+    label: 'Read reports',
+    purpose: 'Import financial reports for dashboards',
+  },
+  'accounting.journals.read': {
+    label: 'Read journals',
+    purpose: 'Import journal entries for reconciliation',
+  },
+  'practicemanager.job.read': {
+    label: 'Read jobs (Practice Manager)',
+    purpose: 'Import practice jobs when Practice Manager is enabled',
+  },
+  'practicemanager.client.read': {
+    label: 'Read clients (Practice Manager)',
+    purpose: 'Import practice clients when Practice Manager is enabled',
+  },
+  'practicemanager.staff.read': {
+    label: 'Read staff (Practice Manager)',
+    purpose: 'Import staff when Practice Manager is enabled',
+  },
+  'practicemanager.time.read': {
+    label: 'Read time (Practice Manager)',
+    purpose: 'Import time entries when Practice Manager is enabled',
+  },
+};
+
+export function getXeroScopeDescriptions(): Array<{
+  scope: string;
+  label: string;
+  purpose: string;
+}> {
+  return resolveXeroScopesArray().map((scope) => ({
+    scope,
+    label: XERO_SCOPE_LABELS[scope]?.label ?? scope,
+    purpose:
+      XERO_SCOPE_LABELS[scope]?.purpose ??
+      'Access data in Xero required for Portal 360 accounting features',
+  }));
+}
+
 export const XERO_RESOURCES_CONFIG: Array<{
   resource: string;
   scopes: string[];

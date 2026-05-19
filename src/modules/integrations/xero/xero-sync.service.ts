@@ -8,6 +8,15 @@ import { XeroRepository } from './xero.repository';
 import { XeroCompanyRepository } from './xero-company.repository';
 import { XeroLoggerService } from './xero-logger.service';
 import { XeroOAuthService } from './xero-oauth.service';
+import { IntegrationsRepository } from '../integrations.repository';
+import {
+  parseOrganisationBaseCurrency,
+  shouldSyncAccountRecord,
+  shouldSyncContactRecord,
+  shouldSyncEmployeeRecord,
+  shouldSyncItemRecord,
+  xeroBaseCurrencyMetadataPatch,
+} from './xero-data-integrity.util';
 
 export type SyncFrequency = 'MIN_30' | 'DAILY' | 'WEEKLY' | 'MONTHLY' | 'YEARLY';
 
@@ -113,6 +122,7 @@ export class XeroSyncService {
     private readonly xpmSync: XeroPracticeManagerSyncService,
     private readonly xeroLogger: XeroLoggerService,
     private readonly xeroOAuth: XeroOAuthService,
+    private readonly integrationsRepo: IntegrationsRepository,
   ) {}
 
   async syncFull(clientId: string) {
@@ -127,16 +137,14 @@ export class XeroSyncService {
     const encryptionKey = this.config.get<string>('integrations.encryptionKey')?.trim();
     if (!encryptionKey) throw new Error('INTEGRATION_ENCRYPTION_KEY is not set');
 
-    // ensureXeroAccessToken() refreshes if within the 5-min skew window and
-    // writes the new tokens back to the DB. The returned string IS the fresh token —
-    // no second DB read needed.
     const freshAccess = await this.tokens.ensureXeroAccessToken(conn);
+    const latest = (await this.xeroRepo.findConnection(clientId)) ?? conn;
 
-    const refreshPlain = conn.refreshTokenEnc
-      ? decryptIntegrationSecret(conn.refreshTokenEnc, encryptionKey)
+    const refreshPlain = latest.refreshTokenEnc
+      ? decryptIntegrationSecret(latest.refreshTokenEnc, encryptionKey)
       : undefined;
-    const expiresIn = conn.tokenExpiresAt
-      ? Math.max(0, Math.floor((conn.tokenExpiresAt.getTime() - Date.now()) / 1000))
+    const expiresIn = latest.tokenExpiresAt
+      ? Math.max(0, Math.floor((latest.tokenExpiresAt.getTime() - Date.now()) / 1000))
       : 1800;
 
     // buildClient() is properly async — initialize() is awaited before the
@@ -147,7 +155,12 @@ export class XeroSyncService {
     const tenantsToSync =
       companies.length > 0
         ? companies
-        : [{ tenantId: conn.externalOrgId, tenantName: conn.externalOrgName }];
+        : [
+            {
+              tenantId: (latest.externalOrgId ?? conn.externalOrgId)!,
+              tenantName: latest.externalOrgName,
+            },
+          ];
 
     let totalUpserts = 0;
     const resourceTypes: string[] = [];
@@ -209,11 +222,12 @@ export class XeroSyncService {
     if (!encryptionKey) throw new Error('INTEGRATION_ENCRYPTION_KEY is not set');
 
     const freshAccess = await this.tokens.ensureXeroAccessToken(conn);
-    const refreshPlain = conn.refreshTokenEnc
-      ? decryptIntegrationSecret(conn.refreshTokenEnc, encryptionKey)
+    const latest = (await this.xeroRepo.findConnection(clientId)) ?? conn;
+    const refreshPlain = latest.refreshTokenEnc
+      ? decryptIntegrationSecret(latest.refreshTokenEnc, encryptionKey)
       : undefined;
-    const expiresIn = conn.tokenExpiresAt
-      ? Math.max(0, Math.floor((conn.tokenExpiresAt.getTime() - Date.now()) / 1000))
+    const expiresIn = latest.tokenExpiresAt
+      ? Math.max(0, Math.floor((latest.tokenExpiresAt.getTime() - Date.now()) / 1000))
       : 1800;
 
     const xeroClient = await this.xeroOAuth.buildClient(freshAccess, refreshPlain, expiresIn);
@@ -222,7 +236,12 @@ export class XeroSyncService {
     const tenantsToSync =
       companies.length > 0
         ? companies
-        : [{ tenantId: conn.externalOrgId!, tenantName: conn.externalOrgName }];
+        : [
+            {
+              tenantId: (latest.externalOrgId ?? conn.externalOrgId)!,
+              tenantName: latest.externalOrgName,
+            },
+          ];
 
     const resources = RESOURCE_BY_FREQUENCY[frequency] ?? [];
 
@@ -335,7 +354,12 @@ export class XeroSyncService {
       if (!Array.isArray(items) || items.length === 0) {
         return { upserts: 0, pagesFetched: 0, retryCount: retries };
       }
-      const upserts = await this.xeroRepo.upsertSyncedResourcePage(clientId, resource, items);
+      const filtered = this.filterSyncItems(resource, items);
+      if (filtered.length === 0) {
+        return { upserts: 0, pagesFetched: 0, retryCount: retries };
+      }
+      const upserts = await this.xeroRepo.upsertSyncedResourcePage(clientId, resource, filtered);
+      await this.persistOrganisationBaseCurrency(clientId, resource, filtered);
       return { upserts, pagesFetched: 1, retryCount: retries };
     } catch {
       return { upserts: 0, pagesFetched: 0, retryCount: 0 };
@@ -365,7 +389,15 @@ export class XeroSyncService {
       const body = (data as any)?.body ?? {};
       const items = (body[bodyKey] as Record<string, unknown>[]) ?? [];
       if (!Array.isArray(items) || items.length === 0) break;
-      const n = await this.xeroRepo.upsertSyncedResourcePage(clientId, resource, items);
+      const filtered = this.filterSyncItems(resource, items);
+      if (filtered.length === 0) {
+        if (items.length < 100) break;
+        page += 1;
+        await this.sleep(200);
+        continue;
+      }
+      const n = await this.xeroRepo.upsertSyncedResourcePage(clientId, resource, filtered);
+      await this.persistOrganisationBaseCurrency(clientId, resource, filtered);
       upserts += n;
       pagesFetched += 1;
       if (items.length < 100) break;
@@ -449,6 +481,49 @@ export class XeroSyncService {
   }
 
   // ─── Private: retry + helpers ─────────────────────────────────────────────────
+
+  /** Exclude archived contacts and inactive accounts from the local cache (Xero cert data integrity). */
+  private filterSyncItems(
+    resource: string,
+    items: Record<string, unknown>[],
+  ): Record<string, unknown>[] {
+    if (resource === 'Contacts') {
+      return items.filter(shouldSyncContactRecord);
+    }
+    if (resource === 'Accounts') {
+      return items.filter(shouldSyncAccountRecord);
+    }
+    if (resource === 'Items') {
+      return items.filter(shouldSyncItemRecord);
+    }
+    if (resource === 'Employees') {
+      return items.filter(shouldSyncEmployeeRecord);
+    }
+    return items;
+  }
+
+  private async persistOrganisationBaseCurrency(
+    clientId: string,
+    resource: string,
+    items: Record<string, unknown>[],
+  ): Promise<void> {
+    if (resource !== 'Organisation' || items.length === 0) return;
+    const code = parseOrganisationBaseCurrency(items[0]);
+    if (!code) return;
+    try {
+      await this.integrationsRepo.patchConnectionMetadata(
+        clientId,
+        'XERO',
+        xeroBaseCurrencyMetadataPatch(code),
+      );
+    } catch (err) {
+      this.logger.warn({
+        msg: 'xero_base_currency_patch_failed',
+        clientId,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
 
   private sleep(ms: number) {
     return new Promise((resolve) => setTimeout(resolve, ms));

@@ -42,11 +42,15 @@ lerna-debug.log*
 .env.test.local
 .env.production.local
 .env.local
+.env.migrate
 
 # Azure App Service export (secrets — do not commit)
 azure-app-service-env.production.json
 azure-app-service-env.generated.json
 azure-app-service-env.local.json
+azure-app-service-redis-settings.json
+azure-app-service-env.user-dup.json
+azure-app-service-env.clean.json
 
 # temp directory
 .temp

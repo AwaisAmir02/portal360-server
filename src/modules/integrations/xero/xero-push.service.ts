@@ -7,6 +7,12 @@ import { XeroRepository } from './xero.repository';
 import { XeroOAuthService } from './xero-oauth.service';
 import { XeroLoggerService } from './xero-logger.service';
 import { XeroCompanyRepository } from './xero-company.repository';
+import { parseXeroAccountingSettings } from './xero-accounting-settings.util';
+import { accountIdFromSyncedPayload } from './xero-account-resolve.util';
+import {
+  parseOrganisationBaseCurrency,
+  parseXeroBaseCurrency,
+} from './xero-data-integrity.util';
 
 export interface XeroContactPayload {
   portalId: string;
@@ -202,20 +208,32 @@ export class XeroPushService {
     );
 
     try {
+      const settings = parseXeroAccountingSettings(conn.metadata);
+      const defaultAccount =
+        payload.type === 'ACCPAY'
+          ? settings.expenseAccountCode
+          : settings.revenueAccountCode;
+      const defaultTax =
+        payload.type === 'ACCPAY'
+          ? settings.defaultPurchaseTaxType
+          : settings.defaultSalesTaxType;
+
       const invoiceBody: Record<string, unknown> = {
         type: payload.type,
         contact: { contactID: payload.contactXeroId },
         date: payload.date,
         dueDate: payload.dueDate,
         reference: payload.reference,
-        currencyCode: payload.currencyCode ?? 'AUD',
+        currencyCode:
+          payload.currencyCode ??
+          (await this.resolveBaseCurrencyCode(clientId, conn.metadata)),
         status: payload.status ?? 'DRAFT',
         lineItems: payload.lineItems.map((li) => ({
           description: li.description,
           quantity: li.quantity,
           unitAmount: li.unitAmount,
-          accountCode: li.accountCode,
-          taxType: li.taxType,
+          accountCode: li.accountCode ?? defaultAccount,
+          taxType: li.taxType ?? defaultTax,
           itemCode: li.itemCode,
         })),
       };
@@ -286,7 +304,7 @@ export class XeroPushService {
     payload: {
       portalId: string;
       invoiceXeroId: string;
-      accountXeroId: string;
+      accountXeroId?: string;
       amount: number;
       date: string;
       reference?: string;
@@ -298,6 +316,21 @@ export class XeroPushService {
     const tenantId = await this.getPrimaryTenantId(clientId);
     if (!tenantId) return null;
 
+    const settings = parseXeroAccountingSettings(conn.metadata);
+    let accountXeroId = payload.accountXeroId?.trim();
+    if (!accountXeroId && settings.paymentAccountCode) {
+      accountXeroId =
+        (await this.resolveAccountIdByCode(clientId, settings.paymentAccountCode)) ?? undefined;
+    }
+    if (!accountXeroId) {
+      this.logger.warn({
+        msg: 'xero_push_payment_missing_account',
+        clientId,
+        hint: 'Set default bank account in Xero Settings or pass accountXeroId',
+      });
+      return null;
+    }
+
     const access = await this.tokens.ensureXeroAccessToken(conn);
     const xero = await this.xeroOAuth.buildClient(access);
     const start = Date.now();
@@ -305,7 +338,7 @@ export class XeroPushService {
     try {
       const paymentBody = {
         invoice: { invoiceID: payload.invoiceXeroId },
-        account: { accountID: payload.accountXeroId },
+        account: { accountID: accountXeroId },
         amount: payload.amount,
         date: payload.date,
         reference: payload.reference,
@@ -384,6 +417,34 @@ export class XeroPushService {
   }
 
   // ─── Private Helpers ──────────────────────────────────────────────────────────
+
+  private async resolveBaseCurrencyCode(
+    clientId: string,
+    metadata: unknown,
+  ): Promise<string> {
+    const fromMeta = parseXeroBaseCurrency(metadata);
+    if (fromMeta) return fromMeta;
+    const orgRows = await this.xeroRepo.findSyncedRecordsAll(clientId, 'Organisation');
+    for (const row of orgRows) {
+      const p = row.payload as Record<string, unknown>;
+      const code = parseOrganisationBaseCurrency(p);
+      if (code) return code;
+    }
+    return 'AUD';
+  }
+
+  private async resolveAccountIdByCode(
+    clientId: string,
+    code: string,
+  ): Promise<string | null> {
+    const rows = await this.xeroRepo.findSyncedRecordsAll(clientId, 'Accounts');
+    for (const row of rows) {
+      const p = row.payload as Record<string, unknown>;
+      const id = accountIdFromSyncedPayload(p, code);
+      if (id) return id;
+    }
+    return null;
+  }
 
   private async getPrimaryTenantId(clientId: string): Promise<string | null> {
     // findAllForClient orders by isPrimary desc — first result is the primary tenant

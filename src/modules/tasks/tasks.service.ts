@@ -68,13 +68,26 @@ const subtasksInclude = {
   },
 } satisfies Prisma.TaskInclude;
 
+const customStatusSelect = {
+  select: { id: true, name: true, color: true, awaitingClientApproval: true, awaitingInternalApproval: true },
+} as const;
+
+/** List/kanban payload — no comments, attachments, time entries, or checklist. */
+const taskListInclude = {
+  worksheet: { select: { id: true, name: true } },
+  customStatus: customStatusSelect,
+  ...taskWithAssigneesInclude,
+} satisfies Prisma.TaskInclude;
+
 const taskReturnInclude = {
+  customStatus: customStatusSelect,
   ...taskWithAssigneesInclude,
   ...subtasksInclude,
 } satisfies Prisma.TaskInclude;
 
 const taskDetailInclude = {
   worksheet: true,
+  customStatus: customStatusSelect,
   assignees: taskWithAssigneesInclude.assignees,
   comments: {
     orderBy: { createdAt: 'desc' as const },
@@ -915,19 +928,94 @@ export class TasksService {
       });
     }
 
-    return this.prisma.task.findMany({
-      where: { AND: andParts },
-      include: {
-        worksheet: { select: { id: true, name: true } },
-        comments: true,
-        attachments: true,
-        checklistItems: true,
-        timeEntries: true,
-        ...taskWithAssigneesInclude,
-        ...(query?.includeSubtasks ? subtasksInclude : {}),
-      },
-      orderBy: { createdAt: 'desc' },
-    });
+    const where = { AND: andParts };
+    const page = query?.page ?? 1;
+    const pageSize = query?.pageSize ?? 200;
+    const skip = (page - 1) * pageSize;
+
+    const listInclude = query?.includeSubtasks
+      ? { ...taskListInclude, ...subtasksInclude }
+      : taskListInclude;
+
+    const [items, total] = await Promise.all([
+      this.prisma.task.findMany({
+        where,
+        include: listInclude,
+        orderBy: { createdAt: 'desc' },
+        skip,
+        take: pageSize,
+      }),
+      this.prisma.task.count({ where }),
+    ]);
+
+    return {
+      items,
+      total,
+      page,
+      pageSize,
+      hasMore: skip + items.length < total,
+    };
+  }
+
+  async getSummary(actor: AuthenticatedUser) {
+    const clientId = this.requireClient(actor);
+    const andParts: Prisma.TaskWhereInput[] = [{ clientId, isDeleted: false }];
+
+    if (actor.role === UserRole.CLIENT) {
+      andParts.push({
+        OR: [
+          { assignedTo: actor.userId },
+          { assignees: { some: { userId: actor.userId } } },
+        ],
+      });
+    }
+
+    const where = { AND: andParts };
+
+    const [byStatus, byPriority, openByWorksheet] = await Promise.all([
+      this.prisma.task.groupBy({
+        by: ['status'],
+        where,
+        _count: { _all: true },
+      }),
+      this.prisma.task.groupBy({
+        by: ['priority'],
+        where,
+        _count: { _all: true },
+      }),
+      this.prisma.task.groupBy({
+        by: ['worksheetId'],
+        where: {
+          ...where,
+          status: { not: TaskStatus.COMPLETED },
+        },
+        _count: { _all: true },
+      }),
+    ]);
+
+    const statusCounts: Record<string, number> = {};
+    let total = 0;
+    for (const g of byStatus) {
+      statusCounts[g.status] = g._count._all;
+      total += g._count._all;
+    }
+
+    const priorityCounts: Record<string, number> = {};
+    for (const g of byPriority) {
+      priorityCounts[g.priority] = g._count._all;
+    }
+
+    const openTasksByWorksheetId: Record<string, number> = {};
+    for (const g of openByWorksheet) {
+      openTasksByWorksheetId[g.worksheetId] = g._count._all;
+    }
+
+    return {
+      total,
+      byStatus: statusCounts,
+      byPriority: priorityCounts,
+      openTasksByWorksheetId,
+    };
   }
 
   async findOne(actor: AuthenticatedUser, id: string) {
@@ -1183,6 +1271,67 @@ export class TasksService {
     );
     this.statsPulse(task.clientId);
     return comment;
+  }
+
+  async updateComment(
+    actor: AuthenticatedUser,
+    taskId: string,
+    commentId: string,
+    dto: AddCommentDto,
+  ) {
+    const task = await this.getTaskForActor(actor, taskId);
+    const comment = await this.prisma.comment.findFirst({
+      where: { id: commentId, taskId: task.id },
+      select: { id: true, userId: true, content: true },
+    });
+    if (!comment) throw new NotFoundException('Comment not found');
+
+    const canManage =
+      actor.userId === comment.userId ||
+      actor.role === UserRole.USER ||
+      actor.role === UserRole.ADMIN;
+    if (!canManage) throw new ForbiddenException('You can only edit your own comments');
+
+    const content = dto.content.trim();
+    const updated = await this.prisma.comment.update({
+      where: { id: comment.id },
+      data: { content },
+    });
+    await this.createLog({
+      taskId: task.id,
+      action: 'comment_edit',
+      performedBy: actor.userId,
+      notes: content,
+      changes: { commentId: comment.id },
+    });
+    this.statsPulse(task.clientId);
+    return updated;
+  }
+
+  async deleteComment(actor: AuthenticatedUser, taskId: string, commentId: string) {
+    const task = await this.getTaskForActor(actor, taskId);
+    const comment = await this.prisma.comment.findFirst({
+      where: { id: commentId, taskId: task.id },
+      select: { id: true, userId: true, content: true },
+    });
+    if (!comment) throw new NotFoundException('Comment not found');
+
+    const canManage =
+      actor.userId === comment.userId ||
+      actor.role === UserRole.USER ||
+      actor.role === UserRole.ADMIN;
+    if (!canManage) throw new ForbiddenException('You can only delete your own comments');
+
+    const deleted = await this.prisma.comment.delete({ where: { id: comment.id } });
+    await this.createLog({
+      taskId: task.id,
+      action: 'comment_delete',
+      performedBy: actor.userId,
+      notes: comment.content,
+      changes: { commentId: comment.id },
+    });
+    this.statsPulse(task.clientId);
+    return deleted;
   }
 
   async addAttachment(

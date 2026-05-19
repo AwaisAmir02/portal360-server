@@ -115,6 +115,7 @@ export class GmailIntegrationService {
           displayName: emailAddr,
           accessTokenEnc: accessEnc,
           refreshTokenEnc: refreshEnc,
+          tokenExpiresAt: expiresAt,
           ...emailAccountSettingsCreateData(payload.emailAccountSettings ?? {}),
           isDefault: isFirst,
           status: EmailAccountStatus.ACTIVE,
@@ -122,6 +123,7 @@ export class GmailIntegrationService {
         update: {
           accessTokenEnc: accessEnc,
           refreshTokenEnc: refreshEnc ?? undefined,
+          tokenExpiresAt: expiresAt,
           ...emailAccountSettingsCreateData(payload.emailAccountSettings ?? {}),
           status: EmailAccountStatus.ACTIVE,
           lastSyncError: null,

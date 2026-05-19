@@ -876,6 +876,8 @@ export class CrmV2Service {
     await assertNotClientPortal(actor, this.prisma);
     const clientId = this.requireClient(actor);
 
+    console.log("Xero Contact Data", dto.syncedRecordId.trim(), clientId);
+
     const row = await this.prisma.syncedExternalRecord.findFirst({
       where: {
         id: dto.syncedRecordId.trim(),
