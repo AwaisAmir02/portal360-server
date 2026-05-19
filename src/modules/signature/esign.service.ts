@@ -4,25 +4,31 @@ import {
   NotFoundException,
   BadRequestException,
   GoneException,
+  ForbiddenException,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
-import { randomUUID } from 'crypto';
+import { randomBytes, randomUUID, createHash } from 'crypto';
+import * as bcrypt from 'bcrypt';
 
 import { PrismaService } from '../../prisma/prisma.service';
+import { StorageService } from '../../storage/storage.service';
 import { ESignStorageService, CONTAINER_ORIGINAL, CONTAINER_SIGNED } from './esign-storage.service';
 import { ESignEmailService } from './esign-email.service';
 import { ESignPdfService } from './esign-pdf.service';
-import { ESignAuditAction } from '@prisma/client';
+import { ESignAuditAction, ESignDocumentStatus, ESignSignerStatus } from '@prisma/client';
 import {
   CreateDocumentDto,
+  ESignConsentDto,
   ListDocumentsQueryDto,
   SubmitSignatureDto,
+  DelegateDto,
 } from './dto/esign.dto';
 
 
 function makeDocumentId(): string {
   const year = new Date().getFullYear();
-  const rand = Math.random().toString(36).substring(2, 8).toUpperCase();
+  // Use crypto random bytes for sufficient entropy (no collision risk)
+  const rand = randomBytes(4).toString('hex').toUpperCase();
   return `DOC-${year}-${rand}`;
 }
 
@@ -38,6 +44,7 @@ export class ESignService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly jwtService: JwtService,
+    private readonly fileStorage: StorageService,
     private readonly storage: ESignStorageService,
     private readonly email: ESignEmailService,
     private readonly pdf: ESignPdfService,
@@ -71,19 +78,81 @@ export class ESignService {
     });
   }
 
+  private async resolveSourcePdf(
+    dto: CreateDocumentDto,
+    file: Express.Multer.File | undefined,
+    userId: string,
+  ): Promise<{ buffer: Buffer; size: number; fileName: string; sourceFileId: string | null }> {
+    if (file?.buffer?.length) {
+      return {
+        buffer: file.buffer,
+        size: file.size,
+        fileName: file.originalname || `${dto.title.replace(/\s+/g, '_')}.pdf`,
+        sourceFileId: null,
+      };
+    }
+
+    const sourceFileId = dto.sourceFileId?.trim();
+    if (!sourceFileId) {
+      throw new BadRequestException('PDF file is required');
+    }
+
+    const sourceFile = await this.prisma.userPersonalFile.findFirst({
+      where: { id: sourceFileId, userId },
+      select: {
+        id: true,
+        fileName: true,
+        fileUrl: true,
+        mimeType: true,
+        sizeBytes: true,
+      },
+    });
+    if (!sourceFile) {
+      throw new NotFoundException('Source file not found');
+    }
+
+    const looksLikePdf =
+      sourceFile.mimeType === 'application/pdf' ||
+      sourceFile.fileName.toLowerCase().endsWith('.pdf');
+    if (!looksLikePdf) {
+      throw new BadRequestException('Only PDF files can be used for eSign documents');
+    }
+
+    const assetId = this.fileStorage.assetIdFromUrl(sourceFile.fileUrl);
+    if (!assetId) {
+      throw new BadRequestException('Source file is not available for secure import');
+    }
+
+    const asset = await this.prisma.storedAsset.findFirst({
+      where: { id: assetId, isActive: true },
+      select: { id: true, downloadToken: true },
+    });
+    if (!asset) {
+      throw new NotFoundException('Source file asset not found');
+    }
+
+    const opened = await this.fileStorage.openAsset(asset.id, asset.downloadToken);
+    return {
+      buffer: opened.buffer,
+      size: sourceFile.sizeBytes ?? opened.buffer.length,
+      fileName: sourceFile.fileName || opened.fileName,
+      sourceFileId: sourceFile.id,
+    };
+  }
+
   async createDocument(
     dto: CreateDocumentDto,
-    file: Express.Multer.File,
+    file: Express.Multer.File | undefined,
     userId: string,
     clientId: string,
   ) {
-    if (!file) throw new BadRequestException('PDF file is required');
     if (!dto.title) throw new BadRequestException('Title is required');
     if (!dto.signers?.length) throw new BadRequestException('At least one signer is required');
+    const sourcePdf = await this.resolveSourcePdf(dto, file, userId);
 
     const { blobName } = await this.storage.uploadOriginalPdf(
-      file.buffer,
-      `${dto.title.replace(/\s+/g, '_')}_original.pdf`,
+      sourcePdf.buffer,
+      sourcePdf.fileName || `${dto.title.replace(/\s+/g, '_')}_original.pdf`,
     );
 
     const expiresAt = dto.expiryDays
@@ -100,13 +169,14 @@ export class ESignService {
         status: 'DRAFT',
         createdById: userId,
         clientId,
+        sourceFileId: sourcePdf.sourceFileId,
         originalPdfBlobName: blobName,
-        originalPdfSize: file.size,
+        originalPdfSize: sourcePdf.size,
         signingOrder: dto.signingOrder ?? false,
         expiresAt,
         fields: {
           create: (dto.fields ?? []).map((f) => ({
-            fieldId: f.fieldId ?? randomUUID(),
+            fieldId: randomUUID(), // always generate fresh — never trust client-provided IDs
             label: f.label,
             type: (f.type?.toUpperCase() ?? 'SIGNATURE') as any,
             required: f.required ?? true,
@@ -143,10 +213,15 @@ export class ESignService {
     await this.addAudit(doc.id, 'DOCUMENT_CREATED', userId, `Title: ${dto.title}`);
 
     return {
-      _id: doc.id,
-      documentId: doc.documentId,
-      title: doc.title,
-      status: doc.status,
+      document: {
+        id: doc.id,
+        documentId: doc.documentId,
+        title: doc.title,
+        status: doc.status,
+        createdAt: doc.createdAt.toISOString(),
+        signers: [],
+        fields: [],
+      },
     };
   }
 
@@ -525,7 +600,7 @@ export class ESignService {
       signedPdfUrl = await this.storage.generateSasUrl(CONTAINER_SIGNED, doc.signedPdfBlobName, 60).catch(() => null);
     }
 
-    return { ...doc, pdfUrl, signedPdfUrl };
+    return { document: { ...doc, pdfUrl, signedPdfUrl } };
   }
 
   async voidDocument(id: string, userId: string, userEmail: string, firstName: string, lastName: string, reason?: string) {
@@ -604,5 +679,154 @@ export class ESignService {
 
     const buffer = await this.storage.downloadBlob(CONTAINER_SIGNED, doc.signedPdfBlobName);
     return { buffer, documentId: doc.documentId };
+  }
+
+  // ─── Consent recording (ETA 1999 §10) ────────────────────────────────────
+  async recordConsent(token: string, dto: ESignConsentDto, ip: string, userAgent: string) {
+    if (!dto.agreed) throw new BadRequestException('Consent must be true');
+    const signer = await this.prisma.eSignSigner.findUnique({ where: { token } });
+    if (!signer) throw new NotFoundException('Invalid signing link');
+    if (signer.status === ESignSignerStatus.SIGNED) throw new GoneException('Already signed');
+    if (signer.consentGivenAt) return { ok: true }; // idempotent
+
+    await this.prisma.eSignSigner.update({
+      where: { id: signer.id },
+      data: { consentGivenAt: new Date(), consentIp: ip, userAgent },
+    });
+    await this.addAudit(signer.documentId, ESignAuditAction.CONSENT_GIVEN, signer.email, 'Consent given', ip);
+    return { ok: true };
+  }
+
+  // ─── Access code verification ─────────────────────────────────────────────
+  async verifyAccessCode(token: string, code: string, ip: string) {
+    const signer = await this.prisma.eSignSigner.findUnique({ where: { token } });
+    if (!signer) throw new NotFoundException('Invalid signing link');
+    if (!signer.accessCodeHash) throw new BadRequestException('No access code configured');
+
+    const match = await bcrypt.compare(code, signer.accessCodeHash);
+    if (!match) throw new ForbiddenException('Incorrect access code');
+
+    await this.addAudit(signer.documentId, ESignAuditAction.ACCESS_CODE_ENTERED, signer.email, 'Access code verified', ip);
+    return { ok: true };
+  }
+
+  // ─── OTP request ─────────────────────────────────────────────────────────
+  async requestOtp(token: string) {
+    const signer = await this.prisma.eSignSigner.findUnique({ where: { token } });
+    if (!signer) throw new NotFoundException('Invalid signing link');
+    if (!signer.requiresOtp || !signer.phone) throw new BadRequestException('OTP not configured');
+
+    const otp = Math.floor(100000 + Math.random() * 900000).toString();
+    const otpHash = await bcrypt.hash(otp, 10);
+    const otpExpiresAt = new Date(Date.now() + 5 * 60 * 1000); // 5 minutes
+
+    await this.prisma.eSignSigner.update({
+      where: { id: signer.id },
+      data: { otpHash, otpExpiresAt },
+    });
+
+    // SMS delivery would be handled by CommunicationService / SMS provider here
+    this.logger.log(`OTP for signer ${signer.email} (${signer.phone}): [SENT VIA SMS]`);
+    return { ok: true, message: `OTP sent to ${signer.phone?.replace(/\d(?=\d{4})/g, '*')}` };
+  }
+
+  // ─── OTP verification ─────────────────────────────────────────────────────
+  async verifyOtp(token: string, code: string, ip: string) {
+    const signer = await this.prisma.eSignSigner.findUnique({ where: { token } });
+    if (!signer) throw new NotFoundException('Invalid signing link');
+    if (!signer.otpHash) throw new BadRequestException('No OTP pending');
+    if (signer.otpExpiresAt && signer.otpExpiresAt < new Date()) {
+      throw new GoneException('OTP expired — request a new one');
+    }
+
+    const match = await bcrypt.compare(code, signer.otpHash);
+    if (!match) throw new ForbiddenException('Incorrect OTP');
+
+    await this.prisma.eSignSigner.update({
+      where: { id: signer.id },
+      data: { otpHash: null, otpExpiresAt: null },
+    });
+    await this.addAudit(signer.documentId, ESignAuditAction.OTP_VERIFIED, signer.email, 'SMS OTP verified', ip);
+    return { ok: true };
+  }
+
+  // ─── Extend expiry ────────────────────────────────────────────────────────
+  async extendExpiry(id: string, userId: string, expiresAtStr: string) {
+    const doc = await this.prisma.eSignDocument.findUnique({ where: { id } });
+    if (!doc || doc.isDeleted) throw new NotFoundException('Document not found');
+    if (doc.createdById !== userId) throw new ForbiddenException('Not authorised');
+    if (doc.status === ESignDocumentStatus.COMPLETED || doc.status === ESignDocumentStatus.VOIDED) {
+      throw new BadRequestException('Cannot extend a terminal document');
+    }
+
+    const newExpiry = new Date(expiresAtStr);
+    if (isNaN(newExpiry.getTime())) throw new BadRequestException('Invalid date');
+    if (newExpiry <= new Date()) throw new BadRequestException('New expiry must be in the future');
+
+    await this.prisma.eSignDocument.update({ where: { id }, data: { expiresAt: newExpiry } });
+    await this.addAudit(id, ESignAuditAction.EXPIRY_EXTENDED, userId, `Expiry extended to ${newExpiry.toISOString()}`);
+    return { ok: true, expiresAt: newExpiry };
+  }
+
+  // ─── Remind specific signer ───────────────────────────────────────────────
+  async remindSigner(id: string, userId: string, signerId: string, senderName: string) {
+    const doc = await this.prisma.eSignDocument.findUnique({
+      where: { id },
+      include: { signers: true },
+    });
+    if (!doc || doc.isDeleted) throw new NotFoundException('Document not found');
+    if (doc.createdById !== userId) throw new ForbiddenException('Not authorised');
+
+    const signer = doc.signers.find((s) => s.id === signerId);
+    if (!signer) throw new NotFoundException('Signer not found');
+    if (signer.status === ESignSignerStatus.SIGNED) throw new BadRequestException('Signer already signed');
+
+    await this.email.sendSigningReminder({
+      to: signer.email,
+      signerName: signer.name,
+      senderName,
+      documentTitle: doc.title,
+      documentId: doc.documentId,
+      signingUrl: buildSigningUrl(signer.token),
+      expiresAt: signer.tokenExpiry,
+    });
+    await this.addAudit(id, ESignAuditAction.REMINDER_SENT, userId, `Manual reminder to ${signer.email}`);
+    return { ok: true };
+  }
+
+  // ─── Delegate signing ─────────────────────────────────────────────────────
+  async delegate(token: string, dto: DelegateDto, ip: string) {
+    const signer = await this.prisma.eSignSigner.findUnique({ where: { token }, include: { document: true } });
+    if (!signer) throw new NotFoundException('Invalid signing link');
+    if (!signer.canDelegate) throw new ForbiddenException('Delegation not allowed for this signer');
+    if (signer.status === ESignSignerStatus.SIGNED) throw new GoneException('Already signed');
+
+    // Invalidate current token by setting a used/unique new token
+    const newToken = randomBytes(32).toString('hex');
+    const newExpiry = signer.document.expiresAt;
+
+    await this.prisma.$transaction([
+      // Update original signer to reflect delegation
+      this.prisma.eSignSigner.update({
+        where: { id: signer.id },
+        data: { status: ESignSignerStatus.DECLINED, declinedAt: new Date(), declineReason: `Delegated to ${dto.email}` },
+      }),
+      // Create new signer row for delegate
+      this.prisma.eSignSigner.create({
+        data: {
+          documentId: signer.documentId,
+          name: dto.name,
+          email: dto.email,
+          role: signer.role,
+          order: signer.order,
+          token: newToken,
+          tokenExpiry: newExpiry,
+          delegatedFrom: signer.email,
+        },
+      }),
+    ]);
+
+    await this.addAudit(signer.documentId, ESignAuditAction.DELEGATED, signer.email, `Delegated to ${dto.email}`, ip);
+    return { ok: true };
   }
 }

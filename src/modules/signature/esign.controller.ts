@@ -2,6 +2,7 @@ import {
   Controller,
   Get,
   Post,
+  Patch,
   Param,
   Body,
   Query,
@@ -31,6 +32,12 @@ import {
   DeclineDocumentDto,
   VoidDocumentDto,
   ListDocumentsQueryDto,
+  ESignConsentDto,
+  AccessCodeDto,
+  OtpVerifyDto,
+  ExtendExpiryDto,
+  DelegateDto,
+  RemindSignerDto,
 } from './dto/esign.dto';
 
 import type { AuthenticatedUser } from 'src/common/interfaces/authenticated-user.interface';
@@ -79,6 +86,62 @@ export class ESignController {
   ) {
     const ip = req.ip ?? '';
     return this.esignService.declineDocument(token, dto.reason ?? '', ip);
+  }
+
+  @Post(':token/consent')
+  @Public()
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Record signer consent (ETA 1999 §10)' })
+  async recordConsent(
+    @Param('token') token: string,
+    @Body() dto: ESignConsentDto,
+    @Req() req: Request,
+  ) {
+    return this.esignService.recordConsent(token, dto, req.ip ?? '', req.headers['user-agent'] ?? '');
+  }
+
+  @Post(':token/access-code')
+  @Public()
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Verify access code' })
+  async verifyAccessCode(
+    @Param('token') token: string,
+    @Body() dto: AccessCodeDto,
+    @Req() req: Request,
+  ) {
+    return this.esignService.verifyAccessCode(token, dto.code, req.ip ?? '');
+  }
+
+  @Post(':token/otp/request')
+  @Public()
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Send SMS OTP to signer phone' })
+  async requestOtp(@Param('token') token: string) {
+    return this.esignService.requestOtp(token);
+  }
+
+  @Post(':token/otp/verify')
+  @Public()
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Verify SMS OTP code' })
+  async verifyOtp(
+    @Param('token') token: string,
+    @Body() dto: OtpVerifyDto,
+    @Req() req: Request,
+  ) {
+    return this.esignService.verifyOtp(token, dto.code, req.ip ?? '');
+  }
+
+  @Post(':token/delegate')
+  @Public()
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Delegate signing to another recipient' })
+  async delegate(
+    @Param('token') token: string,
+    @Body() dto: DelegateDto,
+    @Req() req: Request,
+  ) {
+    return this.esignService.delegate(token, dto, req.ip ?? '');
   }
 
   @Post()
@@ -156,6 +219,29 @@ export class ESignController {
   async sendReminder(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser) {
     const senderName = `${user.firstName ?? ''} ${user.lastName ?? ''}`.trim();
     return this.esignService.sendReminder(id, user.userId, senderName);
+  }
+
+  @Patch(':id/expiry')
+  @Roles(UserRole.USER, UserRole.CLIENT)
+  @ApiOperation({ summary: 'Extend document expiry date' })
+  async extendExpiry(
+    @Param('id') id: string,
+    @Body() dto: ExtendExpiryDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.esignService.extendExpiry(id, user.userId, dto.expiresAt);
+  }
+
+  @Post(':id/remind-signer')
+  @Roles(UserRole.USER, UserRole.CLIENT)
+  @ApiOperation({ summary: 'Remind a specific signer' })
+  async remindSigner(
+    @Param('id') id: string,
+    @Body() dto: RemindSignerDto,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    const senderName = `${user.firstName ?? ''} ${user.lastName ?? ''}`.trim();
+    return this.esignService.remindSigner(id, user.userId, dto.signerId, senderName);
   }
 
   @Get(':id/download')

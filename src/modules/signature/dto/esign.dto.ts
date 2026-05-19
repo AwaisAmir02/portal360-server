@@ -43,6 +43,10 @@ export class SignerDto {
 export class CreateDocumentDto {
   @ApiProperty() @IsString() title: string;
   @ApiPropertyOptional() @IsOptional() @IsString() description?: string;
+  @ApiPropertyOptional({ description: 'Existing File Center file id to use as the PDF source' })
+  @IsOptional()
+  @IsString()
+  sourceFileId?: string;
 
   @ApiProperty({ type: () => [SignerDto] })
   @Transform(({ value }) => {
@@ -124,4 +128,49 @@ export class ListDocumentsQueryDto {
   @ApiPropertyOptional() @IsOptional() @Transform(({ value }) => parseInt(value, 10)) @IsNumber() @Min(1) @Max(100) limit?: number = 20;
   @ApiPropertyOptional({ enum: ESignDocumentStatus }) @IsOptional() @IsEnum(ESignDocumentStatus) status?: ESignDocumentStatus;
   @ApiPropertyOptional() @IsOptional() @IsString() search?: string;
+}
+
+export class ESignConsentDto {
+  @ApiProperty({ example: true })
+  @IsBoolean()
+  agreed!: boolean;
+}
+
+export class AccessCodeDto {
+  @ApiProperty()
+  @IsString()
+  code!: string;
+}
+
+export class OtpVerifyDto {
+  @ApiProperty()
+  @IsString()
+  code!: string;
+}
+
+export class ExtendExpiryDto {
+  @ApiProperty({ description: 'New expiry date (ISO 8601)' })
+  @IsString()
+  expiresAt!: string;
+}
+
+export class DelegateDto {
+  @ApiProperty()
+  @IsString()
+  name!: string;
+
+  @ApiProperty()
+  @IsEmail()
+  email!: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  reason?: string;
+}
+
+export class RemindSignerDto {
+  @ApiProperty({ description: 'Signer id to remind' })
+  @IsString()
+  signerId!: string;
 }

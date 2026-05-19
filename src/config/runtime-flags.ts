@@ -20,3 +20,8 @@ export function isQueuesDisabled(env: EnvMap = process.env): boolean {
   }
   return !envTruthy(env.ENABLE_QUEUES);
 }
+
+/** On when `REDIS_CLUSTER=true/1` — use ioredis Cluster mode (required for Azure Managed Redis OSS Cluster policy). */
+export function isRedisCluster(env: EnvMap = process.env): boolean {
+  return envTruthy(env.REDIS_CLUSTER);
+}
