@@ -68,19 +68,26 @@ const subtasksInclude = {
   },
 } satisfies Prisma.TaskInclude;
 
+const customStatusSelect = {
+  select: { id: true, name: true, color: true, awaitingClientApproval: true, awaitingInternalApproval: true },
+} as const;
+
 /** List/kanban payload — no comments, attachments, time entries, or checklist. */
 const taskListInclude = {
   worksheet: { select: { id: true, name: true } },
+  customStatus: customStatusSelect,
   ...taskWithAssigneesInclude,
 } satisfies Prisma.TaskInclude;
 
 const taskReturnInclude = {
+  customStatus: customStatusSelect,
   ...taskWithAssigneesInclude,
   ...subtasksInclude,
 } satisfies Prisma.TaskInclude;
 
 const taskDetailInclude = {
   worksheet: true,
+  customStatus: customStatusSelect,
   assignees: taskWithAssigneesInclude.assignees,
   comments: {
     orderBy: { createdAt: 'desc' as const },

@@ -6,9 +6,11 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { RedisOptions } from 'ioredis';
-import Redis from 'ioredis';
-import { ioredisTlsOptionsFromUrl } from '../config/redis-connection.util';
-import { isRedisDisabled } from '../config/runtime-flags';
+import Redis, { Cluster } from 'ioredis';
+import { createRedisClusterClient, ioredisTlsOptionsFromUrl } from '../config/redis-connection.util';
+import { isRedisCluster, isRedisDisabled } from '../config/runtime-flags';
+
+type RedisClient = Redis | Cluster;
 import { REDIS_CHANNEL_WS } from '../common/constants/redis.constants';
 
 const COMPARE_AND_DELETE_SCRIPT = `
@@ -40,7 +42,10 @@ function azureRetryStrategy(times: number): number {
   return base + Math.floor(Math.random() * 1000);
 }
 
-function createRedisClient(connection: string | RedisOptions): Redis {
+function createRedisClient(connection: string | RedisOptions): RedisClient {
+  if (isRedisCluster() && typeof connection === 'string') {
+    return createRedisClusterClient(connection);
+  }
   if (typeof connection === 'string') {
     return new Redis(connection, {
       lazyConnect: true,
@@ -66,8 +71,8 @@ function createRedisClient(connection: string | RedisOptions): Redis {
 @Injectable()
 export class RedisService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(RedisService.name);
-  readonly client: Redis | null;
-  private readonly subscriber: Redis | null;
+  readonly client: RedisClient | null;
+  private readonly subscriber: RedisClient | null;
   private readonly redisDisabled = isRedisDisabled();
   private readonly messageHandlers = new Map<
     string,
@@ -155,7 +160,7 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     if (!this.client || !this.subscriber) {
       return;
     }
-    const close = async (r: Redis): Promise<void> => {
+    const close = async (r: RedisClient): Promise<void> => {
       try {
         if (r.status === 'end' || r.status === 'close') return;
         await Promise.race([

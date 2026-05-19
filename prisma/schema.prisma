@@ -219,6 +219,21 @@ enum ESignFieldType {
   DATE
   TEXT
   CHECKBOX
+  STAMP
+  FULL_NAME
+  EMAIL_FIELD
+  TITLE
+  COMPANY
+  DATE_SIGNED
+  DATE_CUSTOM
+  NUMBER
+  PHONE
+  SSN_TFN
+  RADIO_GROUP
+  DROPDOWN
+  ATTACHMENT
+  FORMULA
+  HYPERLINK
 }
 
 enum ESignSignerStatus {
@@ -241,6 +256,37 @@ enum ESignAuditAction {
   REMINDER_SENT
   DOCUMENT_VOIDED
   NEXT_SIGNER_INVITED
+  CONSENT_GIVEN
+  ACCESS_CODE_ENTERED
+  OTP_VERIFIED
+  ATTACHMENT_UPLOADED
+  EXPIRY_EXTENDED
+  DELEGATED
+}
+
+enum ApprovalKind {
+  INTERNAL
+  CLIENT
+}
+
+enum ApprovalState {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+enum ApproverState {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum ApprovalRule {
+  ANY
+  ALL
+  QUORUM_2
+  QUORUM_3
 }
 
 enum TenantRoutingMode {
@@ -333,6 +379,8 @@ model Client {
   verifimeOrders            VerifimeOrder[]
   verifimeSuggestions       VerifimeSuggestion[]
   verifimeAustracProgram    VerifimeAustracProgram?
+  proposals                 Proposal[]
+  customTaskStatuses        CustomTaskStatus[]
   verifimeConsentLogs       VerifimeConsentLog[]
   verifimeSettings          VerifimeSettings?
   verifimeRiskMapping       VerifimeRiskMapping?
@@ -405,6 +453,7 @@ model User {
   communicationFiles         CommunicationFile[]         @relation("CommunicationFileUploader")
   eSignDocumentsCreated      ESignDocument[]             @relation("ESignCreatedBy")
   eSignDocumentsVoided       ESignDocument[]             @relation("ESignVoidedBy")
+  approvalVotes              TaskApprovalApprover[]      @relation("ApproverVotes")
   feedbacks                  Feedback[]
   tenantChatMessages         TenantChatMessage[]
   crmV2EntitiesCreated       CrmEntityV2[]               @relation("CrmV2EntityCreator")
@@ -459,6 +508,7 @@ model User {
   verifimeConnectionsCreated      VerifimeConnection[]  @relation("VerifimeConnectionCreator")
   verifimeOrdersCreated           VerifimeOrder[]       @relation("VerifimeOrderCreator")
   verifimeSuggestionsCreated      VerifimeSuggestion[]  @relation("VerifimeSuggestionCreator")
+  proposalsCreated                Proposal[]            @relation("ProposalCreatedBy")
   createdAt                       DateTime              @default(now())
   updatedAt                       DateTime              @updatedAt
 
@@ -1114,6 +1164,9 @@ model Task {
   taskBillingItems   TaskBillingItem[]
   isBillingFinalized Boolean           @default(false)
   billingFinalizedAt DateTime?
+  customStatusId     String?
+  customStatus       CustomTaskStatus? @relation(fields: [customStatusId], references: [id], onDelete: SetNull)
+  approvalRequests   TaskApprovalRequest[]
   createdAt          DateTime          @default(now())
   updatedAt          DateTime          @updatedAt
 
@@ -1121,6 +1174,7 @@ model Task {
   @@index([worksheetId])
   @@index([assignedTo])
   @@index([billingMode])
+  @@index([customStatusId])
 }
 
 model TaskAssignee {
@@ -1359,6 +1413,7 @@ model ESignDocument {
   documentId            String                @unique @default(cuid())
   title                 String
   description           String?               @default("")
+  message               String?
   status                ESignDocumentStatus   @default(DRAFT)
 
   createdById           String
@@ -1366,10 +1421,17 @@ model ESignDocument {
   clientId              String
   client                Client                @relation(fields: [clientId], references: [id], onDelete: Cascade)
 
+  /// Source file from File Centre (UserPersonalFile.id)
+  sourceFileId          String?
+
   originalPdfBlobName   String?
   originalPdfSize       Int?
   signedPdfBlobName     String?
   signedPdfGeneratedAt  DateTime?
+  /// SHA-256 of the original PDF (tamper-evidence)
+  originalPdfHash       String?
+  /// SHA-256 of the final signed PDF
+  signedPdfHash         String?
 
   signingOrder          Boolean               @default(false)
   expiresAt             DateTime?
@@ -1401,14 +1463,18 @@ model ESignField {
   label       String
   type        ESignFieldType  @default(SIGNATURE)
   required    Boolean         @default(true)
-  assignedTo  String?         // signer email
+  assignedTo  String?
 
-  // position
   page        Int             @default(1)
   x           Float?
   y           Float?
   width       Float?
   height      Float?
+
+  /// Type-specific config (validation, options, formula expression, etc.)
+  properties  Json?
+  /// Conditional show/hide logic
+  conditional Json?
 
   documentId  String
   document    ESignDocument   @relation(fields: [documentId], references: [id], onDelete: Cascade)
@@ -1417,28 +1483,53 @@ model ESignField {
 }
 
 model ESignSigner {
-  id            String            @id @default(cuid())
-  name          String
-  email         String
-  role          String            @default("signer")
-  order         Int               @default(1)
-  status        ESignSignerStatus @default(PENDING)
-  token         String            @unique @default(cuid())
-  tokenExpiry   DateTime?
+  id              String            @id @default(cuid())
+  name            String
+  email           String
+  role            String            @default("signer")
+  roleColor       String?
+  order           Int               @default(1)
+  status          ESignSignerStatus @default(PENDING)
+  token           String            @unique @default(cuid())
+  tokenExpiry     DateTime?
 
-  signedAt      DateTime?
-  viewedAt      DateTime?
-  declinedAt    DateTime?
-  declineReason String?
-  ipAddress     String?
-  userAgent     String?
+  /// Whether delegation is allowed for this signer
+  canDelegate     Boolean           @default(false)
+  /// Original signer email if this signer was delegated from someone
+  delegatedFrom   String?
 
-  documentId    String
-  document      ESignDocument     @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  /// Witness role — forces sequential signing last + requires OTP/access-code
+  isWitness       Boolean           @default(false)
+
+  /// Optional access code (stored hashed)
+  accessCodeHash  String?
+  /// Whether SMS OTP is required
+  requiresOtp     Boolean           @default(false)
+  phone           String?
+  /// Transient OTP hash (cleared after use)
+  otpHash         String?
+  otpExpiresAt    DateTime?
+
+  /// Consent recording
+  consentGivenAt  DateTime?
+  consentIp       String?
+
+  signedAt        DateTime?
+  viewedAt        DateTime?
+  declinedAt      DateTime?
+  declineReason   String?
+  ipAddress       String?
+  userAgent       String?
+  geoCity         String?
+  geoCountry      String?
+  browserFpHash   String?
+
+  documentId      String
+  document        ESignDocument     @relation(fields: [documentId], references: [id], onDelete: Cascade)
   completedFields ESignCompletedField[]
 
-  createdAt     DateTime          @default(now())
-  updatedAt     DateTime          @updatedAt
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
 
   @@index([documentId])
   @@index([token])
@@ -1634,6 +1725,7 @@ model CrmEntityV2 {
   primaryForClientRecords CrmClientRecordV2[]
   clientRecordLinks       CrmClientRecordEntityLinkV2[]
   seededInvites           CrmEntityInviteV2[]    @relation("CrmV2EntityInviteSeedParent")
+  proposals               Proposal[]             @relation("EntityProposals")
   createdAt             DateTime                @default(now())
   updatedAt             DateTime                @updatedAt
 
@@ -3330,4 +3422,119 @@ model CrmEntityInviteV2 {
   @@index([clientId, email])
   @@index([clientId, expiresAt])
   @@index([token])
+}
+
+// ─── Proposals ────────────────────────────────────────────────────────────────
+
+enum ProposalStatus {
+  DRAFT
+  SENT
+  ACCEPTED
+  REJECTED
+  EXPIRED
+}
+
+enum ProposalBlockType {
+  COVER
+  HEADING
+  TEXT
+  IMAGE
+  LOGO
+  DIVIDER
+  TABLE
+  SPACER
+}
+
+model Proposal {
+  id           String         @id @default(cuid())
+  clientId     String
+  entityId     String?
+  title        String
+  subtitle     String?
+  status       ProposalStatus @default(DRAFT)
+  shareToken   String         @unique @default(cuid())
+  theme        Json?
+  coverLogoUrl String?
+  blocks       ProposalBlock[]
+  createdById  String
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+
+  client    Client       @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  entity    CrmEntityV2? @relation("EntityProposals", fields: [entityId], references: [id], onDelete: SetNull)
+  createdBy User         @relation("ProposalCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+
+  @@index([clientId])
+  @@index([entityId])
+  @@index([shareToken])
+}
+
+model ProposalBlock {
+  id         String            @id @default(cuid())
+  proposalId String
+  type       ProposalBlockType
+  position   Int
+  content    Json
+  createdAt  DateTime          @default(now())
+  updatedAt  DateTime          @updatedAt
+
+  proposal Proposal @relation(fields: [proposalId], references: [id], onDelete: Cascade)
+
+  @@index([proposalId])
+}
+
+model CustomTaskStatus {
+  id                       String   @id @default(cuid())
+  clientId                 String
+  name                     String
+  color                    String   @default("#6366F1")
+  isDefault                Boolean  @default(false)
+  isSystem                 Boolean  @default(false)
+  awaitingClientApproval   Boolean  @default(false)
+  awaitingInternalApproval Boolean  @default(false)
+  order                    Int      @default(0)
+  tasks                    Task[]
+  approvalRequests         TaskApprovalRequest[]
+  client                   Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  createdAt                DateTime @default(now())
+  updatedAt                DateTime @updatedAt
+
+  @@unique([clientId, name])
+  @@index([clientId])
+}
+
+// ─── Task Approval Requests ────────────────────────────────────────────────────
+
+model TaskApprovalRequest {
+  id              String        @id @default(cuid())
+  taskId          String
+  task            Task          @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  /// The CustomTaskStatus that triggered this request
+  triggerStatusId String
+  triggerStatus   CustomTaskStatus @relation(fields: [triggerStatusId], references: [id], onDelete: Cascade)
+  kind            ApprovalKind
+  state           ApprovalState @default(PENDING)
+  rule            ApprovalRule  @default(ANY)
+  comments        String?
+  approvers       TaskApprovalApprover[]
+  createdAt       DateTime      @default(now())
+  resolvedAt      DateTime?
+  resolvedBy      String?
+
+  @@index([taskId, state])
+  @@index([triggerStatusId])
+}
+
+model TaskApprovalApprover {
+  id         String        @id @default(cuid())
+  requestId  String
+  request    TaskApprovalRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  userId     String
+  user       User          @relation("ApproverVotes", fields: [userId], references: [id], onDelete: Cascade)
+  state      ApproverState @default(PENDING)
+  comment    String?
+  votedAt    DateTime?
+
+  @@unique([requestId, userId])
+  @@index([userId])
 }

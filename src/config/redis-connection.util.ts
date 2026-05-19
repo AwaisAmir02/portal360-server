@@ -1,4 +1,5 @@
-import type { RedisOptions } from 'ioredis';
+import { Cluster } from 'ioredis';
+import type { ClusterOptions, RedisOptions } from 'ioredis';
 import { isRedisDisabled } from './runtime-flags';
 
 /**
@@ -94,4 +95,41 @@ export function bullMqConnectionFromResolved(
     ...conn,
     maxRetriesPerRequest: conn.maxRetriesPerRequest ?? null,
   };
+}
+
+/**
+ * Creates an ioredis Cluster client from a single seed URL.
+ * Required for Azure Managed Redis / Enterprise tier with OSS Cluster policy (port 10000).
+ * The cluster client automatically follows MOVED redirects to the correct shard.
+ */
+export function createRedisClusterClient(url: string): Cluster {
+  const u = new URL(url);
+  const password = u.password ? decodeURIComponent(u.password) : undefined;
+  const useTls = url.startsWith('rediss://');
+  const port = parseInt(u.port, 10) || (useTls ? 6380 : 6379);
+
+  // Azure Managed Redis: MOVED responses return internal IPs, but TLS certs are only valid
+  // for the hostname. Set servername on all shard connections so TLS SNI matches the cert.
+  const redisOptions: RedisOptions = {
+    ...(password ? { password } : {}),
+    ...(u.username && u.username !== 'default' ? { username: u.username } : {}),
+    ...(useTls ? { tls: { rejectUnauthorized: true, servername: u.hostname } } : {}),
+    maxRetriesPerRequest: null,
+    enableOfflineQueue: false,
+    connectTimeout: 10_000,
+    retryStrategy: (times: number) =>
+      Math.min(100 * Math.pow(2, times), 30_000) + Math.floor(Math.random() * 1_000),
+  };
+
+  const clusterOptions: ClusterOptions = {
+    redisOptions,
+    clusterRetryStrategy: (times: number) =>
+      times > 10 ? null : Math.min(times * 200, 3_000),
+    enableReadyCheck: false,
+    slotsRefreshTimeout: 15_000,
+    slotsRefreshInterval: 60_000,
+    lazyConnect: true,
+  };
+
+  return new Cluster([{ host: u.hostname, port }], clusterOptions);
 }

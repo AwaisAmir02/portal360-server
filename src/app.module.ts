@@ -11,8 +11,8 @@ import { AppController } from './app.controller';
 import { HealthService } from './health/health.service';
 import configuration from './config/configuration';
 import { validateEnv } from './config/env.validation';
-import { isQueuesDisabled } from './config/runtime-flags';
-import { bullMqConnectionFromResolved } from './config/redis-connection.util';
+import { isQueuesDisabled, isRedisCluster } from './config/runtime-flags';
+import { bullMqConnectionFromResolved, createRedisClusterClient } from './config/redis-connection.util';
 import { HttpExceptionFilter } from './common/filters/http-exception.filter';
 import { JwtAuthGuard } from './common/guards/jwt-auth.guard';
 import { SubscriptionPaymentGuard } from './common/guards/subscription-payment.guard';
@@ -61,6 +61,8 @@ import { WorkflowAutomationModule } from './modules/workflow-automation/workflow
 import { ImportModule } from './modules/import/import.module';
 import { VerifimeModule } from './modules/verifime/verifime.module';
 import { ServiceCatalogueModule } from './modules/service-catalogue/service-catalogue.module';
+import { ProposalsModule } from './modules/proposals/proposals.module';
+import { TaskStatusesModule } from './modules/task-statuses/task-statuses.module';
 import { LodgementsModule } from './modules/lodgements/lodgements.module';
 import { BroadcastModule } from './modules/broadcast/broadcast.module';
 import { ChatChannelsModule } from './modules/chat-channels/chat-channels.module';
@@ -77,8 +79,17 @@ const queueImports: (Type<unknown> | DynamicModule)[] = queuesDisabled
           const conn = cfg.getOrThrow<string | RedisOptions>(
             'redis.connection',
           );
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          const connection: any = isRedisCluster()
+            ? createRedisClusterClient(
+                typeof conn === 'string'
+                  ? conn
+                  : (() => { throw new Error('REDIS_CLUSTER=true requires REDIS_URL'); })(),
+              )
+            : bullMqConnectionFromResolved(conn);
           return {
-            connection: bullMqConnectionFromResolved(conn),
+            connection,
+            prefix: '{bull}',
           };
         },
       }),
@@ -170,6 +181,8 @@ const queueSupportImports: (Type<unknown> | DynamicModule)[] = queuesDisabled
     WorkflowAutomationModule,
     VerifimeModule,
     ServiceCatalogueModule,
+    ProposalsModule,
+    TaskStatusesModule,
     LodgementsModule,
     ImportModule,
     BroadcastModule,

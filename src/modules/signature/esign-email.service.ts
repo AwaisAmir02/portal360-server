@@ -33,15 +33,22 @@ export class ESignEmailService implements OnModuleInit {
 
   private async sendMail(opts: { to: string; subject: string; html: string }) {
     if (!process.env.SENDGRID_API_KEY) {
-      this.logger.warn(`Email skipped (no API key): ${opts.subject} → ${opts.to}`);
+      this.logger.warn(`Email skipped (no SendGrid API key): "${opts.subject}" → ${opts.to}`);
       return;
     }
-    await (sgMail as any).send({
-      to: opts.to,
-      from: { email: this.fromEmail, name: this.fromName },
-      subject: opts.subject,
-      html: opts.html,
-    });
+    try {
+      await (sgMail as any).send({
+        to: opts.to,
+        from: { email: this.fromEmail, name: this.fromName },
+        subject: opts.subject,
+        html: opts.html,
+      });
+      this.logger.log(`Email sent OK: "${opts.subject}" → ${opts.to}`);
+    } catch (err: any) {
+      const body = JSON.stringify(err?.response?.body ?? err?.message ?? err);
+      this.logger.error(`SendGrid error sending "${opts.subject}" → ${opts.to}: ${body}`);
+      throw err;
+    }
   }
 
 
