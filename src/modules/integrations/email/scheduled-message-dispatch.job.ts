@@ -5,6 +5,7 @@ import { Prisma } from '@prisma/client';
 import type { AuthenticatedUser } from '../../../common/interfaces/authenticated-user.interface';
 import { isQueuesDisabled } from '../../../config/runtime-flags';
 import { PrismaService } from '../../../prisma/prisma.service';
+import { RedisService } from '../../../redis/redis.service';
 import { EmailSendService } from './email-send.service';
 
 type ScheduledMeta = {
@@ -22,6 +23,7 @@ export class ScheduledMessageDispatchJob {
 
   constructor(
     private readonly prisma: PrismaService,
+    private readonly redis: RedisService,
     private readonly emailSend: EmailSendService,
   ) {}
 
@@ -122,6 +124,39 @@ export class ScheduledMessageDispatchJob {
       }
 
       if (sent && usedProvider) {
+        const notifyTitle = 'Scheduled message sent';
+        const notifyBody = `Scheduled message for ${recipient} was sent successfully.`;
+        await this.prisma.notification.create({
+          data: {
+            clientId: a.clientId,
+            userId: owner.id,
+            event: 'scheduled_message.sent',
+            type: 'message',
+            title: notifyTitle,
+            body: notifyBody,
+            meta: {
+              activityId: a.id,
+              recipient,
+              provider: usedProvider,
+            },
+          },
+        });
+        await this.redis.publishWs({
+          event: 'notification',
+          clientId: a.clientId,
+          userId: owner.id,
+          payload: {
+            title: notifyTitle,
+            body: notifyBody,
+            event: 'scheduled_message.sent',
+            type: 'message',
+            meta: {
+              activityId: a.id,
+              recipient,
+              provider: usedProvider,
+            },
+          },
+        });
         await this.patchMeta(a.id, raw, {
           ...meta,
           dispatchStatus: 'sent',
@@ -129,10 +164,43 @@ export class ScheduledMessageDispatchJob {
           dispatchedProvider: usedProvider,
         });
       } else {
+        const failureBody =
+          lastErr ?? 'No connected Gmail or Outlook mailbox';
+        await this.prisma.notification.create({
+          data: {
+            clientId: a.clientId,
+            userId: owner.id,
+            event: 'scheduled_message.failed',
+            type: 'message',
+            title: 'Scheduled message failed',
+            body: `Scheduled message for ${recipient} could not be sent.`,
+            meta: {
+              activityId: a.id,
+              recipient,
+              error: failureBody,
+            },
+          },
+        });
+        await this.redis.publishWs({
+          event: 'notification',
+          clientId: a.clientId,
+          userId: owner.id,
+          payload: {
+            title: 'Scheduled message failed',
+            body: `Scheduled message for ${recipient} could not be sent.`,
+            event: 'scheduled_message.failed',
+            type: 'message',
+            meta: {
+              activityId: a.id,
+              recipient,
+              error: failureBody,
+            },
+          },
+        });
         await this.patchMeta(a.id, raw, {
           ...meta,
           dispatchStatus: 'failed',
-          lastError: lastErr ?? 'No connected Gmail or Outlook mailbox',
+          lastError: failureBody,
           failedAt: new Date().toISOString(),
         });
       }

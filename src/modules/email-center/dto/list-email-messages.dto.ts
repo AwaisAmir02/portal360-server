@@ -28,6 +28,11 @@ export class ListEmailMessagesDto {
   @IsString()
   sharedMailboxId?: string;
 
+  @ApiPropertyOptional({ enum: ['all', 'accounts', 'shared'] })
+  @IsOptional()
+  @IsIn(['all', 'accounts', 'shared'])
+  mailboxScope?: 'all' | 'accounts' | 'shared';
+
   @ApiPropertyOptional()
   @IsOptional()
   @IsString()

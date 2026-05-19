@@ -13,6 +13,7 @@ export type OAuthStatePayload = {
   source?: string;
   redirectPath?: string;
   codeVerifier?: string;
+  sharedMailboxId?: string | null;
   emailAccountSettings?: {
     syncTimeframe?: EmailSyncTimeframe;
     syncFromDate?: string | null;

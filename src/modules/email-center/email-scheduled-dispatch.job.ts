@@ -3,6 +3,7 @@ import { Cron, CronExpression } from '@nestjs/schedule';
 import { CrmActivityStatusV2, CrmActivityTypeV2, Prisma, UserRole } from '@prisma/client';
 import type { AuthenticatedUser } from '../../common/interfaces/authenticated-user.interface';
 import { PrismaService } from '../../prisma/prisma.service';
+import { RedisService } from '../../redis/redis.service';
 import { EmailSyncService } from './email-sync.service';
 
 @Injectable()
@@ -11,6 +12,7 @@ export class EmailScheduledDispatchJob {
 
   constructor(
     private readonly prisma: PrismaService,
+    private readonly redis: RedisService,
     private readonly emailSync: EmailSyncService,
   ) {}
 
@@ -131,12 +133,58 @@ export class EmailScheduledDispatchJob {
             } as Prisma.InputJsonValue,
           },
         });
+        await this.prisma.notification.create({
+          data: {
+            clientId: activity.clientId,
+            userId: activity.createdById,
+            event: 'scheduled_email.sent',
+            type: 'email',
+            title: 'Scheduled email sent',
+            body: 'A queued email was sent successfully.',
+            meta: { activityId: activity.id },
+          },
+        });
+        await this.redis.publishWs({
+          event: 'notification',
+          clientId: activity.clientId,
+          userId: activity.createdById,
+          payload: {
+            title: 'Scheduled email sent',
+            body: 'A queued email was sent successfully.',
+            event: 'scheduled_email.sent',
+            type: 'email',
+            meta: { activityId: activity.id },
+          },
+        });
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         this.logger.warn({
           msg: 'scheduled_email_send_failed',
           activityId: activity.id,
           error: message,
+        });
+        await this.prisma.notification.create({
+          data: {
+            clientId: activity.clientId,
+            userId: activity.createdById,
+            event: 'scheduled_email.failed',
+            type: 'email',
+            title: 'Scheduled email failed',
+            body: 'A queued email could not be sent.',
+            meta: { activityId: activity.id, error: message },
+          },
+        });
+        await this.redis.publishWs({
+          event: 'notification',
+          clientId: activity.clientId,
+          userId: activity.createdById,
+          payload: {
+            title: 'Scheduled email failed',
+            body: 'A queued email could not be sent.',
+            event: 'scheduled_email.failed',
+            type: 'email',
+            meta: { activityId: activity.id, error: message },
+          },
         });
         await this.patchActivity(activity.id, meta, {
           dispatchStatus: 'failed',
