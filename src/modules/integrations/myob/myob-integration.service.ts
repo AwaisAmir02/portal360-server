@@ -424,6 +424,41 @@ export class MyobIntegrationService {
     return { items, total, page, pageSize: limit };
   }
 
+  async getSyncedInvoices(
+    actor: AuthenticatedUser,
+    options: { page?: number; pageSize?: number; q?: string } = {},
+  ) {
+    const clientId = this.requireOwner(actor);
+    const limit = Math.min(options.pageSize ?? 50, 100);
+    const page = Math.max(options.page ?? 1, 1);
+    const skip = (page - 1) * limit;
+
+    if (options.q) {
+      const all = await this.myobRepo.findSyncedResourceAll(clientId, 'Invoices');
+      const q = options.q.toLowerCase();
+      const filtered = all.filter((r) => {
+        const p = r.payload as Record<string, unknown>;
+        const docNum = String(p['Number'] ?? '').toLowerCase();
+        const customer = (p['Customer'] ?? p['Contact']) as Record<string, unknown> | undefined;
+        const customerName = String(
+          customer?.['CompanyName'] ?? customer?.['Name'] ?? customer?.['DisplayID'] ?? '',
+        ).toLowerCase();
+        return docNum.includes(q) || customerName.includes(q);
+      });
+      const total = filtered.length;
+      return { items: filtered.slice(skip, skip + limit), total, page, pageSize: limit };
+    }
+
+    const [items, total] = await this.repo.findSyncedRecordsPage(
+      clientId,
+      'MYOB',
+      'Invoices',
+      skip,
+      limit,
+    );
+    return { items, total, page, pageSize: limit };
+  }
+
   // ─── 6. Dashboard overview ────────────────────────────────────────────────
 
   async getDashboardOverview(actor: AuthenticatedUser) {

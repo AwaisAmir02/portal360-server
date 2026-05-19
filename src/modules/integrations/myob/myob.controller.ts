@@ -329,6 +329,31 @@ export class MyobIntegrationController {
   }
 
   /**
+   * GET /integrations/myob/invoices?page=1&pageSize=50&q=search
+   * Returns paginated synced MYOB invoices with optional search.
+   */
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.USER)
+  @Get('invoices')
+  @ApiOperation({ summary: 'List synced MYOB invoices (paginated)' })
+  @ApiQuery({ name: 'page', required: false, type: Number })
+  @ApiQuery({ name: 'pageSize', required: false, type: Number })
+  @ApiQuery({ name: 'q', required: false, description: 'Search by invoice number or customer name' })
+  @ApiResponse({ status: 200, description: '{ items, total, page, pageSize }' })
+  getSyncedInvoices(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Query('page') page?: string,
+    @Query('pageSize') pageSize?: string,
+    @Query('q') q?: string,
+  ) {
+    return this.myob.getSyncedInvoices(actor, {
+      page: page ? parseInt(page, 10) : undefined,
+      pageSize: pageSize ? parseInt(pageSize, 10) : undefined,
+      q: q?.trim(),
+    });
+  }
+
+  /**
    * GET /integrations/myob/unmapped-companies
    * Returns MYOB customers that have no MAPPED or IGNORED contact mapping.
    */
