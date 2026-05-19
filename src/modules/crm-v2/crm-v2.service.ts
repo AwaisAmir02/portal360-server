@@ -880,10 +880,13 @@ export class CrmV2Service {
 
     const row = await this.prisma.syncedExternalRecord.findFirst({
       where: {
-        id: dto.syncedRecordId.trim(),
         clientId,
         provider: 'XERO',
         resourceType: 'Contacts',
+        OR: [
+          { id: dto.syncedRecordId.trim() },
+          { externalId: dto.syncedRecordId.trim() },
+        ],
       },
     });
     if (!row) {
