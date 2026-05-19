@@ -111,6 +111,15 @@ export class QuickbooksIntegrationController {
     return this.quickbooks.getConnectionStatus(actor);
   }
 
+  /** Xero-parity alias — frontend may call /auth-url */
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.USER)
+  @Get('auth-url')
+  @ApiOperation({ summary: 'Alias for GET /authorize — returns QuickBooks OAuth URL' })
+  authUrl(@CurrentUser() actor: AuthenticatedUser) {
+    return this.quickbooks.buildAuthorizeResponse(actor);
+  }
+
   // ─── Sync ──────────────────────────────────────────────────────────────────
 
   @ApiBearerAuth('access-token')
@@ -127,6 +136,76 @@ export class QuickbooksIntegrationController {
   @ApiOperation({ summary: 'Alias for sync-all' })
   sync(@CurrentUser() actor: AuthenticatedUser) {
     return this.quickbooks.triggerSyncAll(actor);
+  }
+
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.USER)
+  @Post('retry-sync')
+  @ApiOperation({ summary: 'Retry the last failed sync (same as sync-all)' })
+  retrySync(@CurrentUser() actor: AuthenticatedUser) {
+    return this.quickbooks.retrySyncAll(actor);
+  }
+
+  // ─── Company (Tenant) Management ──────────────────────────────────────────
+
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.USER)
+  @Get('companies')
+  @ApiOperation({ summary: 'List all connected QuickBooks companies (tenants) for this workspace' })
+  listCompanies(@CurrentUser() actor: AuthenticatedUser) {
+    return this.quickbooks.listCompanies(actor);
+  }
+
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.USER)
+  @Get('companies/stats')
+  @ApiOperation({ summary: 'List companies with sync record counts' })
+  listCompaniesWithStats(@CurrentUser() actor: AuthenticatedUser) {
+    return this.quickbooks.listCompaniesWithStats(actor);
+  }
+
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.USER)
+  @Delete('companies/:realmId')
+  @ApiOperation({ summary: 'Disconnect a specific QuickBooks company (ignores it from syncs)' })
+  disconnectCompany(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('realmId') realmId: string,
+  ) {
+    return this.quickbooks.disconnectCompany(actor, realmId);
+  }
+
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.USER)
+  @Post('companies/:realmId/primary')
+  @ApiOperation({ summary: 'Set a company as the primary QuickBooks organisation' })
+  setPrimary(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('realmId') realmId: string,
+  ) {
+    return this.quickbooks.setPrimaryCompany(actor, realmId);
+  }
+
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.USER)
+  @Post('companies/:realmId/ignore')
+  @ApiOperation({ summary: 'Ignore a QuickBooks company from syncs' })
+  ignoreCompany(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('realmId') realmId: string,
+  ) {
+    return this.quickbooks.setCompanyIgnored(actor, realmId, true);
+  }
+
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.USER)
+  @Post('companies/:realmId/restore')
+  @ApiOperation({ summary: 'Restore an ignored QuickBooks company' })
+  restoreCompany(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('realmId') realmId: string,
+  ) {
+    return this.quickbooks.setCompanyIgnored(actor, realmId, false);
   }
 
   // ─── Company Info ──────────────────────────────────────────────────────────

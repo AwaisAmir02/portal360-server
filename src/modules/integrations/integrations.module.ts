@@ -12,17 +12,25 @@ import { MyobIntegrationController } from './myob/myob.controller';
 import { MyobIntegrationService } from './myob/myob-integration.service';
 import { MyobOAuthService } from './myob/myob-oauth.service';
 import { MyobRepository } from './myob/myob.repository';
+import { MyobCompanyRepository } from './myob/myob-company.repository';
 import { MyobSyncService } from './myob/myob-sync.service';
 import { MyobPushService } from './myob/myob-push.service';
+import { MyobCronService } from './myob/myob-cron.service';
+import { MyobWebhookService } from './myob/myob-webhook.service';
+import { MyobDashboardService } from './myob/myob-dashboard.service';
+import { MyobDashboardController } from './myob/myob-dashboard.controller';
 import { QuickbooksIntegrationController } from './quickbooks/quickbooks.controller';
 import { QuickbooksWebhookController } from './quickbooks/quickbooks-webhook.controller';
+import { QuickbooksDashboardController } from './quickbooks/quickbooks-dashboard.controller';
 import { QuickbooksIntegrationService } from './quickbooks/quickbooks-integration.service';
 import { QuickbooksOAuthService } from './quickbooks/quickbooks-oauth.service';
 import { QuickbooksRepository } from './quickbooks/quickbooks.repository';
+import { QuickbooksCompanyRepository } from './quickbooks/quickbooks-company.repository';
 import { QuickbooksSyncService } from './quickbooks/quickbooks-sync.service';
 import { QuickbooksCronService } from './quickbooks/quickbooks-cron.service';
 import { QuickbooksWebhookService } from './quickbooks/quickbooks-webhook.service';
 import { QuickBooksPushService } from './quickbooks/quickbooks-push.service';
+import { QuickbooksDashboardService } from './quickbooks/quickbooks-dashboard.service';
 import { VerifymyController } from './verifymy/verifymy.controller';
 import { VerifymyService } from './verifymy/verifymy.service';
 import { EmailInboxController } from './email/email-inbox.controller';
@@ -82,8 +90,10 @@ import { IntegrationOffboardingService } from './integration-offboarding.service
     XeroDashboardController,
     XeroWebhookController,
     MyobIntegrationController,
+    MyobDashboardController,
     QuickbooksIntegrationController,
     QuickbooksWebhookController,
+    QuickbooksDashboardController,
     GmailIntegrationController,
     LegacyV2EmailOAuthController,
     LegacyV2EmailOAuthLowerController,
@@ -120,16 +130,22 @@ import { IntegrationOffboardingService } from './integration-offboarding.service
     MyobIntegrationService,
     MyobOAuthService,
     MyobRepository,
+    MyobCompanyRepository,
     MyobSyncService,
     MyobPushService,
+    MyobCronService,
+    MyobWebhookService,
+    MyobDashboardService,
     // QuickBooks
     QuickbooksIntegrationService,
     QuickbooksOAuthService,
     QuickbooksRepository,
+    QuickbooksCompanyRepository,
     QuickbooksSyncService,
     QuickbooksCronService,
     QuickbooksWebhookService,
     QuickBooksPushService,
+    QuickbooksDashboardService,
     // Email
     GmailOAuthService,
     GmailIntegrationService,

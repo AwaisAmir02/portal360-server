@@ -68,6 +68,15 @@ export class MyobIntegrationController {
     return this.myob.buildAuthorizeResponse(actor);
   }
 
+  /** Xero-parity alias — frontend may call /auth-url */
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.USER)
+  @Get('auth-url')
+  @ApiOperation({ summary: 'Alias for GET /authorize — returns MYOB OAuth URL' })
+  authUrl(@CurrentUser() actor: AuthenticatedUser) {
+    return this.myob.buildAuthorizeResponse(actor);
+  }
+
   /**
    * GET /integrations/myob/callback?code=…&state=…[&businessId=…]
    * Public endpoint — MYOB browser redirect handler.
@@ -137,6 +146,22 @@ export class MyobIntegrationController {
     return this.myob.disconnect(actor);
   }
 
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.USER)
+  @Post('disconnect')
+  @ApiOperation({ summary: 'Disconnect MYOB (POST alias)' })
+  disconnectPost(@CurrentUser() actor: AuthenticatedUser) {
+    return this.myob.disconnect(actor);
+  }
+
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.USER)
+  @Get('connection-status')
+  @ApiOperation({ summary: 'Alias for GET /status — MYOB connection health' })
+  connectionStatus(@CurrentUser() actor: AuthenticatedUser) {
+    return this.myob.getConnectionStatus(actor);
+  }
+
   // ═══════════════════════════════════════════════════════════════
   // Company file selection
   // ═══════════════════════════════════════════════════════════════
@@ -153,6 +178,64 @@ export class MyobIntegrationController {
   @ApiResponse({ status: 200, description: 'Array of { Id, Name, Uri }' })
   listCompanyFiles(@CurrentUser() actor: AuthenticatedUser) {
     return this.myob.listCompanyFiles(actor);
+  }
+
+  /** 
+   * GET /integrations/myob/companies/connected — lists all connected company files
+   * (those already stored as MyobCompanyConnection rows)
+   */
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.USER)
+  @Get('companies/connected')
+  @ApiOperation({ summary: 'List already-connected MYOB company files (stored in DB)' })
+  listConnectedCompanies(@CurrentUser() actor: AuthenticatedUser) {
+    return this.myob.listConnectedCompanies(actor);
+  }
+
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.USER)
+  @Delete('companies/:companyFileId')
+  @ApiOperation({ summary: 'Disconnect a specific MYOB company file (ignores it from syncs)' })
+  @ApiParam({ name: 'companyFileId', description: 'MYOB company file UID' })
+  disconnectCompanyFile(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('companyFileId') companyFileId: string,
+  ) {
+    return this.myob.disconnectCompanyFile(actor, companyFileId);
+  }
+
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.USER)
+  @Post('companies/:companyFileId/primary')
+  @ApiOperation({ summary: 'Set a company file as the primary MYOB organisation' })
+  @ApiParam({ name: 'companyFileId', description: 'MYOB company file UID' })
+  setPrimaryCompanyFile(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('companyFileId') companyFileId: string,
+  ) {
+    return this.myob.setPrimaryCompanyFile(actor, companyFileId);
+  }
+
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.USER)
+  @Post('companies/:companyFileId/ignore')
+  @ApiOperation({ summary: 'Ignore a company file from syncs' })
+  ignoreCompanyFile(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('companyFileId') companyFileId: string,
+  ) {
+    return this.myob.setCompanyFileIgnored(actor, companyFileId, true);
+  }
+
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.USER)
+  @Post('companies/:companyFileId/restore')
+  @ApiOperation({ summary: 'Restore an ignored MYOB company file' })
+  restoreCompanyFile(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('companyFileId') companyFileId: string,
+  ) {
+    return this.myob.setCompanyFileIgnored(actor, companyFileId, false);
   }
 
   /**

@@ -291,7 +291,9 @@ model Client {
   externalContactMappings   ExternalContactMapping[]
   integrationEntityMappings IntegrationEntityMapping[]
   integrationSyncLogs       IntegrationSyncLog[]
-  xeroCompanyConnections    XeroCompanyConnection[]
+  xeroCompanyConnections       XeroCompanyConnection[]
+  quickbooksCompanyConnections QuickbooksCompanyConnection[]
+  myobCompanyConnections       MyobCompanyConnection[]
   communicationFolders      CommunicationFolder[]
   communicationFiles        CommunicationFile[]
   feedbacks                 Feedback[]
@@ -2977,6 +2979,47 @@ model XeroLog {
   @@index([clientId, status])
   @@index([event, status])
   @@index([tenantId])
+}
+
+/// Multi-company file tracking for QuickBooks Online (mirrors XeroCompanyConnection).
+model QuickbooksCompanyConnection {
+  id          String    @id @default(cuid())
+  clientId    String
+  client      Client    @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  userId      String?
+  realmId     String
+  companyName String?
+  isActive    Boolean   @default(true)
+  isPrimary   Boolean   @default(false)
+  isIgnored   Boolean   @default(false)
+  lastSyncAt  DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@unique([clientId, realmId])
+  @@index([clientId, isActive])
+  @@index([clientId, isIgnored])
+}
+
+/// Multi-company file tracking for MYOB (mirrors XeroCompanyConnection).
+model MyobCompanyConnection {
+  id              String    @id @default(cuid())
+  clientId        String
+  client          Client    @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  userId          String?
+  companyFileId   String
+  companyFileName String?
+  companyFileUri  String?
+  isActive        Boolean   @default(true)
+  isPrimary       Boolean   @default(false)
+  isIgnored       Boolean   @default(false)
+  lastSyncAt      DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@unique([clientId, companyFileId])
+  @@index([clientId, isActive])
+  @@index([clientId, isIgnored])
 }
 
 /// Per-(client, tenant, resource, key) cache state for the consolidated dashboard.

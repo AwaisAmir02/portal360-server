@@ -64,8 +64,15 @@ export class IntegrationSyncOrchestratorService {
         const summary = await this.myobSync.syncFull(clientId);
         this.logger.log({ msg: 'myob_sync_ok', clientId, ...summary });
       } else if (provider === 'QUICKBOOKS') {
-        const summary = await this.quickbooksSync.syncFull(clientId);
-        this.logger.log({ msg: 'quickbooks_sync_ok', clientId, ...summary });
+        if (cronFrequency) {
+          await this.quickbooksSync.syncByFrequency(
+            clientId,
+            cronFrequency as import('./quickbooks/quickbooks-sync.service').QbSyncFrequency,
+          );
+        } else {
+          const summary = await this.quickbooksSync.syncFull(clientId);
+          this.logger.log({ msg: 'quickbooks_sync_ok', clientId, ...summary });
+        }
       } else if (provider === 'XPM') {
         await this.xpmSync.syncAll(clientId);
         this.logger.log({ msg: 'xpm_sync_ok', clientId });
