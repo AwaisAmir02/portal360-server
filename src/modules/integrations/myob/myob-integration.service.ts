@@ -101,7 +101,12 @@ export class MyobIntegrationService {
       const body = await res.text();
       throw new Error(`MYOB API error ${res.status}: ${body.slice(0, 200)}`);
     }
-    return res.json() as Promise<T>;
+    const text = await res.text();
+    try {
+      return JSON.parse(text) as T;
+    } catch (err) {
+      throw new Error(`MYOB API returned invalid JSON: ${text.slice(0, 200)}`);
+    }
   }
 
   private metaOf(conn: { metadata: unknown }): MyobMetadata {
