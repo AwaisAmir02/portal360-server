@@ -1143,6 +1143,31 @@ export class CrmV2Service {
     });
   }
 
+  private async saveCustomFieldValues(
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    db: any,
+    clientId: string,
+    entityId: string | null,
+    contactId: string | null,
+    values?: Array<{ fieldId: string; valueString?: string; valueNumber?: number; valueBoolean?: boolean }>,
+  ): Promise<void> {
+    if (!values?.length) return;
+    const rows = values.filter((v) => v.fieldId?.trim());
+    if (!rows.length) return;
+    await db.crmCustomFieldValueV2.createMany({
+      data: rows.map((v) => ({
+        clientId,
+        fieldId: v.fieldId,
+        entityId: entityId ?? undefined,
+        contactId: contactId ?? undefined,
+        valueString: v.valueString ?? null,
+        valueNumber: v.valueNumber != null ? v.valueNumber : null,
+        valueBoolean: v.valueBoolean ?? null,
+      })),
+      skipDuplicates: true,
+    });
+  }
+
   async addClientWizard(actor: AuthenticatedUser, dto: CreateAddClientWizardDto) {
     await assertNotClientPortal(actor, this.prisma);
     const clientId = this.requireClient(actor);
@@ -1339,6 +1364,10 @@ export class CrmV2Service {
           tenantId: clientId,
         } as any,
       });
+
+      if (dto.entity.customFieldValues?.length) {
+        await this.saveCustomFieldValues(tx, clientId, entity.id, null, dto.entity.customFieldValues);
+      }
 
       const contacts = await Promise.all(
         contactsPayload.map(async (contact) => {
@@ -1860,6 +1889,9 @@ export class CrmV2Service {
         hasPortalAccess: true,
       });
     }
+    if (dto.customFieldValues?.length) {
+      await this.saveCustomFieldValues(this.prisma, clientId, null, created.id, dto.customFieldValues);
+    }
     return created;
   }
 
@@ -1917,6 +1949,9 @@ export class CrmV2Service {
         passwordHash: portalHash,
         hasPortalAccess: true,
       });
+    }
+    if (dto.customFieldValues?.length) {
+      await this.saveCustomFieldValues(this.prisma, clientId, null, created.id, dto.customFieldValues);
     }
     return created;
   }
