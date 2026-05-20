@@ -109,6 +109,18 @@ export class CrmActivitiesV2Service {
     await this.prisma.crmActivityV2.delete({ where: { id } });
   }
 
+  async findOne(actor: AuthenticatedUser, id: string) {
+    const clientId = this.requireClient(actor);
+    const item = await this.prisma.crmActivityV2.findFirst({
+      where: { id, clientId },
+      include: {
+        contact: { select: { id: true, firstName: true, lastName: true, email: true } },
+      },
+    });
+    if (!item) throw new NotFoundException('Activity not found');
+    return item;
+  }
+
   async timeline(actor: AuthenticatedUser, entityId: string) {
     const clientId = this.requireClient(actor);
     return this.prisma.crmActivityV2.findMany({

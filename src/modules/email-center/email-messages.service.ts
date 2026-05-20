@@ -14,6 +14,7 @@ import { randomUUID } from 'crypto';
 import type { AuthenticatedUser } from '../../common/interfaces/authenticated-user.interface';
 import { PrismaService } from '../../prisma/prisma.service';
 import { WorkflowAutomationService } from '../workflow-automation/workflow-automation.service';
+import { AzureOpenAiService } from '../../common/services/azure-openai.service';
 import { ListEmailMessagesDto } from './dto/list-email-messages.dto';
 import { SaveDraftDto } from './dto/save-draft.dto';
 import {
@@ -64,6 +65,7 @@ export class EmailMessagesService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly workflowAutomation: WorkflowAutomationService,
+    private readonly azureOpenAi: AzureOpenAiService,
   ) {}
 
   private requireClient(actor: AuthenticatedUser): string {
@@ -614,9 +616,6 @@ export class EmailMessagesService {
       tone?: 'professional' | 'friendly' | 'formal';
     },
   ) {
-    const OpenAI = (await import('openai')).default;
-    const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
-
     let entityContext = '';
     if (opts.entityId) {
       const entity = await this.prisma.crmEntityV2.findFirst({
@@ -625,7 +624,6 @@ export class EmailMessagesService {
           entityName: true,
           entityType: true,
           email: true,
-          phone: true,
           notes: true,
           activities: {
             orderBy: { happenedAt: 'desc' },
@@ -651,19 +649,16 @@ export class EmailMessagesService {
           : 'Use clear and professional language.';
 
     const systemPrompt = `You are an email drafting assistant for an accounting firm. ${toneInstruction} Write only the email body (no subject line, no greeting unless requested). Keep it concise.`;
-
     const userContent = `${entityContext}\nRequest: ${opts.prompt}${opts.existingBody ? `\n\nExisting draft:\n${opts.existingBody}` : ''}`;
 
-    const response = await openai.chat.completions.create({
-      model: 'gpt-4o-mini',
+    const draft = await this.azureOpenAi.chat({
       messages: [
         { role: 'system', content: systemPrompt },
         { role: 'user', content: userContent },
       ],
-      max_tokens: 800,
+      maxTokens: 800,
     });
 
-    const draft = response.choices[0]?.message?.content ?? '';
     return { draft };
   }
 }

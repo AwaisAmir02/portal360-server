@@ -12,6 +12,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
 import type { ListChatQueryDto } from './dto/list-chat-query.dto';
 import type { PostChatMessageDto } from './dto/post-chat-message.dto';
+import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 
 const userMini = {
   select: { id: true, email: true, fullName: true },
@@ -133,6 +134,104 @@ export class ChatService {
       ].join(',');
     });
     return [header, ...lines].join('\n');
+  }
+
+  async exportPdf(actor: AuthenticatedUser, query?: ListChatQueryDto): Promise<Uint8Array> {
+    const clientId = this.requireClient(actor);
+    const roomKey = query?.roomKey?.trim() || 'general';
+    const rows = await this.prisma.tenantChatMessage.findMany({
+      where: { clientId, roomKey },
+      orderBy: { createdAt: 'asc' },
+      take: 2000,
+      include: { user: userMini },
+    });
+
+    const pdfDoc = await PDFDocument.create();
+    const regularFont = await pdfDoc.embedFont(StandardFonts.Helvetica);
+    const boldFont = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
+
+    const PAGE_W = 595;
+    const PAGE_H = 842;
+    const MARGIN = 48;
+    const LINE_H = 16;
+    const CONTENT_W = PAGE_W - MARGIN * 2;
+
+    let page = pdfDoc.addPage([PAGE_W, PAGE_H]);
+    let y = PAGE_H - MARGIN;
+
+    function newPage() {
+      page = pdfDoc.addPage([PAGE_W, PAGE_H]);
+      y = PAGE_H - MARGIN;
+    }
+
+    function ensureSpace(needed: number) {
+      if (y - needed < MARGIN) newPage();
+    }
+
+    function drawText(text: string, opts: { size?: number; bold?: boolean; color?: ReturnType<typeof rgb>; indent?: number }) {
+      const font = opts.bold ? boldFont : regularFont;
+      const size = opts.size ?? 10;
+      const color = opts.color ?? rgb(0.1, 0.1, 0.1);
+      const x = MARGIN + (opts.indent ?? 0);
+      const maxW = CONTENT_W - (opts.indent ?? 0);
+
+      // Wrap long text
+      const words = text.split(' ');
+      let line = '';
+      const lines: string[] = [];
+      for (const word of words) {
+        const candidate = line ? `${line} ${word}` : word;
+        if (font.widthOfTextAtSize(candidate, size) > maxW && line) {
+          lines.push(line);
+          line = word;
+        } else {
+          line = candidate;
+        }
+      }
+      if (line) lines.push(line);
+
+      for (const l of lines) {
+        ensureSpace(LINE_H);
+        page.drawText(l, { x, y, size, font, color });
+        y -= LINE_H;
+      }
+    }
+
+    // Title
+    drawText(`Chat Export — ${roomKey}`, { size: 16, bold: true });
+    drawText(`Exported ${new Date().toLocaleDateString('en-AU', { year: 'numeric', month: 'long', day: 'numeric' })}`, { size: 9, color: rgb(0.5, 0.5, 0.5) });
+    y -= LINE_H;
+
+    // Horizontal rule
+    page.drawLine({ start: { x: MARGIN, y }, end: { x: PAGE_W - MARGIN, y }, thickness: 0.5, color: rgb(0.8, 0.8, 0.8) });
+    y -= LINE_H;
+
+    const RICH_PREFIX = 'chat_rich:v1:';
+    let lastDate = '';
+
+    for (const m of rows) {
+      const msgDate = new Date(m.createdAt).toLocaleDateString('en-AU');
+      if (msgDate !== lastDate) {
+        ensureSpace(LINE_H * 2);
+        y -= 4;
+        drawText(msgDate, { size: 8, bold: true, color: rgb(0.45, 0.45, 0.45) });
+        lastDate = msgDate;
+      }
+
+      const sender = m.user?.fullName?.trim() || m.user?.email || 'Unknown';
+      const time = new Date(m.createdAt).toLocaleTimeString('en-AU', { hour: '2-digit', minute: '2-digit' });
+      let body = m.body;
+      if (body.startsWith(RICH_PREFIX)) {
+        try { body = (JSON.parse(body.slice(RICH_PREFIX.length)) as { body?: string })?.body ?? body; } catch { /* keep raw */ }
+      }
+
+      ensureSpace(LINE_H * 2);
+      drawText(`${sender}  ${time}`, { size: 9, bold: true, color: rgb(0.25, 0.25, 0.65) });
+      drawText(body, { size: 10, indent: 8 });
+      y -= 4;
+    }
+
+    return pdfDoc.save();
   }
 
   private encodeMessageBody(dto: PostChatMessageDto): string {

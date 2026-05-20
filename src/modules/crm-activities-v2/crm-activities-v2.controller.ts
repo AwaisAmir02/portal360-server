@@ -36,6 +36,12 @@ export class CrmActivitiesV2Controller {
   }
 
   @Roles(UserRole.USER, UserRole.CLIENT)
+  @Get('timeline/:id')
+  findOne(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
+    return this.service.findOne(user, id);
+  }
+
+  @Roles(UserRole.USER, UserRole.CLIENT)
   @Patch(':id')
   update(
     @CurrentUser() user: AuthenticatedUser,
