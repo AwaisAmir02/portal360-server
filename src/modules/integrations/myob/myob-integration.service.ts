@@ -25,6 +25,7 @@ import { IntegrationsRepository } from '../integrations.repository';
 import type { MyobCompanyFile } from './myob-oauth.service';
 import { MyobOAuthService } from './myob-oauth.service';
 import { MyobRepository } from './myob.repository';
+import { MyobCompanyRepository } from './myob-company.repository';
 import type { MyobSelectCompanyDto } from './dto/myob-select-company.dto';
 import type { MyobUpdateOnboardingDto } from './dto/myob-onboarding.dto';
 import type {
@@ -54,6 +55,7 @@ export class MyobIntegrationService {
   constructor(
     private readonly repo: IntegrationsRepository,
     private readonly myobRepo: MyobRepository,
+    private readonly companyRepo: MyobCompanyRepository,
     private readonly config: ConfigService,
     private readonly myobOAuth: MyobOAuthService,
     private readonly oauthState: IntegrationOAuthStateService,
@@ -99,7 +101,12 @@ export class MyobIntegrationService {
       const body = await res.text();
       throw new Error(`MYOB API error ${res.status}: ${body.slice(0, 200)}`);
     }
-    return res.json() as Promise<T>;
+    const text = await res.text();
+    try {
+      return JSON.parse(text) as T;
+    } catch (err) {
+      throw new Error(`MYOB API returned invalid JSON: ${text.slice(0, 200)}`);
+    }
   }
 
   private metaOf(conn: { metadata: unknown }): MyobMetadata {
@@ -226,16 +233,30 @@ export class MyobIntegrationService {
       },
     });
 
+    // Persist company file to multi-company table (mirrors Xero's XeroCompanyConnection)
+    if (companyFileId) {
+      await this.companyRepo.upsertCompany({
+        clientId: payload.clientId,
+        userId: payload.userId,
+        companyFileId,
+        companyFileName,
+        companyFileUri,
+      });
+    }
+
     this.logger.log({
       msg: 'myob_connected',
       clientId: payload.clientId,
       companyFileId,
     });
 
+    const totalCompanies = (await this.companyRepo.findAllForClient(payload.clientId)).length;
+
     return {
       provider: 'MYOB' as const,
       companyFileName: companyFileName ?? companyFileId,
       companyFiles: files,
+      totalCompanies,
     };
   }
 
@@ -355,6 +376,15 @@ export class MyobIntegrationService {
       },
     });
 
+    // Persist to multi-company connection table
+    await this.companyRepo.upsertCompany({
+      clientId,
+      companyFileId: dto.companyFileId,
+      companyFileName: companyName,
+      companyFileUri: dto.companyFileUri,
+      makePrimary: true,
+    });
+
     this.logger.log({ msg: 'myob_company_selected', clientId, companyFileId: dto.companyFileId });
 
     return {
@@ -391,6 +421,41 @@ export class MyobIntegrationService {
     }
 
     const [items, total] = await this.myobRepo.findSyncedContactsPage(clientId, skip, limit);
+    return { items, total, page, pageSize: limit };
+  }
+
+  async getSyncedInvoices(
+    actor: AuthenticatedUser,
+    options: { page?: number; pageSize?: number; q?: string } = {},
+  ) {
+    const clientId = this.requireOwner(actor);
+    const limit = Math.min(options.pageSize ?? 50, 100);
+    const page = Math.max(options.page ?? 1, 1);
+    const skip = (page - 1) * limit;
+
+    if (options.q) {
+      const all = await this.myobRepo.findSyncedResourceAll(clientId, 'Invoices');
+      const q = options.q.toLowerCase();
+      const filtered = all.filter((r) => {
+        const p = r.payload as Record<string, unknown>;
+        const docNum = String(p['Number'] ?? '').toLowerCase();
+        const customer = (p['Customer'] ?? p['Contact']) as Record<string, unknown> | undefined;
+        const customerName = String(
+          customer?.['CompanyName'] ?? customer?.['Name'] ?? customer?.['DisplayID'] ?? '',
+        ).toLowerCase();
+        return docNum.includes(q) || customerName.includes(q);
+      });
+      const total = filtered.length;
+      return { items: filtered.slice(skip, skip + limit), total, page, pageSize: limit };
+    }
+
+    const [items, total] = await this.repo.findSyncedRecordsPage(
+      clientId,
+      'MYOB',
+      'Invoices',
+      skip,
+      limit,
+    );
     return { items, total, page, pageSize: limit };
   }
 
@@ -690,7 +755,46 @@ export class MyobIntegrationService {
   async disconnect(actor: AuthenticatedUser) {
     const clientId = this.requireOwner(actor);
     const deleted = await this.repo.deleteConnections(clientId, 'MYOB');
+    await this.companyRepo.deactivateAll(clientId);
     this.logger.log({ msg: 'myob_disconnected', clientId });
     return { disconnected: deleted.count > 0, provider: 'MYOB' };
   }
+
+  // ─── 11. Multi-company management (Xero-parity) ──────────────────────────
+
+  async listConnectedCompanies(actor: AuthenticatedUser) {
+    const clientId = this.requireOwner(actor);
+    await this.companyRepo.ensureSinglePrimary(clientId);
+    return this.companyRepo.findAll(clientId);
+  }
+
+  async disconnectCompanyFile(actor: AuthenticatedUser, companyFileId: string) {
+    const clientId = this.requireOwner(actor);
+    await this.companyRepo.setIgnored(clientId, companyFileId, true);
+    await this.companyRepo.ensureSinglePrimary(clientId);
+
+    const remaining = await this.companyRepo.findAllForClient(clientId);
+    if (remaining.length === 0) {
+      await this.disconnect(actor);
+      return { disconnected: true, companyFileId, fullDisconnect: true };
+    }
+    return { disconnected: true, companyFileId, remainingCompanies: remaining.length };
+  }
+
+  async setPrimaryCompanyFile(actor: AuthenticatedUser, companyFileId: string) {
+    const clientId = this.requireOwner(actor);
+    const updated = await this.companyRepo.setPrimary(clientId, companyFileId);
+    return { updated: Boolean(updated) };
+  }
+
+  async setCompanyFileIgnored(actor: AuthenticatedUser, companyFileId: string, ignored: boolean) {
+    const clientId = this.requireOwner(actor);
+    await this.companyRepo.setIgnored(clientId, companyFileId, ignored);
+    return { updated: true };
+  }
+
+  async retrySyncAll(actor: AuthenticatedUser) {
+    return this.triggerSync(actor);
+  }
 }
+

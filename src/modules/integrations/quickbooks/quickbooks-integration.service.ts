@@ -14,6 +14,7 @@ import { IntegrationsRepository } from '../integrations.repository';
 import { isRecord } from '../mapping/json-guards';
 import { QuickbooksOAuthService } from './quickbooks-oauth.service';
 import { QuickbooksRepository } from './quickbooks.repository';
+import { QuickbooksCompanyRepository } from './quickbooks-company.repository';
 import { QuickbooksSyncService } from './quickbooks-sync.service';
 import type { CreateQuickbooksInvoiceDto } from './dto/quickbooks-invoice.dto';
 
@@ -30,6 +31,7 @@ export class QuickbooksIntegrationService {
     private readonly oauthState: IntegrationOAuthStateService,
     private readonly tokens: IntegrationTokenService,
     private readonly qbRepo: QuickbooksRepository,
+    private readonly companyRepo: QuickbooksCompanyRepository,
     private readonly qbSync: QuickbooksSyncService,
   ) {}
 
@@ -71,7 +73,6 @@ export class QuickbooksIntegrationService {
     return { url, state };
   }
 
-
   async completeOAuth(code: string, state: string, realmId: string | undefined) {
     const trimmedRealm = realmId?.trim();
     if (!trimmedRealm) {
@@ -85,11 +86,11 @@ export class QuickbooksIntegrationService {
     }
 
     const encryptionKey = this.getEncryptionKey();
-    const tokens = await this.qbOAuth.exchangeCodeForTokens(code);
-    const expiresAt = new Date(Date.now() + (tokens.expires_in ?? 3600) * 1000);
-    const accessEnc = encryptIntegrationSecret(tokens.access_token, encryptionKey);
-    const refreshEnc = tokens.refresh_token
-      ? encryptIntegrationSecret(tokens.refresh_token, encryptionKey)
+    const tokensData = await this.qbOAuth.exchangeCodeForTokens(code);
+    const expiresAt = new Date(Date.now() + (tokensData.expires_in ?? 3600) * 1000);
+    const accessEnc = encryptIntegrationSecret(tokensData.access_token, encryptionKey);
+    const refreshEnc = tokensData.refresh_token
+      ? encryptIntegrationSecret(tokensData.refresh_token, encryptionKey)
       : null;
     const useSandbox = this.resolveUseSandbox();
 
@@ -121,18 +122,31 @@ export class QuickbooksIntegrationService {
       },
     });
 
-    this.logger.log({ msg: 'quickbooks_connected', clientId: payload.clientId, realmId: trimmedRealm });
-
-    // Background full sync — don't block the OAuth callback response
-    void this.qbSync.syncFull(payload.clientId).catch((err: unknown) => {
-      this.logger.warn({
-        msg: 'quickbooks_initial_sync_failed',
-        clientId: payload.clientId,
-        error: err instanceof Error ? err.message : String(err),
-      });
+    // Upsert company file entry
+    const newIds = await this.companyRepo.upsertCompany({
+      clientId: payload.clientId,
+      userId: payload.userId,
+      realmId: trimmedRealm,
     });
 
-    return { provider: 'QUICKBOOKS' as const, realmId: trimmedRealm };
+    this.logger.log({ msg: 'quickbooks_connected', clientId: payload.clientId, realmId: trimmedRealm });
+
+    // Background full sync after initial connection
+    if (newIds.length > 0) {
+      void this.qbSync.syncFull(payload.clientId).catch((err: unknown) => {
+        this.logger.warn({
+          msg: 'quickbooks_initial_sync_failed',
+          clientId: payload.clientId,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      });
+    }
+
+    return {
+      provider: 'QUICKBOOKS' as const,
+      realmId: trimmedRealm,
+      totalCompanies: (await this.companyRepo.findAllForClient(payload.clientId)).length,
+    };
   }
 
   // ─── Connection ────────────────────────────────────────────────────────────
@@ -140,6 +154,7 @@ export class QuickbooksIntegrationService {
   async disconnect(actor: AuthenticatedUser) {
     const clientId = this.requireOwner(actor);
     await this.repo.deleteConnections(clientId, 'QUICKBOOKS');
+    await this.companyRepo.deactivateAll(clientId);
     this.logger.log({ msg: 'quickbooks_disconnected', clientId });
     return { disconnected: true };
   }
@@ -156,6 +171,7 @@ export class QuickbooksIntegrationService {
         tokenFreshnessWindowMinutes: null,
         realmId: null,
         companyName: null,
+        totalCompanies: 0,
       };
     }
 
@@ -164,14 +180,16 @@ export class QuickbooksIntegrationService {
     const remainingMs = Math.max(0, expiresAt - Date.now());
     const tokenFreshnessWindowMinutes = Math.floor(remainingMs / 60000);
     const reconnectRequired =
-      Boolean(conn.lastSyncError) &&
-      /refresh token|invalid_grant|reconnect/i.test(conn.lastSyncError ?? '');
-    const connectionHealth =
-      reconnectRequired || tokenFreshnessWindowMinutes <= 0
-        ? 'degraded'
-        : conn.lastSyncError
-          ? 'warning'
-          : 'healthy';
+      conn.status === 'needs_reauth' ||
+      (Boolean(conn.lastSyncError) &&
+        /refresh token|invalid_grant|reconnect/i.test(conn.lastSyncError ?? ''));
+    const connectionHealth = reconnectRequired
+      ? 'degraded'
+      : conn.lastSyncError
+        ? 'warning'
+        : 'healthy';
+
+    const companies = await this.companyRepo.findAllForClient(clientId);
 
     return {
       connected: true,
@@ -180,6 +198,7 @@ export class QuickbooksIntegrationService {
       tokenFreshnessWindowMinutes,
       realmId: conn.externalOrgId,
       companyName: (meta.companyName as string | undefined) ?? conn.externalOrgName ?? null,
+      totalCompanies: companies.length,
       lastSyncAt: conn.lastSyncAt,
       lastSyncError: conn.lastSyncError,
     };
@@ -197,6 +216,57 @@ export class QuickbooksIntegrationService {
       });
     });
     return { queued: true };
+  }
+
+  async retrySyncAll(actor: AuthenticatedUser) {
+    return this.triggerSyncAll(actor);
+  }
+
+  // ─── Company / Tenants ─────────────────────────────────────────────────────
+
+  async listCompaniesWithStats(actor: AuthenticatedUser) {
+    const clientId = this.requireOwner(actor);
+    await this.companyRepo.ensureSinglePrimary(clientId);
+    return this.companyRepo.findAllWithStats(clientId);
+  }
+
+  async listCompanies(actor: AuthenticatedUser) {
+    const clientId = this.requireOwner(actor);
+    await this.companyRepo.ensureSinglePrimary(clientId);
+    return this.companyRepo.findAll(clientId);
+  }
+
+  async disconnectCompany(actor: AuthenticatedUser, realmId: string) {
+    const clientId = this.requireOwner(actor);
+
+    await this.companyRepo.setIgnored(clientId, realmId, true);
+    await this.companyRepo.ensureSinglePrimary(clientId);
+
+    const remaining = await this.companyRepo.findAllForClient(clientId);
+    if (remaining.length === 0) {
+      await this.disconnect(actor);
+      return { disconnected: true, realmId, fullDisconnect: true };
+    }
+    return { disconnected: true, realmId, remainingCompanies: remaining.length };
+  }
+
+  async setPrimaryCompany(actor: AuthenticatedUser, realmId: string) {
+    const clientId = this.requireOwner(actor);
+    const updated = await this.companyRepo.setPrimary(clientId, realmId);
+    if (updated) {
+      await this.repo.updateConnectionExternalOrg(clientId, 'QUICKBOOKS', {
+        externalOrgId: updated.realmId,
+        externalOrgName: updated.companyName ?? 'Unknown',
+      });
+      void this.qbSync.syncFull(clientId).catch(() => undefined);
+    }
+    return { updated: Boolean(updated) };
+  }
+
+  async setCompanyIgnored(actor: AuthenticatedUser, realmId: string, ignored: boolean) {
+    const clientId = this.requireOwner(actor);
+    await this.companyRepo.setIgnored(clientId, realmId, ignored);
+    return { updated: true };
   }
 
   // ─── Company Info ──────────────────────────────────────────────────────────
@@ -339,7 +409,18 @@ export class QuickbooksIntegrationService {
     return { data, total, page, limit };
   }
 
-  // ─── Generic Synced Record Lookup ──────────────────────────────────────────
+  async getAccountSummary(clientId: string) {
+    const all = await this.repo.findSyncedRecordsAll(clientId, 'QUICKBOOKS', 'Account');
+    const typeCounts: Record<string, number> = {};
+    for (const r of all) {
+      const p = r.payload as Record<string, unknown>;
+      const t = String(p.AccountType ?? 'Unknown');
+      typeCounts[t] = (typeCounts[t] ?? 0) + 1;
+    }
+    return { total: all.length, byType: typeCounts };
+  }
+
+  // ─── Generic Record Lookup ─────────────────────────────────────────────────
 
   async findSyncedRecord(clientId: string, resourceType: string, externalId: string) {
     const all = await this.repo.findSyncedRecordsAll(clientId, 'QUICKBOOKS', resourceType);
@@ -389,6 +470,38 @@ export class QuickbooksIntegrationService {
       quickbooksOnboarding: updated,
     });
     return updated;
+  }
+
+  // ─── Accounting settings ───────────────────────────────────────────────────
+
+  async getAccountingSettings(actor: AuthenticatedUser) {
+    const clientId = this.requireOwner(actor);
+    const conn = await this.qbRepo.findConnection(clientId);
+    if (!conn) return { connected: false as const, settings: {} };
+    const meta = (conn.metadata ?? {}) as Record<string, unknown>;
+    return {
+      connected: true as const,
+      settings: {
+        defaultIncomeAccountId: (meta.defaultIncomeAccountId as string) ?? null,
+        defaultExpenseAccountId: (meta.defaultExpenseAccountId as string) ?? null,
+        defaultTaxCodeRef: (meta.defaultTaxCodeRef as string) ?? null,
+      },
+    };
+  }
+
+  async updateAccountingSettings(
+    actor: AuthenticatedUser,
+    dto: {
+      defaultIncomeAccountId?: string;
+      defaultExpenseAccountId?: string;
+      defaultTaxCodeRef?: string;
+    },
+  ) {
+    const clientId = this.requireOwner(actor);
+    const conn = await this.qbRepo.findConnection(clientId);
+    if (!conn) throw new BadRequestException('QuickBooks is not connected for this workspace.');
+    await this.repo.patchConnectionMetadata(clientId, 'QUICKBOOKS', dto);
+    return { settings: dto };
   }
 
   // ─── Invoice Creation ──────────────────────────────────────────────────────
@@ -450,7 +563,6 @@ export class QuickbooksIntegrationService {
     const created = (json.Invoice ?? json.invoice) as Record<string, unknown> | undefined;
     if (!created) throw new BadRequestException('QuickBooks did not return invoice details.');
 
-    // Mirror in local DB
     const invoiceId = String(created.Id ?? '');
     if (invoiceId) {
       await this.repo.upsertSyncedRows(clientId, 'QUICKBOOKS', 'Invoice', [
@@ -465,5 +577,21 @@ export class QuickbooksIntegrationService {
       invoiceId: created.Id ?? null,
       docNumber: created.DocNumber ?? null,
     };
+  }
+
+  // ─── Unmapped companies ────────────────────────────────────────────────────
+
+  async getUnmappedCompanies(clientId: string) {
+    const all = await this.repo.findSyncedRecordsAll(clientId, 'QUICKBOOKS', 'Customer');
+    return all.map((r) => {
+      const p = (r.payload ?? {}) as Record<string, unknown>;
+      return {
+        externalId: r.externalId,
+        displayName: p.DisplayName ?? null,
+        companyName: p.CompanyName ?? null,
+        email: (p.PrimaryEmailAddr as Record<string, unknown> | undefined)?.Address ?? null,
+        syncedAt: r.syncedAt,
+      };
+    });
   }
 }

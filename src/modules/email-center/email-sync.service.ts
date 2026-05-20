@@ -383,7 +383,11 @@ export class EmailSyncService {
       where: {
         id: dto.accountId,
         clientId: actor.clientId,
-        OR: [{ userId: actor.userId }, { allowOrgSend: true }],
+        OR: [
+          { userId: actor.userId },
+          { allowOrgSend: true },
+          { sharedMailboxId: { not: null } },
+        ],
       },
     });
     if (!account) throw new Error('Email account not found');

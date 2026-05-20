@@ -168,6 +168,25 @@ export class ApprovalsService {
           data: { state: resolve, resolvedAt: new Date(), resolvedBy: actor.userId },
         });
 
+        // Keep legacy task flags in sync (CRM badges, entity workspace, exports).
+        if (resolve === ApprovalState.APPROVED) {
+          await tx.task.update({
+            where: { id: request.taskId },
+            data:
+              request.kind === ApprovalKind.CLIENT
+                ? { clientApproval: true }
+                : { internalApproval: true },
+          });
+        } else if (resolve === ApprovalState.REJECTED) {
+          await tx.task.update({
+            where: { id: request.taskId },
+            data:
+              request.kind === ApprovalKind.CLIENT
+                ? { clientApproval: false }
+                : { internalApproval: false },
+          });
+        }
+
         if (resolve === ApprovalState.REJECTED) {
           // Post rejection comment on task
           await tx.comment.create({
@@ -305,6 +324,10 @@ export class ApprovalsService {
             skipDuplicates: true,
           });
         }
+        await tx.task.update({
+          where: { id: taskId },
+          data: { internalApproval: false },
+        });
       }
 
       if (targetStatus.awaitingClientApproval) {
@@ -336,6 +359,10 @@ export class ApprovalsService {
             userId: m.id,
           })),
           skipDuplicates: true,
+        });
+        await tx.task.update({
+          where: { id: taskId },
+          data: { clientApproval: false },
         });
       }
     });

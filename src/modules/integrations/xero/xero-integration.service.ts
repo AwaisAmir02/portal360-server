@@ -758,10 +758,12 @@ export class XeroIntegrationService {
     },
   ) {
     const clientId = this.requireOwner(actor);
+
     const conn = await this.repo.findConnectionByClientProvider(
       clientId,
       IntegrationProvider.XERO,
     );
+
     if (!conn?.externalOrgId) {
       throw new BadRequestException('Xero is not connected');
     }
@@ -770,13 +772,26 @@ export class XeroIntegrationService {
     const resourceType = params.resourceType.trim();
     const force = params.force === true;
 
-    const activeNonIgnoredIds = await this.companyRepo.findActiveNonIgnoredTenantIds(clientId);
+    const activeNonIgnoredIds =
+      await this.companyRepo.findActiveNonIgnoredTenantIds(clientId);
+
     if (!activeNonIgnoredIds.includes(tenantId)) {
-      return { items: [], total: 0, page: 1, pageSize: params.pageSize ?? 50 };
+      return {
+        items: [],
+        total: 0,
+        page: 1,
+        pageSize: params.pageSize ?? 50,
+      };
     }
 
     try {
-      await this.refreshPrimaryTenantCache({ clientId, tenantId, conn, resourceType, force });
+      await this.refreshPrimaryTenantCache({
+        clientId,
+        tenantId,
+        conn,
+        resourceType,
+        force,
+      });
     } catch (err) {
       this.logger.warn({
         msg: 'xero_cached_records_refresh_failed',
@@ -786,6 +801,7 @@ export class XeroIntegrationService {
         error: err instanceof Error ? err.message : String(err),
       });
     }
+
     const page = Math.max(1, params.page ?? 1);
     const pageSize = Math.min(200, Math.max(1, params.pageSize ?? 50));
     const sortBy = params.sortBy ?? 'updatedAt';
@@ -793,15 +809,20 @@ export class XeroIntegrationService {
     const q = params.q?.trim().toLowerCase() ?? '';
 
     const MAX_ROWS = 5000;
-    const rows = await (this.prisma as any).xeroResourceItem.findMany({
-      where: { clientId, tenantId, resource: resourceType },
+
+    const rows = await (this.prisma as any).syncedExternalRecord.findMany({
+      where: {
+        clientId,
+        provider: IntegrationProvider.XERO,
+        resourceType,
+      },
       take: MAX_ROWS,
       orderBy: { updatedAt: 'desc' },
       select: {
         id: true,
         externalId: true,
         payload: true,
-        createdAt: true,
+        syncedAt: true,
         updatedAt: true,
       },
     });
@@ -813,11 +834,12 @@ export class XeroIntegrationService {
         row.externalId,
         row.payload,
       );
+
       return {
         id: row.id,
         externalId: row.externalId,
         payload: row.payload,
-        syncedAt: row.createdAt,
+        syncedAt: row.syncedAt,
         updatedAt: row.updatedAt,
         summary: mapSyncedPayloadToListSummary(
           IntegrationProvider.XERO,
@@ -831,44 +853,53 @@ export class XeroIntegrationService {
 
     const filtered = q
       ? mapped.filter((row) => {
-          const hay = [
-            row.summary.label,
-            row.summary.sublabel,
-            row.summary.status,
-            row.externalId,
-            row.detail?.xeroContact?.name,
-            row.detail?.xeroContact?.email,
-            row.detail?.xeroInvoice?.invoiceNumber,
-            row.detail?.xeroInvoice?.contact?.name,
-          ]
-            .filter(Boolean)
-            .join(' ')
-            .toLowerCase();
-          return hay.includes(q);
-        })
+        const hay = [
+          row.summary.label,
+          row.summary.sublabel,
+          row.summary.status,
+          row.externalId,
+          row.detail?.xeroContact?.name,
+          row.detail?.xeroContact?.email,
+          row.detail?.xeroInvoice?.invoiceNumber,
+          row.detail?.xeroInvoice?.contact?.name,
+        ]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase();
+
+        return hay.includes(q);
+      })
       : mapped;
 
     filtered.sort((a, b) => {
       const dir = sortDir === 'asc' ? 1 : -1;
+
       if (sortBy === 'label') {
         return (
-          (a.summary.label ?? '').localeCompare(b.summary.label ?? '', undefined, {
-            sensitivity: 'base',
-          }) * dir
+          (a.summary.label ?? '').localeCompare(
+            b.summary.label ?? '',
+            undefined,
+            { sensitivity: 'base' },
+          ) * dir
         );
       }
+
       if (sortBy === 'status') {
         return (
-          (a.summary.status ?? '').localeCompare(b.summary.status ?? '', undefined, {
-            sensitivity: 'base',
-          }) * dir
+          (a.summary.status ?? '').localeCompare(
+            b.summary.status ?? '',
+            undefined,
+            { sensitivity: 'base' },
+          ) * dir
         );
       }
+
       if (sortBy === 'amount') {
         const av = a.summary.amount ?? 0;
         const bv = b.summary.amount ?? 0;
         return (av - bv) * dir;
       }
+
       return (a.updatedAt.getTime() - b.updatedAt.getTime()) * dir;
     });
 
@@ -876,7 +907,12 @@ export class XeroIntegrationService {
     const start = (page - 1) * pageSize;
     const items = filtered.slice(start, start + pageSize);
 
-    return { items, total, page, pageSize };
+    return {
+      items,
+      total,
+      page,
+      pageSize,
+    };
   }
 
   // ─── Sync ─────────────────────────────────────────────────────────────────
@@ -1123,12 +1159,12 @@ export class XeroIntegrationService {
         ? dto.lineItems
         : dto.amount != null && dto.description?.trim()
           ? [
-              {
-                description: dto.description.trim(),
-                quantity: 1,
-                unitAmount: Number(dto.amount),
-              },
-            ]
+            {
+              description: dto.description.trim(),
+              quantity: 1,
+              unitAmount: Number(dto.amount),
+            },
+          ]
           : null;
     if (!lines?.length) {
       throw new BadRequestException('At least one line item is required.');

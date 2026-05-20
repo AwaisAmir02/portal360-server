@@ -63,4 +63,23 @@ export class ChatController {
     );
     res.send(csv);
   }
+
+  @Roles(UserRole.USER)
+  @Get('export/pdf')
+  @ApiOperation({ summary: 'Export chat messages as PDF' })
+  @ApiResponse({ status: 200 })
+  async exportPdf(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query() query: ListChatQueryDto,
+    @Res() res: Response,
+  ) {
+    const pdfBytes = await this.chatService.exportPdf(user, query);
+    const roomKey = query.roomKey?.trim() || 'general';
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="chat-${roomKey}-${Date.now()}.pdf"`,
+    );
+    res.end(Buffer.from(pdfBytes));
+  }
 }

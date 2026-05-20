@@ -6,7 +6,6 @@ import {
 import {
   CrmActivityStatusV2,
   EmailFolder,
-  EmailMessageStatus,
   Prisma,
   SharedMailboxType,
   TaskStatus,
@@ -15,9 +14,13 @@ import { randomUUID } from 'crypto';
 import type { AuthenticatedUser } from '../../common/interfaces/authenticated-user.interface';
 import { PrismaService } from '../../prisma/prisma.service';
 import { WorkflowAutomationService } from '../workflow-automation/workflow-automation.service';
+import { AzureOpenAiService } from '../../common/services/azure-openai.service';
 import { ListEmailMessagesDto } from './dto/list-email-messages.dto';
 import { SaveDraftDto } from './dto/save-draft.dto';
-import { BulkUpdateMessagesDto, UpdateMessageDto } from './dto/update-message.dto';
+import {
+  BulkUpdateMessagesDto,
+  UpdateMessageDto,
+} from './dto/update-message.dto';
 
 const MESSAGE_SELECT = {
   id: true,
@@ -62,18 +65,23 @@ export class EmailMessagesService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly workflowAutomation: WorkflowAutomationService,
+    private readonly azureOpenAi: AzureOpenAiService,
   ) {}
 
   private requireClient(actor: AuthenticatedUser): string {
-    if (!actor.clientId) throw new ForbiddenException('Client context required');
+    if (!actor.clientId)
+      throw new ForbiddenException('Client context required');
     return actor.clientId;
   }
 
-  private visibleMessageScope(actor: AuthenticatedUser): Prisma.EmailMessageWhereInput {
+  private visibleMessageScope(
+    actor: AuthenticatedUser,
+  ): Prisma.EmailMessageWhereInput {
     return {
       OR: [
         { account: { userId: actor.userId } },
         { account: { orgVisible: true } },
+        { account: { sharedMailboxId: { not: null } } },
         {
           AND: [
             { crmEntityId: { not: null } },
@@ -94,14 +102,23 @@ export class EmailMessagesService {
       where: {
         AND: [{ id: messageId }, { clientId }, this.visibleMessageScope(actor)],
       },
-      select: { id: true, externalId: true, receivedAt: true, crmEntityId: true },
+      select: {
+        id: true,
+        externalId: true,
+        receivedAt: true,
+        crmEntityId: true,
+      },
     });
     if (!message) throw new NotFoundException('Message not found');
     return message;
   }
 
   private normalizeAddresses(addresses?: string[]) {
-    return [...new Set((addresses ?? []).map((value) => value.trim()).filter(Boolean))];
+    return [
+      ...new Set(
+        (addresses ?? []).map((value) => value.trim()).filter(Boolean),
+      ),
+    ];
   }
 
   private stripHtml(html?: string | null) {
@@ -152,6 +169,10 @@ export class EmailMessagesService {
     }
     if (dto.sharedMailboxId) {
       where.account = { sharedMailboxId: dto.sharedMailboxId };
+    } else if (dto.mailboxScope === 'shared') {
+      and.push({ account: { sharedMailboxId: { not: null } } });
+    } else if (dto.mailboxScope === 'accounts') {
+      and.push({ account: { sharedMailboxId: null } });
     }
 
     const [messages, total, unreadCount] = await this.prisma.$transaction([
@@ -185,16 +206,16 @@ export class EmailMessagesService {
     const clientId = this.requireClient(actor);
     const message = await this.prisma.emailMessage.findFirst({
       where: {
-        AND: [
-          { id: messageId },
-          { clientId },
-          this.visibleMessageScope(actor),
-        ],
+        AND: [{ id: messageId }, { clientId }, this.visibleMessageScope(actor)],
       },
       include: {
         tags: { include: { tag: true } },
-        account: { select: { emailAddress: true, provider: true, displayName: true } },
-        assignedTo: { select: { id: true, firstName: true, lastName: true, email: true } },
+        account: {
+          select: { emailAddress: true, provider: true, displayName: true },
+        },
+        assignedTo: {
+          select: { id: true, firstName: true, lastName: true, email: true },
+        },
         thread: { select: { id: true, subject: true, messageCount: true } },
       },
     });
@@ -210,7 +231,11 @@ export class EmailMessagesService {
     return { ...message, tags: message.tags.map((t) => t.tag) };
   }
 
-  async update(actor: AuthenticatedUser, messageId: string, dto: UpdateMessageDto) {
+  async update(
+    actor: AuthenticatedUser,
+    messageId: string,
+    dto: UpdateMessageDto,
+  ) {
     await this.requireManageableMessage(actor, messageId);
 
     const updated = await this.prisma.emailMessage.update({
@@ -223,8 +248,12 @@ export class EmailMessagesService {
         ...(dto.isPrivate !== undefined && { isPrivate: dto.isPrivate }),
         ...(dto.folder !== undefined && { folder: dto.folder }),
         ...(dto.status !== undefined && { status: dto.status }),
-        ...(dto.assignedToId !== undefined && { assignedToId: dto.assignedToId }),
-        ...(dto.internalNote !== undefined && { internalNote: dto.internalNote }),
+        ...(dto.assignedToId !== undefined && {
+          assignedToId: dto.assignedToId,
+        }),
+        ...(dto.internalNote !== undefined && {
+          internalNote: dto.internalNote,
+        }),
         ...(dto.crmEntityId !== undefined && { crmEntityId: dto.crmEntityId }),
       },
       select: MESSAGE_SELECT,
@@ -271,7 +300,9 @@ export class EmailMessagesService {
 
   async removeTag(actor: AuthenticatedUser, messageId: string, tagId: string) {
     await this.requireManageableMessage(actor, messageId);
-    await this.prisma.emailMessageTag.deleteMany({ where: { messageId, tagId } });
+    await this.prisma.emailMessageTag.deleteMany({
+      where: { messageId, tagId },
+    });
     return { success: true };
   }
 
@@ -281,7 +312,11 @@ export class EmailMessagesService {
       where: {
         id: dto.accountId,
         clientId,
-        OR: [{ userId: actor.userId }, { allowOrgSend: true }, { orgVisible: true }],
+        OR: [
+          { userId: actor.userId },
+          { allowOrgSend: true },
+          { orgVisible: true },
+        ],
       },
       select: {
         id: true,
@@ -308,7 +343,8 @@ export class EmailMessagesService {
       })),
     ];
     const subject = dto.subject?.trim() || '(no subject)';
-    const snippet = (bodyText ?? this.stripHtml(bodyHtml)).slice(0, 240) || null;
+    const snippet =
+      (bodyText ?? this.stripHtml(bodyHtml)).slice(0, 240) || null;
 
     if (dto.draftId) {
       const existing = await this.requireManageableMessage(actor, dto.draftId);
@@ -372,9 +408,7 @@ export class EmailMessagesService {
       where,
       _count: { id: true },
     });
-    return Object.fromEntries(
-      rows.map((r) => [r.folder, r._count.id]),
-    );
+    return Object.fromEntries(rows.map((r) => [r.folder, r._count.id]));
   }
 
   async importMessage(data: {
@@ -497,7 +531,9 @@ export class EmailMessagesService {
       if (!existingTask) {
         const dueDate =
           typeof sharedMailbox.defaultTaskDueDays === 'number'
-            ? new Date(Date.now() + sharedMailbox.defaultTaskDueDays * 86_400_000)
+            ? new Date(
+                Date.now() + sharedMailbox.defaultTaskDueDays * 86_400_000,
+              )
             : null;
         const status =
           sharedMailbox.defaultTaskStatus === TaskStatus.COMPLETED
@@ -532,9 +568,7 @@ export class EmailMessagesService {
     }
 
     const isNewInbox =
-      !existedBefore &&
-      data.folder === EmailFolder.INBOX &&
-      account?.userId;
+      !existedBefore && data.folder === EmailFolder.INBOX && account?.userId;
     if (isNewInbox) {
       void this.workflowAutomation.handleEmailReceived(
         data.clientId,
@@ -582,9 +616,6 @@ export class EmailMessagesService {
       tone?: 'professional' | 'friendly' | 'formal';
     },
   ) {
-    const OpenAI = (await import('openai')).default;
-    const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
-
     let entityContext = '';
     if (opts.entityId) {
       const entity = await this.prisma.crmEntityV2.findFirst({
@@ -593,7 +624,6 @@ export class EmailMessagesService {
           entityName: true,
           entityType: true,
           email: true,
-          phone: true,
           notes: true,
           activities: {
             orderBy: { happenedAt: 'desc' },
@@ -619,19 +649,16 @@ export class EmailMessagesService {
           : 'Use clear and professional language.';
 
     const systemPrompt = `You are an email drafting assistant for an accounting firm. ${toneInstruction} Write only the email body (no subject line, no greeting unless requested). Keep it concise.`;
-
     const userContent = `${entityContext}\nRequest: ${opts.prompt}${opts.existingBody ? `\n\nExisting draft:\n${opts.existingBody}` : ''}`;
 
-    const response = await openai.chat.completions.create({
-      model: 'gpt-4o-mini',
+    const draft = await this.azureOpenAi.chat({
       messages: [
         { role: 'system', content: systemPrompt },
         { role: 'user', content: userContent },
       ],
-      max_tokens: 800,
+      maxTokens: 800,
     });
 
-    const draft = response.choices[0]?.message?.content ?? '';
     return { draft };
   }
 }

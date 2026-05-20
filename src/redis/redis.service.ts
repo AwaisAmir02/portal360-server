@@ -178,7 +178,11 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     if (this.redisDisabled || !this.client) {
       return this.memoryGet(key);
     }
-    return this.client.get(key);
+    try {
+      return await this.client.get(key);
+    } catch {
+      return this.memoryGet(key);
+    }
   }
 
   async setex(key: string, seconds: number, value: string): Promise<void> {
@@ -186,7 +190,12 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
       this.memorySetex(key, seconds, value);
       return;
     }
-    await this.client.setex(key, seconds, value);
+    try {
+      await this.client.setex(key, seconds, value);
+    } catch (e) {
+      this.logger.warn(`Redis setex failed, using memory fallback: ${(e as Error).message}`);
+      this.memorySetex(key, seconds, value);
+    }
   }
 
   async setNxEx(
@@ -195,14 +204,18 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     value: string,
   ): Promise<boolean> {
     if (this.redisDisabled || !this.client) {
-      if (this.memoryGet(key) !== null) {
-        return false;
-      }
+      if (this.memoryGet(key) !== null) return false;
       this.memorySetex(key, seconds, value);
       return true;
     }
-    const result = await this.client.set(key, value, 'EX', seconds, 'NX');
-    return result === 'OK';
+    try {
+      const result = await this.client.set(key, value, 'EX', seconds, 'NX');
+      return result === 'OK';
+    } catch {
+      if (this.memoryGet(key) !== null) return false;
+      this.memorySetex(key, seconds, value);
+      return true;
+    }
   }
 
   async del(...keys: string[]): Promise<void> {
@@ -210,7 +223,11 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
       this.memoryDel(...keys);
       return;
     }
-    if (keys.length) await this.client.del(...keys);
+    try {
+      if (keys.length) await this.client.del(...keys);
+    } catch {
+      this.memoryDel(...keys);
+    }
   }
 
   async sadd(key: string, member: string): Promise<void> {

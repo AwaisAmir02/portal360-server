@@ -10,18 +10,18 @@ import {
   Patch,
   Post,
   Query,
-  Res,
 } from '@nestjs/common';
-import type { Response } from 'express';
 import {
   ApiBearerAuth,
   ApiOperation,
   ApiParam,
-  ApiQuery,
   ApiTags,
 } from '@nestjs/swagger';
-import { EmailSyncTimeframe, IntegrationProvider, UserRole } from '@prisma/client';
-import { Public } from '../../common/decorators/public.decorator';
+import {
+  EmailSyncTimeframe,
+  IntegrationProvider,
+  UserRole,
+} from '@prisma/client';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
 import type { AuthenticatedUser } from '../../common/interfaces/authenticated-user.interface';
@@ -31,11 +31,17 @@ import { GmailOAuthService } from '../integrations/email/gmail-oauth.service';
 import { OutlookOAuthService } from '../integrations/email/outlook-oauth.service';
 import { IntegrationOAuthStateService } from '../integrations/integration-oauth-state.service';
 import { ConfigService } from '@nestjs/config';
-import { handleEmailOAuthBrowserCallback } from '../integrations/email/email-oauth-callback.handler';
 import { CreateEmailAccountDto } from './dto/create-email-account.dto';
-import { CreateEmailRuleDto, UpdateEmailRuleDto, TestEmailRuleDto } from './dto/create-email-rule.dto';
+import {
+  CreateEmailRuleDto,
+  UpdateEmailRuleDto,
+  TestEmailRuleDto,
+} from './dto/create-email-rule.dto';
 import { CreateEmailSignatureDto } from './dto/create-email-signature.dto';
-import { CreateEmailTagDto, UpdateEmailTagDto } from './dto/create-email-tag.dto';
+import {
+  CreateEmailTagDto,
+  UpdateEmailTagDto,
+} from './dto/create-email-tag.dto';
 import {
   CreateEmailTemplateDto,
   UpdateEmailTemplateDto,
@@ -47,7 +53,11 @@ import {
 import { ListEmailMessagesDto } from './dto/list-email-messages.dto';
 import { SaveDraftDto } from './dto/save-draft.dto';
 import { SendMessageDto } from './dto/send-message.dto';
-import { BulkUpdateMessagesDto, UpdateMessageDto } from './dto/update-message.dto';
+import {
+  BulkUpdateMessagesDto,
+  UpdateMessageDto,
+} from './dto/update-message.dto';
+import { UpdateEmailAccountDto } from './dto/update-email-account.dto';
 import { EmailAccountsService } from './email-accounts.service';
 import { EmailMessagesService } from './email-messages.service';
 import { EmailRulesService } from './email-rules.service';
@@ -74,11 +84,16 @@ export class EmailCenterController {
     private readonly outlookService: OutlookIntegrationService,
     private readonly oauthState: IntegrationOAuthStateService,
     private readonly config: ConfigService,
-  ) { }
+  ) {}
 
   private buildOAuthEmailSettings(query: Record<string, string | undefined>) {
-    const syncTimeframe = query.syncTimeframe?.trim() || EmailSyncTimeframe.LAST_12_MONTHS;
-    if (!Object.values(EmailSyncTimeframe).includes(syncTimeframe as EmailSyncTimeframe)) {
+    const syncTimeframe =
+      query.syncTimeframe?.trim() || EmailSyncTimeframe.LAST_12_MONTHS;
+    if (
+      !Object.values(EmailSyncTimeframe).includes(
+        syncTimeframe as EmailSyncTimeframe,
+      )
+    ) {
       throw new BadRequestException('Invalid sync timeframe');
     }
     return {
@@ -111,6 +126,7 @@ export class EmailCenterController {
       provider: IntegrationProvider.GMAIL,
       source: 'email_center',
       redirectPath: '/communicationcenter',
+      sharedMailboxId: query.sharedMailboxId?.trim() || null,
       emailAccountSettings: this.buildOAuthEmailSettings(query),
     });
     const url = this.gmailOAuth.buildAuthorizeUrl(state);
@@ -135,6 +151,7 @@ export class EmailCenterController {
       provider: IntegrationProvider.OUTLOOK,
       source: 'email_center',
       redirectPath: '/communicationcenter',
+      sharedMailboxId: query.sharedMailboxId?.trim() || null,
       emailAccountSettings: this.buildOAuthEmailSettings(query),
     });
     const url = this.outlookOAuth.buildAuthorizeUrl(state);
@@ -152,7 +169,9 @@ export class EmailCenterController {
 
   @Roles(UserRole.USER, UserRole.CLIENT)
   @Post('accounts')
-  @ApiOperation({ summary: 'Connect a new email account (IMAP or already-OAuth-ed)' })
+  @ApiOperation({
+    summary: 'Connect a new email account (IMAP or already-OAuth-ed)',
+  })
   connectAccount(
     @CurrentUser() actor: AuthenticatedUser,
     @Body() dto: CreateEmailAccountDto,
@@ -161,22 +180,27 @@ export class EmailCenterController {
   }
 
   @Roles(UserRole.USER, UserRole.CLIENT)
-  @Patch('accounts/:id/default')
-  @ApiOperation({ summary: 'Set account as default' })
-  setDefault(
+  @Patch('accounts/:id')
+  @ApiOperation({ summary: 'Update connected email account settings' })
+  updateAccount(
     @CurrentUser() actor: AuthenticatedUser,
     @Param('id') id: string,
+    @Body() dto: UpdateEmailAccountDto,
   ) {
+    return this.accountsService.update(actor, id, dto);
+  }
+
+  @Roles(UserRole.USER, UserRole.CLIENT)
+  @Patch('accounts/:id/default')
+  @ApiOperation({ summary: 'Set account as default' })
+  setDefault(@CurrentUser() actor: AuthenticatedUser, @Param('id') id: string) {
     return this.accountsService.setDefault(actor, id);
   }
 
   @Roles(UserRole.USER, UserRole.CLIENT)
   @Delete('accounts/:id')
   @ApiOperation({ summary: 'Disconnect email account' })
-  disconnect(
-    @CurrentUser() actor: AuthenticatedUser,
-    @Param('id') id: string,
-  ) {
+  disconnect(@CurrentUser() actor: AuthenticatedUser, @Param('id') id: string) {
     return this.accountsService.disconnect(actor, id);
   }
 
@@ -251,16 +275,15 @@ export class EmailCenterController {
   @Roles(UserRole.USER, UserRole.CLIENT)
   @Get('messages/:id')
   @ApiOperation({ summary: 'Get message detail (auto-marks read)' })
-  getMessage(
-    @CurrentUser() actor: AuthenticatedUser,
-    @Param('id') id: string,
-  ) {
+  getMessage(@CurrentUser() actor: AuthenticatedUser, @Param('id') id: string) {
     return this.messagesService.getDetail(actor, id);
   }
 
   @Roles(UserRole.USER, UserRole.CLIENT)
   @Patch('messages/:id')
-  @ApiOperation({ summary: 'Update message (read, star, pin, move, assign, status)' })
+  @ApiOperation({
+    summary: 'Update message (read, star, pin, move, assign, status)',
+  })
   updateMessage(
     @CurrentUser() actor: AuthenticatedUser,
     @Param('id') id: string,
@@ -355,10 +378,7 @@ export class EmailCenterController {
   @Roles(UserRole.USER, UserRole.CLIENT)
   @Delete('tags/:id')
   @ApiOperation({ summary: 'Delete email tag' })
-  deleteTag(
-    @CurrentUser() actor: AuthenticatedUser,
-    @Param('id') id: string,
-  ) {
+  deleteTag(@CurrentUser() actor: AuthenticatedUser, @Param('id') id: string) {
     return this.tagsService.delete(actor, id);
   }
 
@@ -538,10 +558,7 @@ export class EmailCenterController {
   @Roles(UserRole.USER)
   @Delete('email-rules/rules/:id')
   @ApiOperation({ summary: 'Delete automation rule' })
-  deleteRule(
-    @CurrentUser() actor: AuthenticatedUser,
-    @Param('id') id: string,
-  ) {
+  deleteRule(@CurrentUser() actor: AuthenticatedUser, @Param('id') id: string) {
     return this.emailRulesService.delete(actor, id);
   }
 
@@ -589,10 +606,6 @@ export class EmailCenterController {
     });
   }
 
-
-  
-
-
   // ── Out of Office ─────────────────────────────────────────────────────────
 
   @Patch('accounts/:id/out-of-office')
@@ -608,25 +621,34 @@ export class EmailCenterController {
       endDate?: string;
     },
   ) {
-    if (!actor.clientId) throw new BadRequestException('Client context required');
-    return this.accountsService.setOutOfOffice(actor.clientId, accountId, actor.userId, {
-      enabled: body.enabled,
-      message: body.message,
-      startDate: body.startDate ? new Date(body.startDate) : undefined,
-      endDate: body.endDate ? new Date(body.endDate) : undefined,
-    });
+    if (!actor.clientId)
+      throw new BadRequestException('Client context required');
+    return this.accountsService.setOutOfOffice(
+      actor.clientId,
+      accountId,
+      actor.userId,
+      {
+        enabled: body.enabled,
+        message: body.message,
+        startDate: body.startDate ? new Date(body.startDate) : undefined,
+        endDate: body.endDate ? new Date(body.endDate) : undefined,
+      },
+    );
   }
 
   // ── MARK (link email to CRM entity) ───────────────────────────────────────
 
   @Patch('messages/:id/mark')
-  @ApiOperation({ summary: 'Mark an email with a CRM entity and optional label' })
+  @ApiOperation({
+    summary: 'Mark an email with a CRM entity and optional label',
+  })
   async markMessage(
     @CurrentUser() actor: AuthenticatedUser,
     @Param('id') messageId: string,
     @Body() body: { markedEntityId?: string | null; markLabel?: string | null },
   ) {
-    if (!actor.clientId) throw new BadRequestException('Client context required');
+    if (!actor.clientId)
+      throw new BadRequestException('Client context required');
     return this.messagesService.markMessage(actor.clientId, messageId, {
       markedEntityId: body.markedEntityId ?? null,
       markLabel: body.markLabel ?? null,
@@ -647,22 +669,19 @@ export class EmailCenterController {
       tone?: 'professional' | 'friendly' | 'formal';
     },
   ) {
-    if (!actor.clientId) throw new BadRequestException('Client context required');
+    if (!actor.clientId)
+      throw new BadRequestException('Client context required');
     return this.messagesService.draftWithAi(actor.clientId, actor.userId, body);
   }
 
   // ── Rules ──────────────────────────────────────────────────────────────────
-
 
   // ── Webhooks ───────────────────────────────────────────────────────────────
 
   @ApiParam({ name: 'provider', enum: ['google', 'microsoft'] })
   @Post('webhooks/:provider')
   @ApiOperation({ summary: 'Incoming webhook from Gmail or Outlook (public)' })
-  handleWebhook(
-    @Param('provider') provider: string,
-    @Body() body: unknown,
-  ) {
+  handleWebhook(@Param('provider') provider: string, @Body() body: unknown) {
     return this.syncService.handleWebhook(provider, body);
   }
 }

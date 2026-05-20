@@ -337,7 +337,9 @@ model Client {
   externalContactMappings   ExternalContactMapping[]
   integrationEntityMappings IntegrationEntityMapping[]
   integrationSyncLogs       IntegrationSyncLog[]
-  xeroCompanyConnections    XeroCompanyConnection[]
+  xeroCompanyConnections       XeroCompanyConnection[]
+  quickbooksCompanyConnections QuickbooksCompanyConnection[]
+  myobCompanyConnections       MyobCompanyConnection[]
   communicationFolders      CommunicationFolder[]
   communicationFiles        CommunicationFile[]
   feedbacks                 Feedback[]
@@ -2130,23 +2132,28 @@ enum MeetingPlatform {
 
 /// Broadcast campaign: one-to-many email sends to selected clients.
 model Broadcast {
-  id          String          @id @default(cuid())
-  clientId    String
-  client      Client          @relation(fields: [clientId], references: [id], onDelete: Cascade)
-  createdById String
-  createdBy   User            @relation("BroadcastCreator", fields: [createdById], references: [id], onDelete: Cascade)
-  subject     String
-  bodyHtml    String
-  bodyText    String?
-  status      BroadcastStatus @default(DRAFT)
-  scheduledAt DateTime?
-  sentAt      DateTime?
-  recipients  BroadcastRecipient[]
-  createdAt   DateTime        @default(now())
-  updatedAt   DateTime        @updatedAt
+  id             String           @id @default(cuid())
+  clientId       String
+  client         Client           @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  createdById    String
+  createdBy      User             @relation("BroadcastCreator", fields: [createdById], references: [id], onDelete: Cascade)
+  channel        BroadcastChannel @default(EMAIL)
+  emailAccountId String?
+  emailAccount   EmailAccount?    @relation("BroadcastEmailAccount", fields: [emailAccountId], references: [id], onDelete: SetNull)
+  subject        String
+  bodyHtml       String
+  bodyText       String?
+  status         BroadcastStatus  @default(DRAFT)
+  scheduledAt    DateTime?
+  sentAt         DateTime?
+  recipients     BroadcastRecipient[]
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
 
   @@index([clientId, status])
   @@index([clientId, createdById])
+  @@index([clientId, channel])
+  @@index([emailAccountId])
   @@index([scheduledAt])
 }
 
@@ -2174,6 +2181,11 @@ enum BroadcastStatus {
   SENT
   FAILED
   CANCELLED
+}
+
+enum BroadcastChannel {
+  EMAIL
+  MESSAGE
 }
 
 enum BroadcastRecipientStatus {
@@ -2431,6 +2443,7 @@ model EmailAccount {
   messages   EmailMessage[]
   drafts     EmailDraft[]
   signatures EmailSignature[]
+  broadcasts Broadcast[] @relation("BroadcastEmailAccount")
 
   @@unique([clientId, userId, emailAddress])
   @@index([clientId, userId, status])
@@ -3069,6 +3082,47 @@ model XeroLog {
   @@index([clientId, status])
   @@index([event, status])
   @@index([tenantId])
+}
+
+/// Multi-company file tracking for QuickBooks Online (mirrors XeroCompanyConnection).
+model QuickbooksCompanyConnection {
+  id          String    @id @default(cuid())
+  clientId    String
+  client      Client    @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  userId      String?
+  realmId     String
+  companyName String?
+  isActive    Boolean   @default(true)
+  isPrimary   Boolean   @default(false)
+  isIgnored   Boolean   @default(false)
+  lastSyncAt  DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@unique([clientId, realmId])
+  @@index([clientId, isActive])
+  @@index([clientId, isIgnored])
+}
+
+/// Multi-company file tracking for MYOB (mirrors XeroCompanyConnection).
+model MyobCompanyConnection {
+  id              String    @id @default(cuid())
+  clientId        String
+  client          Client    @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  userId          String?
+  companyFileId   String
+  companyFileName String?
+  companyFileUri  String?
+  isActive        Boolean   @default(true)
+  isPrimary       Boolean   @default(false)
+  isIgnored       Boolean   @default(false)
+  lastSyncAt      DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  @@unique([clientId, companyFileId])
+  @@index([clientId, isActive])
+  @@index([clientId, isIgnored])
 }
 
 /// Per-(client, tenant, resource, key) cache state for the consolidated dashboard.
