@@ -10,7 +10,8 @@ describe('CrmV2Service', () => {
     const email = { sendMail: jest.fn() } as any;
     const storage = {} as any;
     const planLimits = { assertCanCreateWorkspace: jest.fn() } as any;
-    const service = new CrmV2Service(prisma, workflowAutomation, email, storage, planLimits);
+    const complianceLodgement = { seedLodgementsForEntity: jest.fn() } as any;
+    const service = new CrmV2Service(prisma, workflowAutomation, email, storage, planLimits, complianceLodgement);
     await expect(
       service.addClientWizard(
         { userId: 'u1', clientId: 'c1', role: 'USER' as any, email: 'a@a.com' },

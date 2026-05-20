@@ -19,6 +19,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { StorageService } from '../../storage/storage.service';
 import { WorkflowAutomationService } from '../workflow-automation/workflow-automation.service';
 import { PlanLimitsService } from '../billing/plan-limits.service';
+import { ComplianceLodgementService } from '../compliance-lodgement/compliance-lodgement.service';
 import { mapJsonToXeroContactMapped } from '../integrations/mapping/xero/xero-contact.mapper';
 import type { XeroContactMapped } from '../integrations/mapping/xero/xero-contact.mapper';
 import { mapJsonToMyobCustomerMapped } from '../integrations/mapping/myob/myob-customer.mapper';
@@ -69,6 +70,7 @@ export class CrmV2Service {
     private readonly email: EmailService,
     private readonly storage: StorageService,
     private readonly planLimits: PlanLimitsService,
+    private readonly complianceLodgement: ComplianceLodgementService,
   ) { }
 
   // ── Client records (group/household) ───────────────────────────────────────
@@ -1412,6 +1414,24 @@ export class CrmV2Service {
           },
         });
       }
+
+      await this.complianceLodgement.seedLodgementsForEntity(
+        clientId,
+        {
+          id: entity.id,
+          entityType: entity.entityType,
+          basEnabled: entity.basEnabled,
+          basFrequency: entity.basFrequency ?? null,
+          payrollEnabled: entity.payrollEnabled,
+          payrollState: entity.payrollState ?? null,
+          workcoverEnabled: entity.workcoverEnabled,
+          workcoverState: entity.workcoverState ?? null,
+          abn: entity.abn ?? null,
+          acn: entity.acn ?? null,
+          tfn: entity.tfn ?? null,
+        },
+        tx,
+      );
 
       return { entity, contactsCount: contacts.length, ownershipCount: dto.ownerships.length };
     });
