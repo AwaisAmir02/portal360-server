@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { IntegrationsModule } from '../integrations/integrations.module';
 import { WorkflowAutomationModule } from '../workflow-automation/workflow-automation.module';
+import { AzureOpenAiModule } from '../../common/services/azure-openai.module';
 import { EmailCenterController } from './email-center.controller';
 import { EmailAccountsService } from './email-accounts.service';
 import { EmailMessagesService } from './email-messages.service';
@@ -12,7 +13,7 @@ import { EmailRulesService } from './email-rules.service';
 import { EmailScheduledDispatchJob } from './email-scheduled-dispatch.job';
 
 @Module({
-  imports: [IntegrationsModule, WorkflowAutomationModule],
+  imports: [IntegrationsModule, WorkflowAutomationModule, AzureOpenAiModule],
   controllers: [EmailCenterController],
   providers: [
     EmailAccountsService,

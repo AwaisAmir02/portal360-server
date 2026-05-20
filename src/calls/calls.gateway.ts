@@ -232,4 +232,68 @@ export class CallsGateway implements OnGatewayConnection, OnGatewayDisconnect {
     }
     return { ok: true as const };
   }
+
+  // ─── Meeting room (multi-party) ───────────────────────────────────────────
+
+  @SubscribeMessage('meeting:join')
+  async meetingJoin(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() body: { meetingId?: string; displayName?: string },
+  ) {
+    const socketData = client.data as CallsSocketData;
+    const userId = socketData.userId;
+    if (!userId || !body?.meetingId?.trim()) {
+      return { ok: false as const, error: 'invalid' };
+    }
+    const meetingId = body.meetingId.trim();
+    const roomKey = `meeting:${meetingId}`;
+    await client.join(roomKey);
+
+    const sockets = await this.server.in(roomKey).fetchSockets();
+    const existingPeers = sockets
+      .filter((s) => s.id !== client.id)
+      .map((s) => ({ userId: (s.data as CallsSocketData).userId }))
+      .filter((p): p is { userId: string } => !!p.userId);
+
+    client.to(roomKey).emit('meeting:peer_joined', {
+      userId,
+      displayName: body.displayName?.trim() || 'Teammate',
+      meetingId,
+    });
+
+    return { ok: true as const, peers: existingPeers };
+  }
+
+  @SubscribeMessage('meeting:signal')
+  meetingSignal(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() body: { meetingId?: string; toUserId?: string; data?: unknown },
+  ) {
+    const socketData = client.data as CallsSocketData;
+    const userId = socketData.userId;
+    if (!userId || !body?.toUserId?.trim() || !body?.meetingId?.trim()) {
+      return { ok: false as const };
+    }
+    this.server.to(`user:${body.toUserId.trim()}`).emit('meeting:signal', {
+      fromUserId: userId,
+      meetingId: body.meetingId.trim(),
+      data: body.data,
+    });
+    return { ok: true as const };
+  }
+
+  @SubscribeMessage('meeting:leave')
+  async meetingLeave(
+    @ConnectedSocket() client: Socket,
+    @MessageBody() body: { meetingId?: string },
+  ) {
+    const socketData = client.data as CallsSocketData;
+    const userId = socketData.userId;
+    const meetingId = body?.meetingId?.trim();
+    if (!meetingId || !userId) return { ok: false as const };
+    const roomKey = `meeting:${meetingId}`;
+    await client.leave(roomKey);
+    client.to(roomKey).emit('meeting:peer_left', { userId, meetingId });
+    return { ok: true as const };
+  }
 }

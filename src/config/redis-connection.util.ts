@@ -124,7 +124,7 @@ export function createRedisClusterClient(url: string): Cluster {
   const clusterOptions: ClusterOptions = {
     redisOptions,
     clusterRetryStrategy: (times: number) =>
-      times > 10 ? null : Math.min(times * 200, 3_000),
+      Math.min(times * 200, 10_000) + Math.floor(Math.random() * 500),
     enableReadyCheck: false,
     slotsRefreshTimeout: 15_000,
     slotsRefreshInterval: 60_000,
