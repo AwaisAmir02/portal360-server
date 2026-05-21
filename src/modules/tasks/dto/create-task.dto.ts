@@ -118,8 +118,8 @@ export class CreateTaskDto {
 
   @ApiPropertyOptional({
     description:
-      'JSON: `frequency` daily|weekly|monthly|yearly, optional `remaining` count (omit for unlimited), `lastRecurredAt` set by worker.',
-    example: { frequency: 'weekly', remaining: 12 },
+      'JSON: `frequency` daily|weekly|monthly|yearly, optional `remaining` count (omit for unlimited), `lastRecurredAt` set by worker. Now also supports `rrule` string and `timezone`.',
+    example: { frequency: 'weekly', remaining: 12, rrule: 'FREQ=WEEKLY;INTERVAL=1', timezone: 'Australia/Sydney' },
   })
   @IsOptional()
   @IsObject()

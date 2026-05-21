@@ -6,6 +6,7 @@ import {
   QUEUE_INTEGRATION_SYNC,
   QUEUE_NOTIFICATION,
   QUEUE_REMINDERS,
+  QUEUE_TASK_RECURRENCE,
 } from './queue.constants';
 import { EmailModule } from '../email/email.module';
 import { EmailService } from '../email/email.service';
@@ -74,6 +75,7 @@ const dropQueueNames = [
   QUEUE_NOTIFICATION,
   QUEUE_INTEGRATION_SYNC,
   QUEUE_REMINDERS,
+  QUEUE_TASK_RECURRENCE,
 ];
 
 @Global()
