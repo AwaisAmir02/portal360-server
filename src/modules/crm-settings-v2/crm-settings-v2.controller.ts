@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Patch, Post } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Post } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { UserRole } from '@prisma/client';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
@@ -14,7 +14,7 @@ import { CrmSettingsV2Service } from './crm-settings-v2.service';
 @ApiBearerAuth('access-token')
 @Controller('crm-settings-v2')
 export class CrmSettingsV2Controller {
-  constructor(private readonly service: CrmSettingsV2Service) {}
+  constructor(private readonly service: CrmSettingsV2Service) { }
 
   @Roles(UserRole.USER, UserRole.CLIENT)
   @Get('custom-fields')
@@ -29,6 +29,15 @@ export class CrmSettingsV2Controller {
     @Body() dto: CreateCustomFieldV2Dto,
   ) {
     return this.service.createCustomField(user, dto);
+  }
+
+  @Roles(UserRole.USER)
+  @Delete('custom-fields/:id')
+  deleteCustomField(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+  ) {
+    return this.service.deleteCustomField(user, id);
   }
 
   @Roles(UserRole.USER, UserRole.CLIENT)
