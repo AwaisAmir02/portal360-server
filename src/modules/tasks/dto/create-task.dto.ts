@@ -87,6 +87,14 @@ export class CreateTaskDto {
 
   @ApiPropertyOptional({
     description:
+      'Apply subtasks from this task template.',
+  })
+  @IsOptional()
+  @IsString()
+  subtaskTemplateId?: string;
+
+  @ApiPropertyOptional({
+    description:
       'Apply defaults from a task template (title if yours is too short, description, linked checklist template).',
   })
   @IsOptional()

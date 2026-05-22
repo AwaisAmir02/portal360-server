@@ -864,6 +864,8 @@ model Task {
   occurrenceDate     DateTime?
   isMaterialized     Boolean               @default(true)
   customStatusId     String?
+  checklistTemplateId String?
+  subtaskTemplateId   String?
   attachments        Attachment[]
   checklistItems     ChecklistItem[]
   comments           Comment[]
@@ -871,6 +873,8 @@ model Task {
   client             Client                @relation(fields: [clientId], references: [id], onDelete: Cascade)
   creator            User                  @relation("TaskCreator", fields: [createdBy], references: [id], onDelete: Cascade)
   customStatus       CustomTaskStatus?     @relation(fields: [customStatusId], references: [id])
+  checklistTemplate  ChecklistTemplate?    @relation(fields: [checklistTemplateId], references: [id])
+  subtaskTemplate    TaskTemplate?         @relation(fields: [subtaskTemplateId], references: [id])
   worksheet          Worksheet             @relation(fields: [worksheetId], references: [id], onDelete: Cascade)
   approvalRequests   TaskApprovalRequest[]
   assignees          TaskAssignee[]
@@ -967,6 +971,7 @@ model ChecklistTemplate {
   client        Client         @relation(fields: [clientId], references: [id], onDelete: Cascade)
   creator       User           @relation("ChecklistTemplateCreator", fields: [createdBy], references: [id], onDelete: Cascade)
   taskTemplates TaskTemplate[]
+  tasks         Task[]
 
   @@index([clientId])
 }
@@ -990,6 +995,7 @@ model TaskTemplate {
   creator             User                   @relation("TaskTemplateCreator", fields: [createdBy], references: [id], onDelete: Cascade)
   assignees           TaskTemplateAssignee[]
   subtasks            TaskTemplateSubtask[]
+  tasks               Task[]
 
   @@index([clientId])
 }

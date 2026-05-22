@@ -85,6 +85,8 @@ const taskListInclude = {
 
 const taskReturnInclude = {
   customStatus: customStatusSelect,
+  checklistTemplate: { select: { id: true, name: true } },
+  subtaskTemplate: { select: { id: true, name: true } },
   ...taskWithAssigneesInclude,
   ...subtasksInclude,
 } satisfies Prisma.TaskInclude;
@@ -92,6 +94,8 @@ const taskReturnInclude = {
 const taskDetailInclude = {
   worksheet: true,
   customStatus: customStatusSelect,
+  checklistTemplate: { select: { id: true, name: true } },
+  subtaskTemplate: { select: { id: true, name: true } },
   assignees: taskWithAssigneesInclude.assignees,
   comments: {
     orderBy: { createdAt: 'desc' as const },
@@ -620,10 +624,13 @@ export class TasksService {
 
     let description = dto.description?.trim();
     let templateIdForChecklist = dto.checklistTemplateId?.trim();
+    let templateIdForSubtasks = dto.subtaskTemplateId?.trim();
+
     if (dto.taskTemplateId?.trim()) {
+      console.log(`[CREATE_TASK] Using legacy taskTemplateId: ${dto.taskTemplateId}`);
       const tt = await this.prisma.taskTemplate.findFirst({
         where: { id: dto.taskTemplateId.trim(), clientId },
-        select: { description: true, checklistTemplateId: true },
+        select: { id: true, description: true, checklistTemplateId: true },
       });
       if (tt) {
         if (!description && tt.description?.trim()) {
@@ -632,8 +639,15 @@ export class TasksService {
         if (!templateIdForChecklist && tt.checklistTemplateId) {
           templateIdForChecklist = tt.checklistTemplateId;
         }
+        if (!templateIdForSubtasks) {
+          templateIdForSubtasks = tt.id;
+        }
+      } else {
+        console.warn(`[CREATE_TASK] taskTemplateId ${dto.taskTemplateId} not found`);
       }
     }
+    
+    console.log(`[CREATE_TASK] Resolved templates - Checklist: ${templateIdForChecklist}, Subtasks: ${templateIdForSubtasks}`);
 
     const task = await this.prisma.$transaction(async (tx) => {
       if (dto.isRecurring && dto.recurrenceRule?.rrule) {
@@ -693,6 +707,8 @@ export class TasksService {
         worksheetId: worksheet.id,
         createdBy: actor.userId,
         clientId,
+        checklistTemplateId: templateIdForChecklist,
+        subtaskTemplateId: templateIdForSubtasks,
         isLodgement: dto.isLodgement ?? false,
         isRecurring: dto.isRecurring ?? false,
         ...(dto.lodgementId ? { lodgementId: dto.lodgementId } : {}),
@@ -741,6 +757,30 @@ export class TasksService {
           created.id,
           dto.subtasks,
         );
+      } else if (templateIdForSubtasks) {
+        console.log(`[CREATE_TASK] Attempting to materialize subtasks from template: ${templateIdForSubtasks}`);
+        const tpl = await tx.taskTemplate.findFirst({
+          where: { id: templateIdForSubtasks, clientId },
+          include: { subtasks: true },
+        });
+        if (tpl) {
+          console.log(`[CREATE_TASK] Found template "${tpl.name}" with ${tpl.subtasks?.length ?? 0} subtasks`);
+          if (tpl.subtasks?.length) {
+            for (let i = 0; i < tpl.subtasks.length; i++) {
+              const st = tpl.subtasks[i];
+              await tx.taskSubtask.create({
+                data: {
+                  taskId: created.id,
+                  title: st.title,
+                  priority: st.priority,
+                  orderIndex: st.orderIndex ?? i,
+                },
+              });
+            }
+          }
+        } else {
+          console.warn(`[CREATE_TASK] Subtask template ${templateIdForSubtasks} not found for client ${clientId}`);
+        }
       }
       if (templateIdForChecklist) {
         const tpl = await tx.checklistTemplate.findFirst({
