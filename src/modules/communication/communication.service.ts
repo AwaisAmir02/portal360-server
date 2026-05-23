@@ -103,6 +103,11 @@ export class CommunicationService {
         orderBy: { updatedAt: 'desc' },
         include: {
           _count: { select: { members: true, files: true } },
+          tagsRelation: {
+            include: {
+              tag: true,
+            },
+          },
         },
       });
     }
@@ -117,6 +122,11 @@ export class CommunicationService {
       orderBy: { updatedAt: 'desc' },
       include: {
         _count: { select: { members: true, files: true } },
+        tagsRelation: {
+          include: {
+            tag: true,
+          },
+        },
       },
     });
   }
@@ -187,6 +197,13 @@ export class CommunicationService {
     return this.prisma.communicationFile.findMany({
       where: { folderId },
       orderBy: { createdAt: 'desc' },
+      include: {
+        tagsRelation: {
+          include: {
+            tag: true,
+          },
+        },
+      },
     });
   }
 
@@ -293,6 +310,11 @@ export class CommunicationService {
           },
         },
         _count: { select: { files: true } },
+        tagsRelation: {
+          include: {
+            tag: true,
+          },
+        },
       },
     });
     if (!folder) throw new NotFoundException('Folder not found');

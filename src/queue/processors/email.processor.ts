@@ -9,6 +9,8 @@ export type EmailJobData = {
   subject: string;
   template: string;
   payload: Record<string, unknown>;
+  /** Optional tenant ID forwarded to EmailService for automatic branding resolution. */
+  clientId?: string | null;
 };
 
 @Processor(QUEUE_EMAIL)
@@ -19,12 +21,13 @@ export class EmailProcessor extends WorkerHost {
   }
 
   async process(job: Job<EmailJobData>, _token?: string): Promise<void> {
-    const { to, subject, template, payload } = job.data;
+    const { to, subject, template, payload, clientId } = job.data;
     await this.emailService.sendTemplateEmail({
       to,
       subject,
       template,
       payload,
+      clientId,
     });
     this.logger.log({
       msg: 'email_job_processed',
@@ -32,7 +35,7 @@ export class EmailProcessor extends WorkerHost {
       to,
       subject,
       template,
-      inviteToken: payload['inviteToken'],
+      clientId,
     });
   }
 

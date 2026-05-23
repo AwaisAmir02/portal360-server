@@ -247,4 +247,36 @@ export class VerifimeService {
     });
     return client?.owner ?? null;
   }
+
+  async saveClientId(actor: AuthenticatedUser, orgCode: string) {
+    const clientId = this.requireClientId(actor);
+    
+    const cleanOrgCode = orgCode?.trim().toUpperCase();
+    if (!cleanOrgCode || !/^[A-Z0-9]{6,20}$/.test(cleanOrgCode)) {
+      throw new BadRequestException('Invalid Client ID format. It must be alphanumeric and between 6 to 20 characters long.');
+    }
+
+    const conn = await this.prisma.verifimeConnection.findUnique({
+      where: { clientId },
+    });
+    if (!conn) {
+      throw new BadRequestException('VerifiMe onboarding has not been initialized.');
+    }
+
+    const updated = await this.prisma.verifimeConnection.update({
+      where: { clientId },
+      data: {
+        verifimeOrgCode: cleanOrgCode,
+        isActive: true,
+        connectedAt: new Date(),
+      },
+    });
+
+    return {
+      success: true,
+      verifimeOrgCode: updated.verifimeOrgCode,
+      isActive: updated.isActive,
+      message: 'VerifiMe connection successfully activated!',
+    };
+  }
 }

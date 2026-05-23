@@ -76,11 +76,15 @@ const customStatusSelect = {
   select: { id: true, name: true, color: true, awaitingClientApproval: true, awaitingInternalApproval: true },
 } as const;
 
-/** List/kanban payload — no comments, attachments, time entries, or checklist. */
 const taskListInclude = {
   worksheet: { select: { id: true, name: true } },
   customStatus: customStatusSelect,
   ...taskWithAssigneesInclude,
+  tagsRelation: {
+    select: {
+      tag: true,
+    },
+  },
 } satisfies Prisma.TaskInclude;
 
 const taskReturnInclude = {
@@ -89,6 +93,11 @@ const taskReturnInclude = {
   subtaskTemplate: { select: { id: true, name: true } },
   ...taskWithAssigneesInclude,
   ...subtasksInclude,
+  tagsRelation: {
+    select: {
+      tag: true,
+    },
+  },
 } satisfies Prisma.TaskInclude;
 
 const taskDetailInclude = {
@@ -138,6 +147,11 @@ const taskDetailInclude = {
     },
   },
   ...subtasksInclude,
+  tagsRelation: {
+    select: {
+      tag: true,
+    },
+  },
 } satisfies Prisma.TaskInclude;
 
 @Injectable()

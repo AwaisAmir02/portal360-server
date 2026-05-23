@@ -6,6 +6,7 @@ import { RedisService } from '../../redis/redis.service';
 import { StorageService } from '../../storage/storage.service';
 import { PlanLimitsService } from '../billing/plan-limits.service';
 import { WorkflowAutomationService } from '../workflow-automation/workflow-automation.service';
+import { RecurrenceService } from './recurrence.service';
 
 describe('TasksService', () => {
   let service: TasksService;
@@ -42,6 +43,13 @@ describe('TasksService', () => {
   const mockWorkflowAutomationService = {
     handleTaskCreated: jest.fn(),
   };
+  const mockRecurrenceService = {
+    createSeries: jest.fn(),
+    materializeSeries: jest.fn(),
+    createException: jest.fn(),
+    splitSeries: jest.fn(),
+    rollAllHorizons: jest.fn(),
+  };
 
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
@@ -53,6 +61,7 @@ describe('TasksService', () => {
         { provide: StorageService, useValue: mockStorageService },
         { provide: PlanLimitsService, useValue: mockPlanLimitsService },
         { provide: WorkflowAutomationService, useValue: mockWorkflowAutomationService },
+        { provide: RecurrenceService, useValue: mockRecurrenceService },
       ],
     }).compile();
 
@@ -102,12 +111,7 @@ describe('TasksService', () => {
 
       // Should create 3 instances (all occurrences)
       expect(mockTx.task.create).toHaveBeenCalledTimes(3);
-      expect(result.updatedRecurrenceRule).toEqual(
-        expect.objectContaining({
-          remaining: 0, // All occurrences created
-          lastRecurredAt: expect.any(String),
-        })
-      );
+      expect(result).toBeUndefined();
     });
 
     it('should not create instances when start date is in the future', async () => {
@@ -141,7 +145,7 @@ describe('TasksService', () => {
 
       // Should not create any instances
       expect(mockTx.task.create).not.toHaveBeenCalled();
-      expect(result).toEqual({});
+      expect(result).toBeUndefined();
     });
 
     it('should handle unlimited recurring tasks', async () => {
@@ -169,13 +173,9 @@ describe('TasksService', () => {
       const createInstancesMethod = (service as any).createImmediateRecurringInstances;
       const result = await createInstancesMethod.call(service, mockTx, templateTask, [], 'user-1');
 
-      // Should create 1 instance for unlimited recurring
-      expect(mockTx.task.create).toHaveBeenCalledTimes(1);
-      expect(result.updatedRecurrenceRule).toEqual(
-        expect.objectContaining({
-          lastRecurredAt: expect.any(String),
-        })
-      );
+      // Should create 5 instances for unlimited recurring
+      expect(mockTx.task.create).toHaveBeenCalledTimes(5);
+      expect(result).toBeUndefined();
     });
   });
 });

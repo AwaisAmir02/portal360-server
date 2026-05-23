@@ -9,6 +9,7 @@ import { StoredAssetResourceType, VerifimeOnboardingStatus, VerifimeStripePaymen
 import type { AuthenticatedUser } from '../../../common/interfaces/authenticated-user.interface';
 import { VerifimeService } from './verifime.service';
 import { VerifimeAustracService } from './verifime-austrac.service';
+import { EmailService } from '../../../email/email.service';
 import type { OnboardingInitDto } from '../dto/onboarding-init.dto';
 import type { CreateProgramDto } from '../dto/create-program.dto';
 import type { ConsentDto } from '../dto/consent.dto';
@@ -25,6 +26,7 @@ export class VerifimeOnboardingService {
     private readonly core: VerifimeService,
     private readonly austrac: VerifimeAustracService,
     private readonly storage: StorageService,
+    private readonly email: EmailService,
   ) { }
 
   // ─── Step 0: Get onboarding status ───────────────────────────────────────
@@ -44,6 +46,7 @@ export class VerifimeOnboardingService {
       hasAustracProgram: !!conn?.austracProgram,
       consents: consents.map((c) => ({ consentType: c.consentType, accepted: c.accepted })),
       completedSteps: this.resolveCompletedSteps(conn?.onboardingStatus ?? null),
+      isPaymentEnabled: this.core.isPaymentEnabled(),
     };
   }
 
@@ -112,28 +115,59 @@ export class VerifimeOnboardingService {
 
   async uploadProgram(
     actor: AuthenticatedUser,
-    file: Express.Multer.File,
+    programFile?: Express.Multer.File,
+    certFile?: Express.Multer.File,
+    idFile?: Express.Multer.File,
   ) {
     const clientId = this.core.requireClientId(actor);
     const conn = await this.requireConnection(clientId);
 
-    const allowedMimes = [
+    if (!programFile) {
+      throw new BadRequestException('Compliance Program document is required.');
+    }
+    if (!certFile) {
+      throw new BadRequestException('AUSTRAC Enrollment/Registration Certificate is required.');
+    }
+    if (!idFile) {
+      throw new BadRequestException('Compliance Officer Identification is required.');
+    }
+
+    // 1. Program File Validation
+    const programAllowedMimes = [
       'application/pdf',
       'application/msword',
       'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
       'text/plain',
     ];
-    if (!allowedMimes.includes(file.mimetype)) {
-      throw new BadRequestException('Unsupported file type. Use PDF, DOC, DOCX, or TXT.');
+    if (!programAllowedMimes.includes(programFile.mimetype)) {
+      throw new BadRequestException('Unsupported Compliance Program file type. Use PDF, DOC, DOCX, or TXT.');
     }
-    if (file.size > 10 * 1024 * 1024) {
-      throw new BadRequestException('File too large. Maximum size is 10 MB.');
+    if (programFile.size > 10 * 1024 * 1024) {
+      throw new BadRequestException('Compliance Program file is too large. Maximum size is 10 MB.');
     }
 
-    const stored = await this.storage.uploadBuffer({
-      buffer: file.buffer,
-      fileName: file.originalname,
-      mimeType: file.mimetype,
+    // 2. Certificate File Validation
+    const certAllowedMimes = ['application/pdf', 'image/png', 'image/jpeg', 'image/jpg'];
+    if (!certAllowedMimes.includes(certFile.mimetype)) {
+      throw new BadRequestException('Unsupported Certificate file type. Use PDF, PNG, JPG, or JPEG.');
+    }
+    if (certFile.size > 5 * 1024 * 1024) {
+      throw new BadRequestException('Certificate file is too large. Maximum size is 5 MB.');
+    }
+
+    // 3. ID File Validation
+    const idAllowedMimes = ['application/pdf', 'image/png', 'image/jpeg', 'image/jpg'];
+    if (!idAllowedMimes.includes(idFile.mimetype)) {
+      throw new BadRequestException('Unsupported Identification file type. Use PDF, PNG, JPG, or JPEG.');
+    }
+    if (idFile.size > 5 * 1024 * 1024) {
+      throw new BadRequestException('Identification file is too large. Maximum size is 5 MB.');
+    }
+
+    const storedProgram = await this.storage.uploadBuffer({
+      buffer: programFile.buffer,
+      fileName: programFile.originalname,
+      mimeType: programFile.mimetype,
       clientId,
       ownerUserId: actor.userId,
       resourceType: StoredAssetResourceType.GENERIC,
@@ -141,14 +175,42 @@ export class VerifimeOnboardingService {
       scope: 'verifime-austrac',
     });
 
-    const extracted = await this.austrac.extractRiskFactorsFromDocument(file.buffer, file.mimetype);
+    const storedCert = await this.storage.uploadBuffer({
+      buffer: certFile.buffer,
+      fileName: certFile.originalname,
+      mimeType: certFile.mimetype,
+      clientId,
+      ownerUserId: actor.userId,
+      resourceType: StoredAssetResourceType.GENERIC,
+      resourceId: conn.austracProgramId ?? undefined,
+      scope: 'verifime-austrac',
+    });
+
+    const storedId = await this.storage.uploadBuffer({
+      buffer: idFile.buffer,
+      fileName: idFile.originalname,
+      mimeType: idFile.mimetype,
+      clientId,
+      ownerUserId: actor.userId,
+      resourceType: StoredAssetResourceType.GENERIC,
+      resourceId: conn.austracProgramId ?? undefined,
+      scope: 'verifime-austrac',
+    });
+
+    const extracted = await this.austrac.extractRiskFactorsFromDocument(programFile.buffer, programFile.mimetype);
 
     const program = await this.prisma.verifimeAustracProgram.update({
       where: { clientId },
       data: {
-        documentBlobName: stored.asset.blobPath,
-        documentName: file.originalname,
-        documentMimeType: file.mimetype,
+        documentBlobName: storedProgram.asset.blobPath,
+        documentName: programFile.originalname,
+        documentMimeType: programFile.mimetype,
+        austracCertBlobName: storedCert.asset.blobPath,
+        austracCertName: certFile.originalname,
+        austracCertMimeType: certFile.mimetype,
+        complianceIdBlobName: storedId.asset.blobPath,
+        complianceIdName: idFile.originalname,
+        complianceIdMimeType: idFile.mimetype,
         status: 'COMPLETE',
         riskFactors: extracted.riskFactors as object,
         mitigationFactors: extracted.mitigationFactors as object,
@@ -405,20 +467,55 @@ export class VerifimeOnboardingService {
       });
     }
 
-    await this.prisma.verifimeConnection.update({
+    const hasOrgCode = !!(dto.verifimeOrgCode ?? conn.verifimeOrgCode);
+
+    const updatedConn = await this.prisma.verifimeConnection.update({
       where: { clientId },
       data: {
         onboardingStatus: VerifimeOnboardingStatus.CONNECTED,
-        isActive: true,
-        connectedAt: new Date(),
-        verifimeOrgCode: dto.verifimeOrgCode ?? conn.verifimeOrgCode ?? this.core.getDefaultOrgCode(),
+        isActive: hasOrgCode,
+        connectedAt: hasOrgCode ? new Date() : null,
+        verifimeOrgCode: dto.verifimeOrgCode ?? conn.verifimeOrgCode ?? null,
       },
     });
 
+    // Send email to VeriFime onboarding/support team
+    try {
+      const client = await this.prisma.client.findUnique({ where: { id: clientId } });
+      const user = await this.prisma.user.findUnique({ where: { id: actor.userId } });
+
+      const emailTo = process.env.VERIFIME_TEAM_EMAIL ?? 'onboarding@verifime.com';
+      const emailSubject = `New VeriFime Connection Request - ${client?.name ?? 'Unknown Client'}`;
+      const emailBody = `
+A new client has completed their VeriFime onboarding flow and is awaiting registration:
+
+Organization Details:
+- Name: ${client?.name ?? 'N/A'}
+- Business Phone: ${client?.companyPhone ?? 'N/A'}
+- Registered Address: ${client?.registeredAddressLine1 ?? ''}, ${client?.registeredCity ?? ''} ${client?.registeredState ?? ''} ${client?.registeredPostcode ?? ''}
+
+Submitted By:
+- User: ${user?.firstName ?? ''} ${user?.lastName ?? ''} (${user?.email ?? 'N/A'})
+- User Phone: ${user?.phone ?? 'N/A'}
+
+Uploaded Documents:
+- AML/CTF Compliance Program: ${program?.documentName ?? 'N/A'}
+- AUSTRAC Registration Certificate: ${program?.austracCertName ?? 'N/A'}
+- Compliance Officer ID: ${program?.complianceIdName ?? 'N/A'}
+
+Please register this organization in the VeriFime Portal and supply their VeriFime Client ID.
+      `.trim();
+
+      await this.email.sendNotificationEmail(emailTo, emailSubject, emailBody);
+      this.logger.log(`VeriFime onboarding submission email sent successfully to ${emailTo}`);
+    } catch (err) {
+      this.logger.error('Failed to send VeriFime onboarding notification email', err);
+    }
+
     return {
       status: VerifimeOnboardingStatus.CONNECTED,
-      isActive: true,
-      message: 'VerifiMe connection is now active',
+      isActive: hasOrgCode,
+      message: hasOrgCode ? 'VerifiMe connection is now active' : 'VerifiMe onboarding submitted successfully. Awaiting registration.',
     };
   }
 
@@ -433,6 +530,8 @@ export class VerifimeOnboardingService {
         riskFactors: true, mitigationFactors: true, customerTypes: true,
         aiSummary: true, currentStep: true, completedSteps: true,
         documentName: true, documentMimeType: true,
+        austracCertName: true, austracCertMimeType: true,
+        complianceIdName: true, complianceIdMimeType: true,
       },
     });
   }

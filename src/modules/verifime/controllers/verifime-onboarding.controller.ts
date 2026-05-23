@@ -4,10 +4,10 @@ import {
   Get,
   Post,
   Req,
-  UploadedFile,
+  UploadedFiles,
   UseInterceptors,
 } from '@nestjs/common';
-import { FileInterceptor } from '@nestjs/platform-express';
+import { FileFieldsInterceptor } from '@nestjs/platform-express';
 import { memoryStorage } from 'multer';
 import { ApiBearerAuth, ApiConsumes, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { UserRole } from '@prisma/client';
@@ -56,14 +56,31 @@ export class VerifimeOnboardingController {
   }
 
   @Post('upload-program')
-  @ApiOperation({ summary: 'Step 2A — Upload existing AUSTRAC program document' })
+  @ApiOperation({ summary: 'Step 2A — Upload required AUSTRAC + VeriFime compliance files' })
   @ApiConsumes('multipart/form-data')
-  @UseInterceptors(FileInterceptor('file', { storage: memoryStorage() }))
+  @UseInterceptors(
+    FileFieldsInterceptor(
+      [
+        { name: 'programFile', maxCount: 1 },
+        { name: 'certFile', maxCount: 1 },
+        { name: 'idFile', maxCount: 1 },
+      ],
+      { storage: memoryStorage() },
+    ),
+  )
   uploadProgram(
     @CurrentUser() actor: AuthenticatedUser,
-    @UploadedFile() file: Express.Multer.File,
+    @UploadedFiles()
+    files: {
+      programFile?: Express.Multer.File[];
+      certFile?: Express.Multer.File[];
+      idFile?: Express.Multer.File[];
+    },
   ) {
-    return this.onboarding.uploadProgram(actor, file);
+    const pFile = files?.programFile?.[0];
+    const cFile = files?.certFile?.[0];
+    const iFile = files?.idFile?.[0];
+    return this.onboarding.uploadProgram(actor, pFile, cFile, iFile);
   }
 
   @Post('create-program')

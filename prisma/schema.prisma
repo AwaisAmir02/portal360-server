@@ -114,6 +114,7 @@ model Client {
   worksheets                    Worksheet[]
   xeroCompanyConnections        XeroCompanyConnection[]
   complianceLodgements          ComplianceLodgement[]
+  tags                          Tag[]
 }
 
 /// Master routing table (always on shared `DATABASE_URL`). Maps `clientId` → shared vs dedicated PostgreSQL.
@@ -692,6 +693,7 @@ model CommunicationFolder {
   creator        User                        @relation("FolderCreator", fields: [createdById], references: [id], onDelete: Cascade)
   crmEntity      CrmEntityV2?                @relation(fields: [crmEntityId], references: [id])
   members        CommunicationFolderMember[]
+  tagsRelation   CommunicationFolderTag[]
 
   @@index([clientId])
   @@index([clientId, crmEntityId])
@@ -725,6 +727,7 @@ model CommunicationFile {
   crmEntity    CrmEntityV2?        @relation(fields: [crmEntityId], references: [id])
   folder       CommunicationFolder @relation(fields: [folderId], references: [id], onDelete: Cascade)
   uploader     User                @relation("CommunicationFileUploader", fields: [uploadedById], references: [id], onDelete: Cascade)
+  tagsRelation CommunicationFileTag[]
 
   @@index([clientId, folderId])
   @@index([clientId, crmEntityId, createdAt])
@@ -883,6 +886,7 @@ model Task {
   logs                TaskLog[]
   subtasks            TaskSubtask[]
   timeEntries         TaskTimeEntry[]
+  tagsRelation        TaskTag[]
 
   @@unique([seriesId, occurrenceDate])
   @@index([clientId, status])
@@ -1426,6 +1430,7 @@ model CrmEntityV2 {
   seededInvites           CrmEntityInviteV2[]           @relation("CrmV2EntityInviteSeedParent")
   proposals               Proposal[]                    @relation("EntityProposals")
   complianceLodgements    ComplianceLodgement[]
+  tagsRelation            CrmEntityTag[]
   createdAt               DateTime                      @default(now())
   updatedAt               DateTime                      @updatedAt
 
@@ -1559,6 +1564,7 @@ model CrmContactV2 {
   entity                      CrmEntityV2?                   @relation(fields: [entityId], references: [id])
   customFieldValues           CrmCustomFieldValueV2[]
   ownerships                  CrmOwnershipV2[]               @relation("CrmV2ContactOwnership")
+  tagsRelation                CrmContactTag[]
 
   @@index([clientId, entityId, isPrimaryContact])
   @@index([clientId, email])
@@ -2014,6 +2020,7 @@ model EmailMessage {
   markedEntity     CrmEntityV2?       @relation("EmailMessageMark", fields: [markedEntityId], references: [id])
   thread           EmailThread?       @relation(fields: [threadId], references: [id])
   tags             EmailMessageTag[]
+  tagsRelationV2   EmailMessageTagV2[]
 
   @@unique([accountId, externalId])
   @@index([clientId, accountId, folder, receivedAt])
@@ -2345,6 +2352,12 @@ model VerifimeAustracProgram {
   documentBlobName     String?
   documentName         String?
   documentMimeType     String?
+  austracCertBlobName  String?
+  austracCertName      String?
+  austracCertMimeType  String?
+  complianceIdBlobName String?
+  complianceIdName     String?
+  complianceIdMimeType String?
   programData          Json?
   riskFactors          Json?
   mitigationFactors    Json?
@@ -2772,6 +2785,7 @@ model CrmClientRecordV2 {
   primaryEntity       CrmEntityV2?                   @relation(fields: [primaryEntityId], references: [id])
   secondaryContact    CrmContactV2?                  @relation("CrmV2ClientSecondaryContact", fields: [secondaryContactId], references: [id])
   entityInvites       CrmEntityInviteV2[]            @relation("CrmV2EntityInviteClientRecord")
+  tagsRelation        CrmClientRecordTag[]
 
   @@index([clientId, clientName])
   @@index([clientId, clientNumber])
@@ -3581,4 +3595,107 @@ model ComplianceLodgement {
   @@index([entityId])
   @@index([clientId, status])
   @@index([clientId, lodgementType])
+}
+
+enum TagModule {
+  CRM_CLIENT
+  CRM_CONTACT
+  CRM_ENTITY
+  TASK
+  EMAIL
+  FILE
+  FOLDER
+}
+
+model Tag {
+  id          String   @id @default(cuid())
+  clientId    String
+  name        String
+  color       String   @default("#8b5cf6")
+  module      TagModule
+  description String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  client              Client                   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  crmClientRecordTags CrmClientRecordTag[]
+  crmContactTags      CrmContactTag[]
+  crmEntityTags       CrmEntityTag[]
+  taskTags            TaskTag[]
+  emailMessageTagsV2  EmailMessageTagV2[]
+  fileTags            CommunicationFileTag[]
+  folderTags          CommunicationFolderTag[]
+
+  @@unique([clientId, name, module])
+  @@index([clientId])
+}
+
+model CrmClientRecordTag {
+  id        String            @id @default(cuid())
+  recordId  String
+  tagId     String
+  record    CrmClientRecordV2 @relation(fields: [recordId], references: [id], onDelete: Cascade)
+  tag       Tag               @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@unique([recordId, tagId])
+}
+
+model CrmContactTag {
+  id        String       @id @default(cuid())
+  contactId String
+  tagId     String
+  contact   CrmContactV2 @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  tag       Tag          @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@unique([contactId, tagId])
+}
+
+model CrmEntityTag {
+  id        String      @id @default(cuid())
+  entityId  String
+  tagId     String
+  entity    CrmEntityV2 @relation(fields: [entityId], references: [id], onDelete: Cascade)
+  tag       Tag         @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@unique([entityId, tagId])
+}
+
+model TaskTag {
+  id        String  @id @default(cuid())
+  taskId    String
+  tagId     String
+  task      Task    @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  tag       Tag     @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@unique([taskId, tagId])
+}
+
+model EmailMessageTagV2 {
+  id        String       @id @default(cuid())
+  messageId String
+  tagId     String
+  message   EmailMessage @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  tag       Tag          @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@unique([messageId, tagId])
+}
+
+model CommunicationFileTag {
+  id        String            @id @default(cuid())
+  fileId    String
+  tagId     String
+  file      CommunicationFile @relation(fields: [fileId], references: [id], onDelete: Cascade)
+  tag       Tag               @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@unique([fileId, tagId])
+}
+
+model CommunicationFolderTag {
+  id        String              @id @default(cuid())
+  folderId  String
+  tagId     String
+  folder    CommunicationFolder @relation(fields: [folderId], references: [id], onDelete: Cascade)
+  tag       Tag                 @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@unique([folderId, tagId])
 }

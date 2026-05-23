@@ -281,6 +281,7 @@ export class AuthService {
       subject: 'Welcome to Portal360',
       template: 'welcome' as const,
       payload: { email, clientName },
+      clientId: user.client?.id ?? undefined,
     };
     if (this.emailQueue) {
       await this.emailQueue.add('welcome', welcomePayload);
@@ -325,6 +326,7 @@ export class AuthService {
       subject: 'Reset your Portal360 password',
       template: 'forgot_password' as const,
       payload: { token: rawToken, expiresInMinutes: RESET_TTL_SECONDS / 60 },
+      clientId: user.clientId ?? undefined,
     };
     if (this.emailQueue) {
       await this.emailQueue.add('forgot_password', forgotPayload);
@@ -427,6 +429,7 @@ export class AuthService {
       subject: 'Your Portal360 login code',
       template: 'auth_otp' as const,
       payload: { code, expiresInMinutes: OTP_TTL_SECONDS / 60 },
+      clientId: user.clientId ?? undefined,
     };
     if (this.emailQueue) {
       await this.emailQueue.add('auth_otp', otpPayload);
@@ -965,7 +968,7 @@ export class AuthService {
     const codeHash = this.hashToken(code);
     await this.redis.setex(`${REDIS_KEY_MFA_OTP}:email:${userId}`, OTP_TTL_SECONDS, codeHash);
     await this.redis.setex(`${REDIS_KEY_MFA_OTP_ATTEMPTS}:email:${userId}`, OTP_TTL_SECONDS, '0');
-    await this.emailService.sendOTPEmail(user.email, code);
+    await this.emailService.sendOTPEmail(user.email, code, user.clientId ?? undefined);
     return { sent: true, email: user.email };
   }
 
@@ -1114,7 +1117,7 @@ export class AuthService {
     const userId = await this.resolveMfaChallengeToken(dto.mfaToken);
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
-      select: { email: true, mfaEmailEnabled: true, mfaSmsEnabled: true, mfaPhone: true },
+      select: { email: true, mfaEmailEnabled: true, mfaSmsEnabled: true, mfaPhone: true, clientId: true },
     });
     if (!user) throw new UnauthorizedException('User not found');
 
@@ -1123,7 +1126,7 @@ export class AuthService {
       const code = `${randomInt(100000, 1000000)}`;
       await this.redis.setex(`${REDIS_KEY_MFA_OTP}:login-email:${userId}`, OTP_TTL_SECONDS, this.hashToken(code));
       await this.redis.setex(`${REDIS_KEY_MFA_OTP_ATTEMPTS}:login-email:${userId}`, OTP_TTL_SECONDS, '0');
-      await this.emailService.sendOTPEmail(user.email, code);
+      await this.emailService.sendOTPEmail(user.email, code, user.clientId ?? undefined);
       return { sent: true, method: 'email', hint: user.email.replace(/(.{2}).+(@.+)/, '$1***$2') };
     }
 

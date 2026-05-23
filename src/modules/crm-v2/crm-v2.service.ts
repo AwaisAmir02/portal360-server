@@ -133,6 +133,11 @@ export class CrmV2Service {
         primaryEntityId: true,
         primaryContactId: true,
         updatedAt: true,
+        tagsRelation: {
+          select: {
+            tag: true,
+          },
+        },
         /** Needed for CRM table + hierarchy: match entities to groups without N+1 detail calls */
         entityLinks: {
           select: {
@@ -150,7 +155,11 @@ export class CrmV2Service {
         },
       },
     });
-    return { rows };
+    const mappedRows = rows.map((row) => ({
+      ...row,
+      tags: (row as any).tagsRelation,
+    }));
+    return { rows: mappedRows };
   }
 
   async getClientRecord(actor: AuthenticatedUser, id: string) {
@@ -158,6 +167,11 @@ export class CrmV2Service {
     const record = await this.prisma.crmClientRecordV2.findFirst({
       where: { id, clientId },
       include: {
+        tagsRelation: {
+          include: {
+            tag: true,
+          },
+        },
         primaryContact: {
           select: { id: true, firstName: true, lastName: true, email: true, phone: true },
         },
@@ -181,7 +195,11 @@ export class CrmV2Service {
       },
     });
     if (!record) throw new NotFoundException('Client record not found');
-    return { record };
+    const mappedRecord = {
+      ...record,
+      tags: (record as any).tagsRelation,
+    };
+    return { record: mappedRecord };
   }
 
   async linkClientRecordEntity(actor: AuthenticatedUser, recordId: string, entityId: string) {
@@ -1516,6 +1534,11 @@ export class CrmV2Service {
         include: {
           contacts: true,
           ownerships: true,
+          tagsRelation: {
+            include: {
+              tag: true,
+            },
+          },
         },
         orderBy: { updatedAt: query.sortOrder ?? 'desc' },
         skip: (page - 1) * pageSize,
@@ -1527,6 +1550,7 @@ export class CrmV2Service {
     const protectedContactFields = await this.getProtectedFieldSet(clientId, 'CONTACT');
     const maskedRows = rows.map((row) => ({
       ...row,
+      tags: (row as any).tagsRelation,
       tfn: protectedEntityFields.has('tfn') ? this.applyMask(row.tfn) : row.tfn,
       accountNumber: protectedEntityFields.has('accountNumber')
         ? this.applyMask(row.accountNumber)
@@ -1728,6 +1752,11 @@ export class CrmV2Service {
       where: { id, clientId },
       include: {
         customFieldValues: { include: { field: true } },
+        tagsRelation: {
+          include: {
+            tag: true,
+          },
+        },
         contacts: {
           include: {
             customFieldValues: { include: { field: true } },
@@ -1753,6 +1782,7 @@ export class CrmV2Service {
 
     return {
       ...entityRest,
+      tags: (entityRest as any).tagsRelation,
       customFieldValues: (entityCustomRaw ?? []).map((v) => this.serializeCustomFieldValueForDetail(v)),
       tfn: protectedEntityFields.has('tfn') ? this.applyMask(entity.tfn) : entity.tfn,
       accountNumber: protectedEntityFields.has('accountNumber')
@@ -1790,6 +1820,7 @@ export class CrmV2Service {
       where: { id: contactId, clientId },
       include: {
         entity: { select: { id: true, entityName: true, status: true, entityType: true } },
+        tags: { include: { tag: true } },
       },
     });
     if (!anchor) throw new NotFoundException('Contact not found');
@@ -1807,6 +1838,7 @@ export class CrmV2Service {
       where: membershipWhere,
       include: {
         entity: { select: { id: true, entityName: true, status: true, entityType: true } },
+        tags: { include: { tag: true } },
       },
       orderBy: [{ updatedAt: 'desc' }],
     });
@@ -1826,6 +1858,7 @@ export class CrmV2Service {
       entityId: c.entityId,
       createdAt: c.createdAt,
       updatedAt: c.updatedAt,
+      tags: c.tags,
       entity: c.entity
         ? {
           id: c.entity.id,
@@ -1864,6 +1897,11 @@ export class CrmV2Service {
         hasPortalAccess: true,
         createdAt: true,
         updatedAt: true,
+        tags: {
+          select: {
+            tag: true,
+          },
+        },
       },
       orderBy: [{ updatedAt: 'desc' }],
     });

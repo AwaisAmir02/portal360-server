@@ -17,6 +17,7 @@ import { RedisService } from '../../redis/redis.service';
 import { slugify } from '../../common/utils/slug.util';
 import type { AuthenticatedUser } from '../../common/interfaces/authenticated-user.interface';
 import { StorageService } from '../../storage/storage.service';
+import { BrandingService } from '../../email/branding.service';
 import { CreateClientDto } from './dto/create-client.dto';
 import { UpdateClientDto } from './dto/update-client.dto';
 
@@ -29,6 +30,7 @@ export class ClientService {
     private readonly storage: StorageService,
     private readonly config: ConfigService,
     private readonly redis: RedisService,
+    private readonly brandingService: BrandingService,
   ) {}
 
   async getMe(user: AuthenticatedUser) {
@@ -292,6 +294,9 @@ export class ClientService {
     ) {
       await this.storage.deactivateAssetByUrl(existing.logo);
     }
+    // Bust branding cache so next emails reflect the new name/logo immediately.
+    await this.brandingService.invalidate(existing.id);
+    await this.redis.del(`client:me:${existing.id}`);
     return this.withRequiresStripeCheckout(updated);
   }
 
@@ -329,6 +334,8 @@ export class ClientService {
       data: { logo: uploaded.fileUrl },
     });
     await this.storage.deactivateAssetByUrl(existing.logo);
+    // Bust branding cache so next emails use the new logo immediately.
+    await this.brandingService.invalidate(existing.id);
     return this.getMe(actor);
   }
 

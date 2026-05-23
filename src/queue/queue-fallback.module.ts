@@ -44,6 +44,7 @@ function createEmailNoopQueue(emailService: EmailService): NoopQueue {
         subject: string;
         template: string;
         payload: Record<string, unknown>;
+        clientId?: string | null;
       },
       _opts?: JobsOptions,
     ) {
@@ -56,6 +57,7 @@ function createEmailNoopQueue(emailService: EmailService): NoopQueue {
           subject: data.subject,
           template: data.template,
           payload: data.payload,
+          clientId: data.clientId,
         });
       } catch (err) {
         logger.error(

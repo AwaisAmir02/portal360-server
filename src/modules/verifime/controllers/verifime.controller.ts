@@ -44,16 +44,12 @@ export class VerifimeController {
   }
 
   @Post('connect')
-  @ApiOperation({ summary: 'Legacy: manually set verifimeOrgCode and activate connection' })
+  @ApiOperation({ summary: 'Manually set verifimeOrgCode and activate connection' })
   legacyConnect(
     @CurrentUser() actor: AuthenticatedUser,
-    @Body() body: { verifimeOrgCode?: string },
+    @Body() body: { verifimeOrgCode: string },
   ) {
-    const clientId = this.core.requireClientId(actor);
-    return this.core['prisma'].verifimeConnection.update({
-      where: { clientId },
-      data: { verifimeOrgCode: body.verifimeOrgCode },
-    });
+    return this.core.saveClientId(actor, body.verifimeOrgCode);
   }
 
   @Post('calculate-price')

@@ -85,7 +85,8 @@ export class TeamService {
       to: email,
       subject: 'You are invited to Portal360',
       template: 'team_invite',
-      payload: { inviteToken: token, clientId: actor.clientId },
+      payload: { inviteToken: token },
+      clientId: actor.clientId,
     });
 
     await this.redis.publishWs({
