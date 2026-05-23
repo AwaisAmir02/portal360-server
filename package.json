@@ -93,6 +93,8 @@
     "prisma": "^7.5.0",
     "redis": "^4.7.1",
     "reflect-metadata": "^0.2.2",
+    "rrule": "^2.8.1",
+    "luxon": "^3.5.0",
     "rxjs": "^7.8.1",
     "socket.io": "^4.8.3",
     "speakeasy": "^2.0.0",

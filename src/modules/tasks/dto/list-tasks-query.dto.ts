@@ -54,6 +54,16 @@ export class ListTasksQueryDto {
   @Min(1)
   page?: number;
 
+  @ApiPropertyOptional({ description: 'Start of date range (ISO string) to filter tasks by occurrence/due date' })
+  @IsOptional()
+  @IsString()
+  startDate?: string;
+
+  @ApiPropertyOptional({ description: 'End of date range (ISO string) to filter tasks by occurrence/due date' })
+  @IsOptional()
+  @IsString()
+  endDate?: string;
+
   @ApiPropertyOptional({
     default: 200,
     minimum: 1,

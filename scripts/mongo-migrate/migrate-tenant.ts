@@ -747,7 +747,7 @@ async function migrateIntegrationsAndCache(
     .catch(() => []);
 
   if (xeroCompanies.length && v2EncKey && !config.dryRun) {
-    const primary = xeroCompanies.find((x) => x.isPrimary) || xeroCompanies[0];
+    const primary = (xeroCompanies as any[]).find((x) => x.isPrimary) || xeroCompanies[0];
     const accessEnc = migrateTokenToV2(
       primary.accessToken as string,
       legacyEncKey,

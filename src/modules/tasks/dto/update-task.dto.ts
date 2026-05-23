@@ -98,4 +98,13 @@ export class UpdateTaskDto {
   @IsOptional()
   @IsObject()
   recurrenceRule?: Record<string, unknown>;
+
+  @ApiPropertyOptional({
+    enum: ['single', 'future'],
+    description: 'How to apply the update for recurring tasks',
+    example: 'single',
+  })
+  @IsOptional()
+  @IsEnum(['single', 'future'])
+  recurrenceUpdateMode?: 'single' | 'future';
 }
