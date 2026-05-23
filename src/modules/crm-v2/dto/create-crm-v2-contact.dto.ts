@@ -1,4 +1,6 @@
-import { IsBoolean, IsDateString, IsEmail, IsOptional, IsString, ValidateIf } from 'class-validator';
+import { IsArray, IsBoolean, IsDateString, IsEmail, IsOptional, IsString, ValidateIf, ValidateNested } from 'class-validator';
+import { Type } from 'class-transformer';
+import { CustomFieldValueInputDto } from './create-add-client-wizard.dto';
 
 export class CreateCrmV2ContactDto {
   @IsString()
@@ -130,4 +132,10 @@ export class CreateCrmV2ContactDto {
   @IsOptional()
   @IsString()
   portalPassword?: string;
+
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => CustomFieldValueInputDto)
+  customFieldValues?: CustomFieldValueInputDto[];
 }

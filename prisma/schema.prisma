@@ -3582,3 +3582,22 @@ model ComplianceLodgement {
   @@index([clientId, status])
   @@index([clientId, lodgementType])
 }
+
+
+model LodgementRecord {
+  id             String    @id @default(cuid())
+  lodgementKey   String
+  clientId       String
+  status         String    @default("pending")
+  lrn            String?
+  paymentAmount  Float?
+  paymentDate    String?
+  paymentMethod  String?
+  notes          String?
+  lodgedAt       DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@unique([clientId, lodgementKey])
+  @@index([clientId])
+}
