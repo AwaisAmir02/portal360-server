@@ -1820,7 +1820,7 @@ export class CrmV2Service {
       where: { id: contactId, clientId },
       include: {
         entity: { select: { id: true, entityName: true, status: true, entityType: true } },
-        tags: { include: { tag: true } },
+        tagsRelation: { include: { tag: true } },
       },
     });
     if (!anchor) throw new NotFoundException('Contact not found');
@@ -1838,7 +1838,7 @@ export class CrmV2Service {
       where: membershipWhere,
       include: {
         entity: { select: { id: true, entityName: true, status: true, entityType: true } },
-        tags: { include: { tag: true } },
+        tagsRelation: { include: { tag: true } },
       },
       orderBy: [{ updatedAt: 'desc' }],
     });
@@ -1858,7 +1858,7 @@ export class CrmV2Service {
       entityId: c.entityId,
       createdAt: c.createdAt,
       updatedAt: c.updatedAt,
-      tags: c.tags,
+      tags: c.tagsRelation,
       entity: c.entity
         ? {
           id: c.entity.id,
@@ -1897,7 +1897,7 @@ export class CrmV2Service {
         hasPortalAccess: true,
         createdAt: true,
         updatedAt: true,
-        tags: {
+        tagsRelation: {
           select: {
             tag: true,
           },
