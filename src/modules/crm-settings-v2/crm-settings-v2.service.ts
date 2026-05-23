@@ -85,6 +85,31 @@ export class CrmSettingsV2Service {
     });
   }
 
+  async deleteCustomField(actor: AuthenticatedUser, id: string) {
+    if (actor.role !== UserRole.USER) {
+      throw new ForbiddenException(
+        'Only team members can delete custom fields',
+      );
+    }
+    await assertNotClientPortal(actor, this.prisma);
+    const clientId = this.requireClient(actor);
+    
+    // Verify field exists and belongs to this client
+    const existing = await this.prisma.crmCustomFieldV2.findFirst({
+      where: { id, clientId },
+      select: { id: true },
+    });
+    if (!existing) {
+      throw new ForbiddenException('Custom field not found or access denied');
+    }
+    
+    // Soft delete by setting isActive to false
+    return this.prisma.crmCustomFieldV2.update({
+      where: { id },
+      data: { isActive: false },
+    });
+  }
+
   async createSavedFilter(actor: AuthenticatedUser, dto: CreateSavedFilterV2Dto) {
     await assertNotClientPortal(actor, this.prisma);
     const clientId = this.requireClient(actor);

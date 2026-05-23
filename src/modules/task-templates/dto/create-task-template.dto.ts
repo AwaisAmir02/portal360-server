@@ -37,19 +37,19 @@ export class CreateTaskTemplateDto {
   @ApiProperty({ example: 'Onboarding' })
   @IsString()
   @MinLength(1)
-  @MaxLength(120)
+  // @MaxLength(120)
   name!: string;
 
   @ApiProperty({ example: 'Kickoff call' })
   @IsString()
   @MinLength(2)
-  @MaxLength(200)
+  // @MaxLength(200)
   title!: string;
 
   @ApiPropertyOptional({ example: 'Prepare agenda and dial-in.' })
   @IsOptional()
   @IsString()
-  @MaxLength(5000)
+  // @MaxLength(5000)
   description?: string;
 
   @ApiPropertyOptional({ enum: TaskPriority, default: TaskPriority.MEDIUM })

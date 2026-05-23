@@ -19,6 +19,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { StorageService } from '../../storage/storage.service';
 import { WorkflowAutomationService } from '../workflow-automation/workflow-automation.service';
 import { PlanLimitsService } from '../billing/plan-limits.service';
+import { ComplianceLodgementService } from '../compliance-lodgement/compliance-lodgement.service';
 import { mapJsonToXeroContactMapped } from '../integrations/mapping/xero/xero-contact.mapper';
 import type { XeroContactMapped } from '../integrations/mapping/xero/xero-contact.mapper';
 import { mapJsonToMyobCustomerMapped } from '../integrations/mapping/myob/myob-customer.mapper';
@@ -69,6 +70,7 @@ export class CrmV2Service {
     private readonly email: EmailService,
     private readonly storage: StorageService,
     private readonly planLimits: PlanLimitsService,
+    private readonly complianceLodgement: ComplianceLodgementService,
   ) { }
 
   // ── Client records (group/household) ───────────────────────────────────────
@@ -1143,6 +1145,31 @@ export class CrmV2Service {
     });
   }
 
+  private async saveCustomFieldValues(
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    db: any,
+    clientId: string,
+    entityId: string | null,
+    contactId: string | null,
+    values?: Array<{ fieldId: string; valueString?: string; valueNumber?: number; valueBoolean?: boolean }>,
+  ): Promise<void> {
+    if (!values?.length) return;
+    const rows = values.filter((v) => v.fieldId?.trim());
+    if (!rows.length) return;
+    await db.crmCustomFieldValueV2.createMany({
+      data: rows.map((v) => ({
+        clientId,
+        fieldId: v.fieldId,
+        entityId: entityId ?? undefined,
+        contactId: contactId ?? undefined,
+        valueString: v.valueString ?? null,
+        valueNumber: v.valueNumber != null ? v.valueNumber : null,
+        valueBoolean: v.valueBoolean ?? null,
+      })),
+      skipDuplicates: true,
+    });
+  }
+
   async addClientWizard(actor: AuthenticatedUser, dto: CreateAddClientWizardDto) {
     await assertNotClientPortal(actor, this.prisma);
     const clientId = this.requireClient(actor);
@@ -1340,6 +1367,10 @@ export class CrmV2Service {
         } as any,
       });
 
+      if (dto.entity.customFieldValues?.length) {
+        await this.saveCustomFieldValues(tx, clientId, entity.id, null, dto.entity.customFieldValues);
+      }
+
       const contacts = await Promise.all(
         contactsPayload.map(async (contact) => {
           const portalHash =
@@ -1412,6 +1443,24 @@ export class CrmV2Service {
           },
         });
       }
+
+      await this.complianceLodgement.seedLodgementsForEntity(
+        clientId,
+        {
+          id: entity.id,
+          entityType: entity.entityType,
+          basEnabled: entity.basEnabled,
+          basFrequency: entity.basFrequency ?? null,
+          payrollEnabled: entity.payrollEnabled,
+          payrollState: entity.payrollState ?? null,
+          workcoverEnabled: entity.workcoverEnabled,
+          workcoverState: entity.workcoverState ?? null,
+          abn: entity.abn ?? null,
+          acn: entity.acn ?? null,
+          tfn: entity.tfn ?? null,
+        },
+        tx,
+      );
 
       return { entity, contactsCount: contacts.length, ownershipCount: dto.ownerships.length };
     });
@@ -1860,6 +1909,9 @@ export class CrmV2Service {
         hasPortalAccess: true,
       });
     }
+    if (dto.customFieldValues?.length) {
+      await this.saveCustomFieldValues(this.prisma, clientId, null, created.id, dto.customFieldValues);
+    }
     return created;
   }
 
@@ -1917,6 +1969,9 @@ export class CrmV2Service {
         passwordHash: portalHash,
         hasPortalAccess: true,
       });
+    }
+    if (dto.customFieldValues?.length) {
+      await this.saveCustomFieldValues(this.prisma, clientId, null, created.id, dto.customFieldValues);
     }
     return created;
   }
