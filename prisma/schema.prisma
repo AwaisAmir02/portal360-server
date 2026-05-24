@@ -38,6 +38,7 @@ model Client {
   tradingName                   String?
   onboardingCompletedAt         DateTime?
   aiConnectionLogs              AiConnectionLog[]
+  aiUsageEvents                 AiUsageEvent[]
   billingItems                  BillingItem[]
   broadcasts                    Broadcast[]
   chatChannels                  ChatChannel[]
@@ -169,6 +170,7 @@ model User {
   /// How this user first registered: GOOGLE | XERO | EMAIL (null = legacy accounts).
   signupAuthProvider              String?
   aiConnectionLogs                AiConnectionLog[]           @relation("AiConnectionLogTester")
+  aiUsageEvents                   AiUsageEvent[]
   taskAttachments                 Attachment[]
   broadcastsCreated               Broadcast[]                 @relation("BroadcastCreator")
   chatChannelsCreated             ChatChannel[]               @relation("ChatChannelCreator")
@@ -1910,6 +1912,24 @@ model AiConnectionLog {
   testedBy     User     @relation("AiConnectionLogTester", fields: [testedById], references: [id], onDelete: Cascade)
 
   @@index([clientId, testedAt])
+}
+
+model AiUsageEvent {
+  id               String   @id @default(cuid())
+  clientId         String?
+  userId           String?
+  moduleKey        String
+  model            String?
+  promptTokens     Int      @default(0)
+  completionTokens Int      @default(0)
+  totalTokens      Int      @default(0)
+  createdAt        DateTime @default(now())
+  client           Client?  @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  user             User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([clientId, createdAt])
+  @@index([moduleKey, createdAt])
+  @@index([createdAt])
 }
 
 /// Per-user email account (supports multi-account per user, multi-provider).

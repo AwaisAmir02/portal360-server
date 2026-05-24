@@ -1,6 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
 import type { Response } from 'express';
 import type { XeroIntegrationService } from './xero-integration.service';
+import { resolveTenantPortalBrowserOrigin } from '../../config/portal-domains';
 
 /**
  * Shared browser OAuth callback for Xero (used by `/api/integrations/xero/callback`
@@ -16,10 +17,7 @@ export async function handleXeroOAuthBrowserCallback(
     oauthErrorDesc?: string;
   },
 ): Promise<void> {
-  const browserBase = process.env.XERO_OAUTH_BROWSER_REDIRECT_BASE?.replace(
-    /\/$/,
-    '',
-  );
+  const browserBase = resolveTenantPortalBrowserOrigin(process.env);
 
   const redirectErr = (message: string) => {
     const code = /missing_code_or_state/i.test(message)

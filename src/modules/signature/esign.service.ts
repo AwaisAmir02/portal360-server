@@ -32,8 +32,10 @@ function makeDocumentId(): string {
   return `DOC-${year}-${rand}`;
 }
 
+import { resolveTenantPortalBrowserOrigin } from '../../config/portal-domains';
+
 function buildSigningUrl(token: string): string {
-  const base = process.env.FRONTEND_URL || 'https://portal360.app';
+  const base = resolveTenantPortalBrowserOrigin(process.env);
   return `${base}/esign/sign/${token}`;
 }
 

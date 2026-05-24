@@ -1,7 +1,13 @@
 import { resolveRedisConnection } from './redis-connection.util';
+import {
+  resolveResetPasswordBaseUrl,
+  resolveTenantPortalBrowserOrigin,
+} from './portal-domains';
 
 export default () => {
   const redisConnection = resolveRedisConnection(process.env);
+  const tenantPortalOrigin = resolveTenantPortalBrowserOrigin(process.env);
+  const resetPasswordBaseUrl = resolveResetPasswordBaseUrl(process.env);
   return {
     port: parseInt(process.env.PORT ?? '3000', 10),
     nodeEnv: process.env.NODE_ENV ?? 'development',
@@ -37,12 +43,11 @@ export default () => {
           process.env.XERO_AUTH_REDIRECT_URI?.trim() ||
           'http://localhost:8080/xero/login-callback',
         browserRedirectBase:
-          process.env.XERO_AUTH_BROWSER_REDIRECT_BASE?.trim() ||
-          process.env.XERO_OAUTH_BROWSER_REDIRECT_BASE?.trim() ||
-          process.env.APP_PUBLIC_URL?.trim() ||
-          'http://localhost:3000',
+          (process.env.NODE_ENV !== 'production' &&
+            process.env.XERO_AUTH_BROWSER_REDIRECT_BASE?.trim()) ||
+          tenantPortalOrigin,
       },
-      resetPasswordBaseUrl: process.env.RESET_PASSWORD_BASE_URL ?? '',
+      resetPasswordBaseUrl: resetPasswordBaseUrl,
       /** When false, POST /auth/register (without invite) skips prior signup OTP. Default is true (secure); set REQUIRE_SIGNUP_EMAIL_VERIFICATION=false for local dev only. */
       requireSignupEmailVerification: (() => {
         const v = process.env.REQUIRE_SIGNUP_EMAIL_VERIFICATION?.trim().toLowerCase();
@@ -50,10 +55,7 @@ export default () => {
         return true;
       })(),
       /** Public URL for invite links in emails (e.g. https://app.example.com). */
-      appPublicUrl: (process.env.APP_PUBLIC_URL ?? process.env.NEXT_PUBLIC_APP_URL ?? '').replace(
-        /\/+$/,
-        '',
-      ),
+      appPublicUrl: tenantPortalOrigin,
     },
     log: {
       level: process.env.LOG_LEVEL ?? 'info',
@@ -105,9 +107,9 @@ export default () => {
         clientSecret: process.env.XPM_CLIENT_SECRET?.trim() || process.env.XERO_CLIENT_SECRET?.trim() || '',
         redirectUri: process.env.XPM_REDIRECT_URI ?? '',
         browserRedirectBase:
-          process.env.XPM_BROWSER_REDIRECT_BASE?.trim() ||
-          process.env.XERO_OAUTH_BROWSER_REDIRECT_BASE?.trim() ||
-          '',
+          (process.env.NODE_ENV !== 'production' &&
+            process.env.XPM_BROWSER_REDIRECT_BASE?.trim()) ||
+          tenantPortalOrigin,
       },
       verifymy: {
         apiKey: process.env.VERIFYMY_API_KEY ?? '',
@@ -139,12 +141,7 @@ export default () => {
       },
     },
     /** After Gmail/Outlook OAuth, browser redirect (e.g. `https://app.example.com`). */
-    oauthBrowserRedirectBase:
-      process.env.INTEGRATION_OAUTH_BROWSER_REDIRECT_BASE?.trim() ||
-      process.env.OAUTH_BROWSER_REDIRECT_BASE?.trim() ||
-      process.env.XERO_OAUTH_BROWSER_REDIRECT_BASE?.trim() ||
-      process.env.APP_PUBLIC_URL?.trim() ||
-      '',
+    oauthBrowserRedirectBase: tenantPortalOrigin,
     storage: {
       accountName: process.env.AZURE_STORAGE_ACCOUNT ?? '',
       accountKey: process.env.AZURE_STORAGE_KEY ?? '',
@@ -170,5 +167,6 @@ export default () => {
         apiVersion: process.env.AZURE_OPENAI_API_VERSION?.trim() ?? '',
       },
     },
+    supportChatUserId: process.env.SUPPORT_CHAT_USER_ID?.trim() ?? '',
   };
 };

@@ -1,36 +1,37 @@
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
 import { BillingCycle, Plan, SubscriptionStatus } from '@prisma/client';
 import Stripe from 'stripe';
 import { PrismaService } from '../../prisma/prisma.service';
+import { RedisService } from '../../redis/redis.service';
 import { CreateCheckoutSessionDto } from './dto/create-checkout-session.dto';
 import { IntegrationOffboardingService } from '../integrations/integration-offboarding.service';
+import { StripePlatformConfigService } from './stripe-platform-config.service';
 
 @Injectable()
 export class StripeBillingService {
   private readonly logger = new Logger(StripeBillingService.name);
-  private readonly stripe?: Stripe;
-  private readonly webhookSecret?: string;
   private static readonly processedEventIds = new Set<string>();
 
   constructor(
     private readonly prisma: PrismaService,
-    private readonly config: ConfigService,
+    private readonly platformConfig: StripePlatformConfigService,
     private readonly integrationOffboarding: IntegrationOffboardingService,
-  ) {
-    const key =
-      this.config.get<string>('stripe.secretKey') ??
-      process.env.STRIPE_SECRET_KEY;
-    this.webhookSecret =
-      this.config.get<string>('stripe.webhookSecret') ??
-      process.env.STRIPE_WEBHOOK_SECRET;
-    if (key) {
-      this.stripe = new Stripe(key, { apiVersion: '2025-02-24.acacia' as any });
+    private readonly redis: RedisService,
+  ) {}
+
+  private async stripeClient(): Promise<Stripe> {
+    const cfg = await this.platformConfig.getResolvedConfig();
+    if (!cfg.secretKey.startsWith('sk_')) {
+      throw new BadRequestException('Stripe is not configured');
     }
+    return new Stripe(cfg.secretKey, {
+      apiVersion: '2025-02-24.acacia' as Stripe.LatestApiVersion,
+    });
   }
 
-  get isEnabled(): boolean {
-    return !!this.stripe;
+  async isEnabled(): Promise<boolean> {
+    const cfg = await this.platformConfig.getResolvedConfig();
+    return cfg.secretKey.startsWith('sk_');
   }
 
   private parseNumber(raw: unknown): number | null {
@@ -46,23 +47,47 @@ export class StripeBillingService {
     return ((plan.limits ?? {}) as Record<string, unknown>) ?? {};
   }
 
-  private stripeConfigFromPlan(plan: Pick<Plan, 'limits'>): {
-    priceId: string | null;
-    currency: string;
-    trialDays: number;
-  } {
+  private stripeConfigFromPlan(
+    plan: Pick<Plan, 'limits'>,
+    billingCycle: BillingCycle = 'MONTHLY',
+  ): { priceId: string | null; currency: string; trialDays: number } {
     const limits = this.planLimits(plan);
     const stripe = ((limits.stripe ?? {}) as Record<string, unknown>) ?? {};
-    const rawPriceId =
+    const monthlyPriceId =
+      typeof stripe.monthlyPriceId === 'string'
+        ? stripe.monthlyPriceId.trim()
+        : '';
+    const annualPriceId =
+      typeof stripe.annualPriceId === 'string'
+        ? stripe.annualPriceId.trim()
+        : '';
+    const fallbackPriceId =
       typeof stripe.priceId === 'string' ? stripe.priceId.trim() : '';
+    const cyclePriceId =
+      billingCycle === 'YEARLY'
+        ? annualPriceId || fallbackPriceId
+        : monthlyPriceId || fallbackPriceId;
     const rawCurrency =
       typeof limits.currency === 'string' ? limits.currency.trim() : '';
     const trialDays = Math.max(0, this.parseNumber(limits.trialDays) ?? 0);
     return {
-      priceId: rawPriceId || null,
+      priceId: cyclePriceId || null,
       currency: (rawCurrency || 'aud').toLowerCase(),
       trialDays,
     };
+  }
+
+  private addonStripePriceId(metadata: unknown): string | null {
+    const meta = ((metadata ?? {}) as Record<string, unknown>) ?? {};
+    const stripe = (meta.stripe ?? {}) as Record<string, unknown>;
+    const priceId =
+      typeof stripe.priceId === 'string' ? stripe.priceId.trim() : '';
+    return priceId || null;
+  }
+
+  private parseAddOnIds(raw?: string): string[] {
+    if (!raw?.trim()) return [];
+    return raw.split(',').map((id) => id.trim()).filter(Boolean);
   }
 
   private checkoutSessionMeta(dto: {
@@ -108,7 +133,7 @@ export class StripeBillingService {
   }
 
   private async ensureCustomerForClient(clientId: string) {
-    if (!this.stripe) throw new BadRequestException('Stripe is not configured');
+    const stripe = await this.stripeClient();
     const client = await this.prisma.client.findUnique({
       where: { id: clientId },
       include: { owner: true },
@@ -117,7 +142,7 @@ export class StripeBillingService {
 
     let customerId = client.stripeCustomerId ?? null;
     if (!customerId) {
-      const customer = await this.stripe.customers.create({
+      const customer = await stripe.customers.create({
         email: client.owner.email,
         name: client.name,
         metadata: { clientId: client.id },
@@ -133,20 +158,14 @@ export class StripeBillingService {
   }
 
   async createCheckoutSession(clientId: string, dto: CreateCheckoutSessionDto) {
-    if (!this.stripe) throw new BadRequestException('Stripe is not configured');
-    const key = process.env.STRIPE_SECRET_KEY?.trim() ?? '';
-    if (key && !key.startsWith('sk_')) {
-      throw new BadRequestException(
-        'STRIPE_SECRET_KEY must be a secret key (sk_...)',
-      );
-    }
-
+    const stripe = await this.stripeClient();
     const plan = await this.prisma.plan.findUnique({
       where: { id: dto.planId.trim() },
     });
     if (!plan) throw new BadRequestException('Plan not found');
 
     const billingCycle: BillingCycle = dto.billingCycle;
+    const cfg = this.stripeConfigFromPlan(plan, billingCycle);
     const { client, customerId } = await this.ensureCustomerForClient(clientId);
     const metadata = this.checkoutSessionMeta({
       clientId: client.id,
@@ -155,31 +174,26 @@ export class StripeBillingService {
       addOnIds: dto.addOnIds,
     });
 
-    const session = await this.stripe.checkout.sessions.create({
+    const session = await stripe.checkout.sessions.create({
       mode: 'setup',
       customer: customerId,
       success_url: dto.successUrl,
       cancel_url: dto.cancelUrl,
-      currency: 'aud',
+      currency: cfg.currency,
       metadata,
-      setup_intent_data: {
-        metadata,
-      },
+      setup_intent_data: { metadata },
     });
     return { url: session.url, sessionId: session.id };
   }
 
-  /**
-   * After Checkout redirect, sync subscription if the webhook has not run yet.
-   */
   async syncCheckoutSessionForClient(clientId: string, sessionId: string) {
-    if (!this.stripe) {
-      throw new BadRequestException('Stripe is not configured');
-    }
-    const session = await this.stripe.checkout.sessions.retrieve(sessionId);
+    const stripe = await this.stripeClient();
+    const session = await stripe.checkout.sessions.retrieve(sessionId);
     const metaClientId = session.metadata?.clientId?.trim();
     if (!metaClientId || metaClientId !== clientId) {
-      throw new BadRequestException('Checkout session does not belong to this workspace');
+      throw new BadRequestException(
+        'Checkout session does not belong to this workspace',
+      );
     }
     if (session.status !== 'complete') {
       throw new BadRequestException('Checkout session is not complete yet');
@@ -203,17 +217,35 @@ export class StripeBillingService {
         stripeSubscriptionId: stripeSubId,
       });
     }
+    await this.redis.del(`client:me:${clientId}`);
     return { synced: true as const };
+  }
+
+  private async persistSubscriptionAddons(
+    subscriptionId: string,
+    addOnIds: string[],
+  ) {
+    for (const addOnId of addOnIds) {
+      await this.prisma.subscriptionAddOn.upsert({
+        where: {
+          subscriptionId_addOnId: { subscriptionId, addOnId },
+        },
+        create: { subscriptionId, addOnId, quantity: 1 },
+        update: {},
+      });
+    }
   }
 
   private async createManagedSubscriptionFromSetupSession(
     session: Stripe.Checkout.Session,
   ) {
-    if (!this.stripe) throw new BadRequestException('Stripe is not configured');
+    const stripe = await this.stripeClient();
 
     const clientId = session.metadata?.clientId?.trim();
     const planId = session.metadata?.planId?.trim();
-    const billingCycle = (session.metadata?.billingCycle ?? 'MONTHLY') as BillingCycle;
+    const billingCycle = (session.metadata?.billingCycle ??
+      'MONTHLY') as BillingCycle;
+    const addOnIds = this.parseAddOnIds(session.metadata?.addOnIds);
     if (!clientId || !planId) {
       throw new BadRequestException('Checkout session is missing billing metadata');
     }
@@ -231,7 +263,7 @@ export class StripeBillingService {
       throw new BadRequestException('Checkout session is missing Stripe setup details');
     }
 
-    const setupIntent = await this.stripe.setupIntents.retrieve(setupIntentId);
+    const setupIntent = await stripe.setupIntents.retrieve(setupIntentId);
     const paymentMethodId = this.extractStripeId(
       setupIntent.payment_method as string | { id?: string } | null,
     );
@@ -239,20 +271,29 @@ export class StripeBillingService {
       throw new BadRequestException('No payment method was attached in Checkout');
     }
 
-    await this.stripe.customers.update(customerId, {
+    await stripe.customers.update(customerId, {
       invoice_settings: { default_payment_method: paymentMethodId },
     });
 
-    const cfg = this.stripeConfigFromPlan(plan);
+    const cfg = this.stripeConfigFromPlan(plan, billingCycle);
     if (!cfg.priceId) {
       throw new BadRequestException(
-        `Stripe price is missing for plan "${plan.code}"`,
+        `Stripe price is missing for plan "${plan.code}". Sync the plan catalog from admin.`,
       );
     }
+
+    const addons =
+      addOnIds.length > 0
+        ? await this.prisma.addOn.findMany({ where: { id: { in: addOnIds } } })
+        : [];
 
     const items: Stripe.SubscriptionCreateParams.Item[] = [
       { price: cfg.priceId },
     ];
+    for (const addon of addons) {
+      const addonPriceId = this.addonStripePriceId(addon.metadata);
+      if (addonPriceId) items.push({ price: addonPriceId });
+    }
 
     const params: Stripe.SubscriptionCreateParams = {
       customer: customerId,
@@ -266,30 +307,42 @@ export class StripeBillingService {
       },
     };
 
-    if (cfg.trialDays > 0) {
-      const trialEnd = new Date(Date.now() + cfg.trialDays * 24 * 60 * 60 * 1000);
-      const trialEndTs = Math.floor(trialEnd.getTime() / 1000);
-      params.trial_end = trialEndTs;
+    const subRow = await this.prisma.subscription.findUnique({
+      where: { clientId },
+      select: { status: true, currentPeriodEnd: true },
+    });
+    const remainingTrialEnd =
+      subRow?.status === SubscriptionStatus.TRIALING &&
+      subRow.currentPeriodEnd &&
+      subRow.currentPeriodEnd.getTime() > Date.now()
+        ? subRow.currentPeriodEnd
+        : null;
 
+    if (remainingTrialEnd) {
+      params.trial_end = Math.floor(remainingTrialEnd.getTime() / 1000);
       if (billingCycle === 'MONTHLY') {
-        const anchorTs = Math.floor(
+        params.billing_cycle_anchor = Math.floor(
+          this.nextMonthlyAnchorAfter(remainingTrialEnd).getTime() / 1000,
+        );
+        params.proration_behavior = 'create_prorations';
+      }
+    } else if (cfg.trialDays > 0) {
+      const trialEnd = new Date(Date.now() + cfg.trialDays * 24 * 60 * 60 * 1000);
+      params.trial_end = Math.floor(trialEnd.getTime() / 1000);
+      if (billingCycle === 'MONTHLY') {
+        params.billing_cycle_anchor = Math.floor(
           this.nextMonthlyAnchorAfter(trialEnd).getTime() / 1000,
         );
-        params.billing_cycle_anchor = anchorTs;
         params.proration_behavior = 'create_prorations';
       }
     }
 
     let stripeSub: Stripe.Subscription | null = null;
     try {
-      stripeSub = await this.stripe.subscriptions.create(params, {
-        // Include priceId so that changing the price (e.g. test→live key swap) generates a fresh key.
+      stripeSub = await stripe.subscriptions.create(params, {
         idempotencyKey: `checkout-session:${session.id}:${cfg.priceId ?? 'no-price'}`,
       });
     } catch (err: unknown) {
-      // If Stripe rejects the price (e.g. live-mode price used with test-mode key) or the
-      // idempotency key was already used with different params, still activate the workspace
-      // so the user isn't locked out. The payment method is saved on the customer.
       const stripeErr = err as { type?: string; code?: string; message?: string };
       if (
         stripeErr?.type === 'StripeInvalidRequestError' ||
@@ -298,7 +351,7 @@ export class StripeBillingService {
         stripeErr?.code === 'idempotency_key_reused'
       ) {
         this.logger.warn(
-          `Stripe subscription creation failed for session ${session.id}: ${stripeErr.message ?? String(err)}. Activating with setup-intent placeholder.`,
+          `Stripe subscription creation failed for session ${session.id}: ${stripeErr.message ?? String(err)}`,
         );
         await this.applyCheckoutSubscriptionActivation({
           clientId,
@@ -307,6 +360,13 @@ export class StripeBillingService {
           stripeSubscriptionId: `setup:${setupIntentId}`,
           stripePriceId: cfg.priceId,
         });
+        const subRow = await this.prisma.subscription.findUnique({
+          where: { clientId },
+          select: { id: true },
+        });
+        if (subRow && addOnIds.length > 0) {
+          await this.persistSubscriptionAddons(subRow.id, addOnIds);
+        }
         return;
       }
       throw err;
@@ -317,6 +377,7 @@ export class StripeBillingService {
       planId,
       billingCycle,
       stripeSubscription: stripeSub,
+      addOnIds,
     });
   }
 
@@ -373,8 +434,10 @@ export class StripeBillingService {
     planId: string;
     billingCycle: BillingCycle;
     stripeSubscription: Stripe.Subscription;
+    addOnIds?: string[];
   }) {
-    const { clientId, planId, billingCycle, stripeSubscription } = params;
+    const { clientId, planId, billingCycle, stripeSubscription, addOnIds = [] } =
+      params;
     const statusMap: Record<string, SubscriptionStatus> = {
       active: SubscriptionStatus.ACTIVE,
       canceled: SubscriptionStatus.CANCELED,
@@ -412,8 +475,7 @@ export class StripeBillingService {
           ? new Date(stripeSub.current_period_end * 1000)
           : new Date(),
         stripeSubscriptionId: stripeSub.id,
-        stripePriceId:
-          stripeSub.items.data[0]?.price?.id?.trim() || null,
+        stripePriceId: stripeSub.items.data[0]?.price?.id?.trim() || null,
       },
       update: {
         planId,
@@ -434,10 +496,72 @@ export class StripeBillingService {
           ? new Date(stripeSub.current_period_end * 1000)
           : undefined,
         stripeSubscriptionId: stripeSub.id,
-        stripePriceId:
-          stripeSub.items.data[0]?.price?.id?.trim() || null,
+        stripePriceId: stripeSub.items.data[0]?.price?.id?.trim() || null,
       },
     });
+
+    if (addOnIds.length > 0) {
+      const subRow = await this.prisma.subscription.findUnique({
+        where: { clientId },
+        select: { id: true },
+      });
+      if (subRow) await this.persistSubscriptionAddons(subRow.id, addOnIds);
+    }
+  }
+
+  private async handleInvoicePaymentSucceeded(invoice: Stripe.Invoice) {
+    const inv = invoice as Stripe.Invoice & {
+      subscription?: string | Stripe.Subscription | null;
+    };
+    const customerId =
+      typeof inv.customer === 'string'
+        ? inv.customer.trim()
+        : inv.customer && typeof inv.customer === 'object'
+          ? inv.customer.id?.trim()
+          : '';
+    if (!customerId) return { processed: false, reason: 'no_customer' };
+
+    const stripeSubId =
+      typeof inv.subscription === 'string'
+        ? inv.subscription.trim()
+        : inv.subscription && typeof inv.subscription === 'object'
+          ? inv.subscription.id?.trim()
+          : null;
+
+    const periodStart = inv.period_start
+      ? new Date(inv.period_start * 1000)
+      : undefined;
+    const periodEnd = inv.period_end
+      ? new Date(inv.period_end * 1000)
+      : undefined;
+
+    if (stripeSubId) {
+      await this.prisma.subscription.updateMany({
+        where: { stripeSubscriptionId: stripeSubId },
+        data: {
+          status: SubscriptionStatus.ACTIVE,
+          ...(periodStart ? { currentPeriodStart: periodStart, startDate: periodStart } : {}),
+          ...(periodEnd ? { currentPeriodEnd: periodEnd, endDate: periodEnd } : {}),
+        },
+      });
+      return { processed: true };
+    }
+
+    const client = await this.prisma.client.findFirst({
+      where: { stripeCustomerId: customerId },
+      select: { id: true },
+    });
+    if (!client) return { processed: false, reason: 'client_not_found' };
+
+    await this.prisma.subscription.updateMany({
+      where: { clientId: client.id },
+      data: {
+        status: SubscriptionStatus.ACTIVE,
+        ...(periodStart ? { currentPeriodStart: periodStart, startDate: periodStart } : {}),
+        ...(periodEnd ? { currentPeriodEnd: periodEnd, endDate: periodEnd } : {}),
+      },
+    });
+    return { processed: true };
   }
 
   async handleWebhookEvent(payload: {
@@ -445,15 +569,18 @@ export class StripeBillingService {
     signature?: string;
     body?: unknown;
   }) {
-    if (!this.stripe) {
+    const cfg = await this.platformConfig.getResolvedConfig();
+    if (!cfg.secretKey.startsWith('sk_')) {
       return { processed: false, reason: 'stripe_not_configured' };
     }
+
+    const stripe = await this.stripeClient();
     let event: Stripe.Event;
-    if (payload.rawBody && payload.signature && this.webhookSecret) {
-      event = this.stripe.webhooks.constructEvent(
+    if (payload.rawBody && payload.signature && cfg.webhookSecret) {
+      event = stripe.webhooks.constructEvent(
         payload.rawBody,
         payload.signature,
-        this.webhookSecret,
+        cfg.webhookSecret,
       );
     } else {
       event = payload.body as Stripe.Event;
@@ -467,18 +594,7 @@ export class StripeBillingService {
     StripeBillingService.processedEventIds.add(event.id);
 
     if (event.type === 'checkout.session.completed') {
-      const data = event.data.object as {
-        id?: string;
-        mode?: string;
-        metadata?: {
-          clientId?: string;
-          planId?: string;
-          billingCycle?: BillingCycle;
-          addOnIds?: string;
-        };
-        subscription?: string | null;
-        setup_intent?: string | null;
-      };
+      const data = event.data.object as Stripe.Checkout.Session;
       const clientId = data.metadata?.clientId;
       const planId = data.metadata?.planId;
       const cycle = data.metadata?.billingCycle ?? 'MONTHLY';
@@ -486,7 +602,7 @@ export class StripeBillingService {
         return { processed: false, reason: 'metadata_missing' };
 
       if (data.mode === 'setup') {
-        const session = await this.stripe.checkout.sessions.retrieve(data.id!, {
+        const session = await stripe.checkout.sessions.retrieve(data.id!, {
           expand: ['setup_intent'],
         });
         await this.createManagedSubscriptionFromSetupSession(session);
@@ -496,15 +612,24 @@ export class StripeBillingService {
       await this.applyCheckoutSubscriptionActivation({
         clientId,
         planId,
-        billingCycle: cycle,
-        stripeSubscriptionId: data.subscription ?? null,
+        billingCycle: cycle as BillingCycle,
+        stripeSubscriptionId:
+          typeof data.subscription === 'string' ? data.subscription : null,
       });
       return { processed: true };
     }
+
+    if (event.type === 'invoice.payment_succeeded') {
+      return this.handleInvoicePaymentSucceeded(
+        event.data.object as Stripe.Invoice,
+      );
+    }
+
     if (event.type === 'invoice.payment_failed') {
-      const invoice = event.data.object as { customer?: string | null };
-      const customerId = invoice.customer;
-      if (typeof customerId === 'string' && customerId.trim()) {
+      const invoice = event.data.object as Stripe.Invoice;
+      const customerId =
+        typeof invoice.customer === 'string' ? invoice.customer : null;
+      if (customerId?.trim()) {
         const client = await this.prisma.client.findFirst({
           where: { stripeCustomerId: customerId.trim() },
           select: { id: true },
@@ -519,13 +644,12 @@ export class StripeBillingService {
       }
       return { processed: false, reason: 'client_not_found' };
     }
+
     if (
       event.type === 'customer.subscription.deleted' ||
       event.type === 'customer.subscription.updated'
     ) {
-      const sub = event.data.object as {
-        id?: string;
-        status?: string;
+      const sub = event.data.object as Stripe.Subscription & {
         current_period_start?: number;
         current_period_end?: number;
       };
@@ -569,6 +693,7 @@ export class StripeBillingService {
         return { processed: true };
       }
     }
+
     return { processed: false, reason: 'event_ignored' };
   }
 }

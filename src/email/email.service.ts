@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import sgMail from '@sendgrid/mail';
+import { resolveTenantPortalBrowserOrigin } from '../config/portal-domains';
 
 @Injectable()
 export class EmailService {
@@ -31,12 +32,9 @@ export class EmailService {
       process.env.NEXT_PUBLIC_APP_URL ??
       ''
     ).replace(/\/+$/, '');
-    /** Non-production default so local/sandbox invite emails get real hrefs without env drift (production must set APP_PUBLIC_URL). */
     this.appPublicUrl =
       appUrlFromConfig ||
-      (process.env.NODE_ENV !== 'production'
-        ? 'http://localhost:3000'
-        : '');
+      resolveTenantPortalBrowserOrigin(process.env);
     this.portalEmailLogoUrl =
       this.config.get<string>('email.portalLogoUrl')?.trim() ||
       'https://res.cloudinary.com/dpz0exww7/image/upload/v1778464172/b3n4jj4hrzycpv915e4e.png';

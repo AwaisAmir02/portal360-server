@@ -1,6 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
 import type { Response } from 'express';
 import { ConfigService } from '@nestjs/config';
+import { resolveTenantPortalBrowserOrigin } from '../../config/portal-domains';
 
 export async function handleEmailOAuthBrowserCallback(
   res: Response,
@@ -16,11 +17,7 @@ export async function handleEmailOAuthBrowserCallback(
 ): Promise<void> {
   const browserBase =
     config.get<string>('oauthBrowserRedirectBase')?.replace(/\/$/, '') ||
-    process.env.INTEGRATION_OAUTH_BROWSER_REDIRECT_BASE?.replace(/\/$/, '') ||
-    process.env.OAUTH_BROWSER_REDIRECT_BASE?.replace(/\/$/, '') ||
-    process.env.XERO_OAUTH_BROWSER_REDIRECT_BASE?.replace(/\/$/, '') ||
-    process.env.APP_PUBLIC_URL?.replace(/\/$/, '') ||
-    '';
+    resolveTenantPortalBrowserOrigin(process.env);
 
   const redirectErr = (message: string, redirectPath?: string) => {
     if (!browserBase) return;
