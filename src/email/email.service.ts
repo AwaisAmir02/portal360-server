@@ -1,7 +1,12 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import sgMail from '@sendgrid/mail';
-import { resolveTenantPortalBrowserOrigin } from '../config/portal-domains';
+import {
+  PROD_RESET_PASSWORD_BASE_URL,
+  PROD_TENANT_PORTAL_ORIGIN,
+  resolveResetPasswordBaseUrl,
+  resolveTenantPortalBrowserOrigin,
+} from '../config/portal-domains';
 
 @Injectable()
 export class EmailService {
@@ -22,19 +27,24 @@ export class EmailService {
       this.config.get<string>('sendgrid.fromEmail') ??
       process.env.SENDGRID_FROM_EMAIL ??
       'no-reply@portal360.local';
-    this.resetBaseUrl =
-      this.config.get<string>('auth.resetPasswordBaseUrl') ??
-      process.env.RESET_PASSWORD_BASE_URL ??
-      '';
+    const isProd = process.env.NODE_ENV === 'production';
+    // Production: hardcode the live tenant portal URL so a stale Azure App
+    // Setting (e.g. localhost or the old azurewebsites.net subdomain) can never
+    // reach a customer email. Dev: still respect env overrides.
+    this.resetBaseUrl = isProd
+      ? PROD_RESET_PASSWORD_BASE_URL
+      : (this.config.get<string>('auth.resetPasswordBaseUrl') ??
+          process.env.RESET_PASSWORD_BASE_URL ??
+          resolveResetPasswordBaseUrl(process.env));
     const appUrlFromConfig = (
       this.config.get<string>('auth.appPublicUrl') ??
       process.env.APP_PUBLIC_URL ??
       process.env.NEXT_PUBLIC_APP_URL ??
       ''
     ).replace(/\/+$/, '');
-    this.appPublicUrl =
-      appUrlFromConfig ||
-      resolveTenantPortalBrowserOrigin(process.env);
+    this.appPublicUrl = isProd
+      ? PROD_TENANT_PORTAL_ORIGIN
+      : appUrlFromConfig || resolveTenantPortalBrowserOrigin(process.env);
     this.portalEmailLogoUrl =
       this.config.get<string>('email.portalLogoUrl')?.trim() ||
       'https://res.cloudinary.com/dpz0exww7/image/upload/v1778464172/b3n4jj4hrzycpv915e4e.png';
