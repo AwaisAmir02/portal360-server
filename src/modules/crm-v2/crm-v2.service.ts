@@ -118,8 +118,28 @@ export class CrmV2Service {
 
   async listClientRecords(actor: AuthenticatedUser) {
     const clientId = this.requireClient(actor);
+    const where: Prisma.CrmClientRecordV2WhereInput = { clientId };
+
+    // CLIENT_PORTAL users may only see client records that link to one of
+    // their allowed entities. STAFF (and tenant owners) still see everything.
+    if (actor.role === UserRole.CLIENT) {
+      const kind = await resolveTenantMemberKind(actor, this.prisma);
+      if (kind === TenantMemberKind.CLIENT_PORTAL) {
+        const allowedIds = await this.getAllowedEntityIdsForContact(
+          clientId,
+          actor.email,
+        );
+        if (allowedIds.size === 0) {
+          return { rows: [] };
+        }
+        where.entityLinks = {
+          some: { entityId: { in: Array.from(allowedIds) } },
+        };
+      }
+    }
+
     const rows = await this.prisma.crmClientRecordV2.findMany({
-      where: { clientId },
+      where,
       orderBy: { clientName: 'asc' },
       select: {
         id: true,
@@ -153,6 +173,33 @@ export class CrmV2Service {
 
   async getClientRecord(actor: AuthenticatedUser, id: string) {
     const clientId = this.requireClient(actor);
+
+    // Enforce the entity allow-list for CLIENT_PORTAL on single-record reads —
+    // a portal user must only resolve records linked to one of their entities.
+    if (actor.role === UserRole.CLIENT) {
+      const kind = await resolveTenantMemberKind(actor, this.prisma);
+      if (kind === TenantMemberKind.CLIENT_PORTAL) {
+        const allowedIds = await this.getAllowedEntityIdsForContact(
+          clientId,
+          actor.email,
+        );
+        if (allowedIds.size === 0) {
+          throw new NotFoundException('Client record not found');
+        }
+        const linked = await this.prisma.crmClientRecordEntityLinkV2.findFirst({
+          where: {
+            clientId,
+            recordId: id,
+            entityId: { in: Array.from(allowedIds) },
+          },
+          select: { id: true },
+        });
+        if (!linked) {
+          throw new NotFoundException('Client record not found');
+        }
+      }
+    }
+
     const record = await this.prisma.crmClientRecordV2.findFirst({
       where: { id, clientId },
       include: {
@@ -1624,8 +1671,29 @@ export class CrmV2Service {
 
   async getHierarchy(actor: AuthenticatedUser) {
     const clientId = this.requireClient(actor);
+    const entityWhere: Prisma.CrmEntityV2WhereInput = { clientId };
+    const ownershipWhere: Prisma.CrmOwnershipV2WhereInput = { clientId };
+
+    // CLIENT_PORTAL: scope the entire hierarchy to the user's allowed entities
+    // so the org chart does not leak the rest of the tenant's client roster.
+    if (actor.role === UserRole.CLIENT) {
+      const kind = await resolveTenantMemberKind(actor, this.prisma);
+      if (kind === TenantMemberKind.CLIENT_PORTAL) {
+        const allowedIds = await this.getAllowedEntityIdsForContact(
+          clientId,
+          actor.email,
+        );
+        if (allowedIds.size === 0) {
+          return { entities: [], ownerships: [], tree: [], engagements: [] };
+        }
+        const ids = Array.from(allowedIds);
+        entityWhere.id = { in: ids };
+        ownershipWhere.entityId = { in: ids };
+      }
+    }
+
     const entities = await this.prisma.crmEntityV2.findMany({
-      where: { clientId },
+      where: entityWhere,
       select: {
         id: true,
         entityName: true,
@@ -1648,7 +1716,7 @@ export class CrmV2Service {
       orderBy: { entityName: 'asc' },
     });
     const ownerships = await this.prisma.crmOwnershipV2.findMany({
-      where: { clientId },
+      where: ownershipWhere,
       select: {
         id: true,
         entityId: true,

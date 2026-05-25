@@ -1,7 +1,7 @@
 import { Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
-import { PortalCallKind } from '@prisma/client';
+import { PortalCallKind, TenantMemberKind, UserRole } from '@prisma/client';
 import {
   ConnectedSocket,
   MessageBody,
@@ -14,12 +14,14 @@ import {
 import { Server, Socket } from 'socket.io';
 import { JwtPayload } from '../common/interfaces/jwt-payload.interface';
 import { WorkspacePresenceService } from '../common/services/workspace-presence.service';
+import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
 import { CallsService } from './calls.service';
 
 type CallsSocketData = {
   userId?: string;
   clientId?: string | null;
+  isClientPortal?: boolean;
 };
 
 type InviteBody = {
@@ -56,6 +58,7 @@ export class CallsGateway implements OnGatewayConnection, OnGatewayDisconnect {
     private readonly redis: RedisService,
     private readonly callsService: CallsService,
     private readonly presence: WorkspacePresenceService,
+    private readonly prisma: PrismaService,
   ) {}
 
   async handleConnection(client: Socket): Promise<void> {
@@ -74,11 +77,18 @@ export class CallsGateway implements OnGatewayConnection, OnGatewayDisconnect {
       const socketData = client.data as CallsSocketData;
       socketData.userId = payload.sub;
       socketData.clientId = payload.clientId ?? null;
+      socketData.isClientPortal =
+        payload.memberKind === TenantMemberKind.CLIENT_PORTAL;
       if (!payload.clientId) {
         client.disconnect(true);
         return;
       }
-      await client.join(`client:${payload.clientId}`);
+      // CLIENT_PORTAL: skip the workspace-wide `client:` room so they do not
+      // receive broadcast call invites or call_signal messages intended for
+      // staff. Per-user routing still works via the `user:{sub}` room.
+      if (!socketData.isClientPortal) {
+        await client.join(`client:${payload.clientId}`);
+      }
       await client.join(`user:${payload.sub}`);
       this.presence.registerSocket(
         'calls',
@@ -126,6 +136,29 @@ export class CallsGateway implements OnGatewayConnection, OnGatewayDisconnect {
       fromName,
     };
     const targetId = body.targetUserId?.trim();
+
+    // CLIENT_PORTAL users may only place 1:1 calls to a USER/STAFF teammate
+    // inside the same tenant. Workspace-wide invites (`targetId` empty) and
+    // calls to other CLIENT_PORTAL accounts are rejected.
+    if (socketData.isClientPortal) {
+      if (!targetId) {
+        return { ok: false as const, error: 'target_required' };
+      }
+      const target = await this.prisma.user.findFirst({
+        where: { id: targetId, clientId },
+        select: { role: true, memberKind: true },
+      });
+      if (!target) {
+        return { ok: false as const, error: 'target_not_in_tenant' };
+      }
+      const targetIsStaff =
+        target.role === UserRole.USER ||
+        (target.role === UserRole.CLIENT &&
+          target.memberKind === TenantMemberKind.STAFF);
+      if (!targetIsStaff) {
+        return { ok: false as const, error: 'target_not_staff' };
+      }
+    }
 
     if (targetId) {
       const sockets = await this.server.in(`user:${targetId}`).fetchSockets();
@@ -176,6 +209,11 @@ export class CallsGateway implements OnGatewayConnection, OnGatewayDisconnect {
     }
     const roomId = body.roomId.trim();
     const toUserId = body.toUserId?.trim();
+    // CLIENT_PORTAL must point WebRTC signalling at a specific peer. We never
+    // broadcast SDP/ICE data into the workspace-wide room from a portal user.
+    if (socketData.isClientPortal && !toUserId) {
+      return { ok: false as const };
+    }
     if (toUserId) {
       this.server.to(`user:${toUserId}`).emit('call_signal', {
         roomId,
@@ -224,6 +262,11 @@ export class CallsGateway implements OnGatewayConnection, OnGatewayDisconnect {
     }
     const roomId = body.roomId.trim();
     const toUserId = body.toUserId?.trim();
+    // Portal users only end the call for their specific peer, never the
+    // workspace.
+    if (socketData.isClientPortal && !toUserId) {
+      return { ok: false as const };
+    }
     this.presence.markCallEnded(roomId);
     if (toUserId) {
       this.server.to(`user:${toUserId}`).emit('call_ended', { roomId });
