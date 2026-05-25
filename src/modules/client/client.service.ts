@@ -18,10 +18,44 @@ import { slugify } from '../../common/utils/slug.util';
 import type { AuthenticatedUser } from '../../common/interfaces/authenticated-user.interface';
 import { StorageService } from '../../storage/storage.service';
 import { BrandingService } from '../../email/branding.service';
+import { StripePlatformConfigService } from '../billing/stripe-platform-config.service';
 import { CreateClientDto } from './dto/create-client.dto';
 import { UpdateClientDto } from './dto/update-client.dto';
 
 const CLIENT_ME_CACHE_TTL_SEC = 60;
+
+export function clientMeCacheKey(clientId: string): string {
+  return `client:me:${clientId}`;
+}
+
+function hasValidStripeSubscription(
+  stripeSubscriptionId: string | null | undefined,
+): boolean {
+  const id =
+    typeof stripeSubscriptionId === 'string'
+      ? stripeSubscriptionId.trim()
+      : '';
+  if (!id) return false;
+  if (id.startsWith('sub_')) return true;
+  // Setup-mode Checkout: card saved; subscription id may be pending (Stripe fallback).
+  if (id.startsWith('setup:')) return true;
+  // Legacy Mongo import: active billing without Stripe subscription row in v1.
+  if (id.startsWith('legacy:')) return true;
+  return false;
+}
+
+function isPaidSubscriptionPlan(plan: {
+  priceCents?: number | null;
+  monthlyPrice?: number | null;
+  annualPrice?: number | null;
+} | null | undefined): boolean {
+  if (!plan) return false;
+  return (
+    (plan.priceCents ?? 0) > 0 ||
+    (plan.monthlyPrice ?? 0) > 0 ||
+    (plan.annualPrice ?? 0) > 0
+  );
+}
 
 @Injectable()
 export class ClientService {
@@ -31,6 +65,7 @@ export class ClientService {
     private readonly config: ConfigService,
     private readonly redis: RedisService,
     private readonly brandingService: BrandingService,
+    private readonly stripePlatformConfig: StripePlatformConfigService,
   ) {}
 
   async getMe(user: AuthenticatedUser) {
@@ -38,10 +73,12 @@ export class ClientService {
       throw new ForbiddenException('No client context for this account');
     }
 
-    const cacheKey = `client:me:${user.clientId}`;
+    const cacheKey = clientMeCacheKey(user.clientId);
     const cached = await this.redis.cacheGet<Record<string, unknown>>(cacheKey);
     if (cached) {
-      return cached as ReturnType<ClientService['withRequiresStripeCheckout']>;
+      return cached as Awaited<
+        ReturnType<ClientService['withRequiresStripeCheckout']>
+      >;
     }
 
     const client = await this.prisma.client.findUnique({
@@ -81,7 +118,7 @@ export class ClientService {
     void this.refreshClientLogoInBackground(client.id, client.logo).catch(() => {
       /* non-blocking */
     });
-    const payload = this.withRequiresStripeCheckout(client);
+    const payload = await this.withRequiresStripeCheckout(client);
     void this.redis.cacheSet(cacheKey, CLIENT_ME_CACHE_TTL_SEC, payload);
     return payload;
   }
@@ -173,7 +210,7 @@ export class ClientService {
       });
     });
 
-    return this.withRequiresStripeCheckout(client);
+    return await this.withRequiresStripeCheckout(client);
   }
 
   async updateCompany(actor: AuthenticatedUser, dto: UpdateClientDto) {
@@ -297,7 +334,7 @@ export class ClientService {
     // Bust branding cache so next emails reflect the new name/logo immediately.
     await this.brandingService.invalidate(existing.id);
     await this.redis.del(`client:me:${existing.id}`);
-    return this.withRequiresStripeCheckout(updated);
+    return await this.withRequiresStripeCheckout(updated);
   }
 
   async uploadLogo(actor: AuthenticatedUser, file: Express.Multer.File) {
@@ -339,33 +376,29 @@ export class ClientService {
     return this.getMe(actor);
   }
 
-  private withRequiresStripeCheckout<
+  private async withRequiresStripeCheckout<
     T extends {
       subscription?: {
         stripeSubscriptionId?: string | null;
-        plan?: { priceCents?: number } | null;
+        plan?: {
+          priceCents?: number | null;
+          monthlyPrice?: number | null;
+          annualPrice?: number | null;
+        } | null;
       } | null;
     },
-  >(client: T): T & { requiresStripeCheckout: boolean } {
-    const stripeSecret = (this.config.get<string>('stripe.secretKey') ?? '').trim();
+  >(client: T): Promise<T & { requiresStripeCheckout: boolean }> {
+    const cfg = await this.stripePlatformConfig.getResolvedConfig();
     const stripeConfigured = Boolean(
-      stripeSecret && stripeSecret.startsWith('sk_'),
+      cfg.secretKey.startsWith('sk_') && cfg.publishableKey.startsWith('pk_'),
     );
     const sub = client.subscription;
-    const priceCents = sub?.plan?.priceCents ?? 0;
     const stripeSubId = sub?.stripeSubscriptionId;
-    const status = (
-      sub as { status?: SubscriptionStatus } | null | undefined
-    )?.status;
-    const hasStripeSub =
-      typeof stripeSubId === 'string' && stripeSubId.trim().length > 0;
-    // Migrated / manually activated tenants: ACTIVE without Stripe must not be trapped on checkout.
     const requiresStripeCheckout =
       stripeConfigured &&
       Boolean(sub) &&
-      priceCents > 0 &&
-      !hasStripeSub &&
-      status !== SubscriptionStatus.ACTIVE;
+      isPaidSubscriptionPlan(sub?.plan ?? null) &&
+      !hasValidStripeSubscription(stripeSubId);
 
     return { ...client, requiresStripeCheckout };
   }

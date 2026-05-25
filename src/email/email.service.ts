@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import sgMail from '@sendgrid/mail';
 import { BrandingService } from './branding.service';
 import type { EmailBranding } from './email-branding.interface';
+import { resolveTenantPortalBrowserOrigin } from '../config/portal-domains';
 
 @Injectable()
 export class EmailService {
@@ -36,7 +37,10 @@ export class EmailService {
     ).replace(/\/+$/, '');
     this.appPublicUrl =
       appUrlFromConfig ||
-      (process.env.NODE_ENV !== 'production' ? 'http://localhost:3000' : '');
+      appUrlFromConfig || resolveTenantPortalBrowserOrigin(process.env);
+    // this.portalEmailLogoUrl =
+    //   this.config.get<string>('email.portalLogoUrl')?.trim() ||
+    //   'https://res.cloudinary.com/dpz0exww7/image/upload/v1778464172/b3n4jj4hrzycpv915e4e.png';
     this.isConfigured = apiKey.length > 0;
     if (this.isConfigured) {
       sgMail.setApiKey(apiKey);
@@ -88,11 +92,30 @@ export class EmailService {
 
     if (params.template === 'forgot_password') {
       const rawToken = String(params.payload.token ?? '');
+      const rawName = typeof params.payload.name === 'string' ? params.payload.name : '';
+      const rawExpiry = typeof params.payload.expiresInMinutes === 'number'
+        ? params.payload.expiresInMinutes
+        : Number(params.payload.expiresInMinutes ?? 20);
+
       const link = `${this.resetBaseUrl}?token=${encodeURIComponent(rawToken)}`;
+      const greetingName = (rawName.trim() || params.to.split('@')[0] || 'there').slice(0, 80);
+      const expiresInMinutes = Math.max(1, Math.round(rawExpiry));
       const inner = `
-        <p style="margin:0 0 16px;font-size:15px;line-height:1.6;color:#334155;">We received a request to reset your password.</p>
-        ${this.emailCtaButton(link, 'Reset password', branding.primaryColor)}
-        <p style="margin:0;font-size:12px;color:#64748b;">If you did not request this, you can ignore this email.</p>
+        <p style="margin:0 0 14px;font-size:16px;line-height:1.5;color:#0f172a;">Hi ${this.escapeHtml(greetingName)},</p>
+        <p style="margin:0 0 22px;font-size:15px;line-height:1.65;color:#334155;">
+          We received a request to reset the password for your Portal360 account
+          (<strong style="color:#0f172a;">${this.escapeHtml(params.to)}</strong>).
+          Click the button below to choose a new password.
+        </p>
+        ${this.emailCtaButtonCentered(link, 'Reset password', branding.primaryColor)}
+        <p style="margin:0 0 16px;font-size:13px;line-height:1.6;color:#64748b;text-align:center;">
+          This secure link expires in <strong style="color:#0f172a;">${expiresInMinutes} minute${expiresInMinutes === 1 ? '' : 's'}</strong>.
+        </p>
+        <p style="margin:0 0 12px;font-size:12px;line-height:1.55;color:#64748b;">
+          If the button doesn&rsquo;t work, copy and paste this URL into your browser:<br/>
+          <span style="word-break:break-all;color:#475569;">${this.escapeHtml(link)}</span>
+        </p>
+        <p style="margin:18px 0 0;font-size:12px;color:#64748b;">If you did not request a password reset, you can safely ignore this email — your password will stay the same.</p>
       `;
       return this.sendEmail(
         params.to,
@@ -398,6 +421,23 @@ export class EmailService {
   </table>
 </body>
 </html>`;
+  }
+
+  /**
+   * Centered version of the indigo CTA — used for transactional confirmations
+   * (password reset, etc.) where the action should sit in the visual middle.
+   */
+  private emailCtaButtonCentered(href: string, label: string, color = '#4f46e5'): string {
+    const h = this.escapeHtml(href);
+    const l = this.escapeHtml(label);
+    const borderColor = color;
+    return `<table role="presentation" cellspacing="0" cellpadding="0" border="0" align="center" style="margin:8px auto 22px;">
+<tr>
+<td align="center" bgcolor="${color}" style="background-color:${color};border-radius:12px;">
+<a href="${h}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:14px 32px;border-radius:12px;background-color:${color};color:#ffffff;font-family:system-ui,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;font-size:15px;font-weight:700;line-height:1.25;text-decoration:none;border:1px solid ${borderColor};">${l}</a>
+</td>
+</tr>
+</table>`;
   }
 
   private emailCtaButton(href: string, label: string, color = '#4f46e5'): string {

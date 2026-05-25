@@ -64,10 +64,28 @@ jobs:
             cp .npmrc "${BUILD_OUTPUT_DIR}/.npmrc"
           fi
 
+          # Trim package size to avoid OneDeploy timeouts on Azure App Service.
+          find "${BUILD_OUTPUT_DIR}/node_modules" \
+            \( -name '*.md' -o -name '*.markdown' -o -name '*.map' \
+               -o -name 'CHANGELOG*' -o -name 'HISTORY*' -o -name 'LICENSE*' \
+               -o -name 'AUTHORS*' -o -name 'CONTRIBUTORS*' -o -name '.npmignore' \
+               -o -name '.eslintrc*' -o -name '.prettierrc*' -o -name '.editorconfig' \
+               -o -name 'tsconfig*.json' \) \
+            -type f -delete 2>/dev/null || true
+          find "${BUILD_OUTPUT_DIR}/node_modules" \
+            \( -name '__tests__' -o -name 'test' -o -name 'tests' -o -name 'docs' \
+               -o -name 'doc' -o -name 'examples' -o -name 'example' \
+               -o -name '.github' -o -name '.cache' \) \
+            -type d -prune -exec rm -rf {} + 2>/dev/null || true
+
+          du -sh "${BUILD_OUTPUT_DIR}" || true
+
           (
             cd "${BUILD_OUTPUT_DIR}"
             zip -qr "../${BUILD_ARCHIVE}" .
           )
+
+          ls -lh "${BUILD_ARCHIVE}" || true
 
       - name: Deploy release to Azure Web App
         id: deploy-to-webapp

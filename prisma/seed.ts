@@ -9,6 +9,7 @@ import {
 import { PrismaPg } from '@prisma/adapter-pg';
 import * as bcrypt from 'bcrypt';
 import { CMS_PLAN_CATALOG } from './plan-catalog.seed-data';
+import { CMS_ADDON_CATALOG } from './addon-catalog.seed-data';
 
 const connectionString = process.env.DATABASE_URL;
 if (!connectionString) {
@@ -260,6 +261,29 @@ async function main() {
     });
   }
 
+  for (const addon of CMS_ADDON_CATALOG) {
+    await prisma.addOn.upsert({
+      where: { code: addon.code },
+      create: {
+        code: addon.code,
+        name: addon.name,
+        description: addon.description,
+        price: addon.price,
+        unit: addon.unit,
+        metadata: addon.metadata as any,
+        isActive: true,
+      },
+      update: {
+        name: addon.name,
+        description: addon.description,
+        price: addon.price,
+        unit: addon.unit,
+        metadata: addon.metadata as any,
+        isActive: true,
+      },
+    });
+  }
+
   const adminEmail = process.env.SEED_ADMIN_EMAIL ?? 'admin@portal360.local';
   const adminPassword = process.env.SEED_ADMIN_PASSWORD ?? DEFAULT_SEED_PASSWORD;
   const passwordHash = await bcrypt.hash(adminPassword, 12);
@@ -292,7 +316,7 @@ async function main() {
   await seedPlanSandboxUsers();
   await ensureTenantDeployments();
   console.log(
-    'Seed complete: catalog plans, platform admin, plan demo users (demo1-free … demo8-advanced_yearly), tenant deployments.',
+    'Seed complete: catalog plans, add-ons, platform admin, plan demo users (demo1-free … demo8-advanced_yearly), tenant deployments.',
   );
   console.log(
     `Admin login: ${adminEmail} (password: SEED_ADMIN_PASSWORD or DEFAULT_SEED_PASSWORD in prisma/seed.ts)`,

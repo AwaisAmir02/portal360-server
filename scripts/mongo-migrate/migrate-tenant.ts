@@ -311,9 +311,14 @@ export async function migrateTenant(
           billingCycle: billingCycleFromPeriod(
             (sub.planDetails as Document | undefined)?.period as string | undefined,
           ),
-          stripeSubscriptionId: sub.stripeSubscriptionId
-            ? String(sub.stripeSubscriptionId)
-            : null,
+          stripeSubscriptionId:
+            sub.stripeSubscriptionId
+              ? String(sub.stripeSubscriptionId)
+              : ['active', 'trialing', 'past_due'].includes(
+                    String(sub.status || '').toLowerCase(),
+                  )
+                ? 'legacy:migrated'
+                : null,
           startDate: start,
           endDate: end,
           currentPeriodStart: start,
@@ -325,9 +330,14 @@ export async function migrateTenant(
           billingCycle: billingCycleFromPeriod(
             (sub.planDetails as Document | undefined)?.period as string | undefined,
           ),
-          stripeSubscriptionId: sub.stripeSubscriptionId
-            ? String(sub.stripeSubscriptionId)
-            : null,
+          stripeSubscriptionId:
+            sub.stripeSubscriptionId
+              ? String(sub.stripeSubscriptionId)
+              : ['active', 'trialing', 'past_due'].includes(
+                    String(sub.status || '').toLowerCase(),
+                  )
+                ? 'legacy:migrated'
+                : null,
           currentPeriodEnd: end,
         },
       });

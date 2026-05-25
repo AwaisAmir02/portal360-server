@@ -5,6 +5,7 @@ import {
   Injectable,
   forwardRef,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { WorkflowAutomationService } from '../modules/workflow-automation/workflow-automation.service';
 import { UserRole } from '@prisma/client';
 import type { AuthenticatedUser } from '../common/interfaces/authenticated-user.interface';
@@ -33,9 +34,34 @@ export class ChatService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly redis: RedisService,
+    private readonly config: ConfigService,
     @Inject(forwardRef(() => WorkflowAutomationService))
     private readonly workflowAutomation: WorkflowAutomationService,
   ) { }
+
+  private supportUserId(): string {
+    return this.config.get<string>('supportChatUserId')?.trim() ?? '';
+  }
+
+  private mapChatMessage<
+    T extends {
+      id: string;
+      clientId: string;
+      userId: string;
+      roomKey: string;
+      body: string;
+      createdAt: Date;
+      user?: { id: string; email: string; fullName: string | null };
+      replyTo?: unknown;
+      replyToId?: string | null;
+    },
+  >(row: T) {
+    const supportId = this.supportUserId();
+    return {
+      ...row,
+      fromSupport: Boolean(supportId && row.userId === supportId),
+    };
+  }
 
   private requireClient(actor: AuthenticatedUser): string {
     if (!actor.clientId) {
@@ -64,7 +90,10 @@ export class ChatService {
       include: { user: userMini, replyTo: replyToInclude },
     });
 
-    return { roomKey, messages: rows.reverse() };
+    return {
+      roomKey,
+      messages: rows.reverse().map((row) => this.mapChatMessage(row)),
+    };
   }
 
   async post(actor: AuthenticatedUser, dto: PostChatMessageDto) {
@@ -107,7 +136,7 @@ export class ChatService {
       void this.saveChatFilesToFileCenter(actor.userId, fileAttachments);
     }
 
-    return row;
+    return this.mapChatMessage(row);
   }
 
   async exportCsv(actor: AuthenticatedUser, query?: ListChatQueryDto): Promise<string> {
@@ -345,6 +374,9 @@ export class ChatService {
       roomKey: row.roomKey,
       sentAt: row.createdAt.toISOString(),
       user: row.user,
+      fromSupport: Boolean(
+        this.supportUserId() && row.userId === this.supportUserId(),
+      ),
     };
     /** Socket.IO: publish so every API instance emits `chat:message` (Redis or in-process fallback). */
     await this.redis.publishWs({

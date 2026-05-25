@@ -1,10 +1,13 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
   IsEmail,
+  IsInt,
   IsNotEmpty,
   IsOptional,
   IsString,
+  Max,
   MaxLength,
+  Min,
   MinLength,
   ValidateIf,
 } from 'class-validator';
@@ -133,5 +136,15 @@ export class RegisterDto {
   @IsString()
   @MaxLength(64)
   companySize?: string;
+
+  @ApiPropertyOptional({
+    description: 'Licensed user seats for per-user plan pricing (unit price × seats).',
+    example: 5,
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(10000)
+  licensedSeats?: number;
 
 }

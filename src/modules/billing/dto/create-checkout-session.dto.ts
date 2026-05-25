@@ -2,9 +2,12 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
   IsArray,
   IsIn,
+  IsInt,
   IsOptional,
   IsString,
+  Max,
   MaxLength,
+  Min,
   MinLength,
 } from 'class-validator';
 
@@ -36,4 +39,14 @@ export class CreateCheckoutSessionDto {
   @IsArray()
   @IsString({ each: true })
   addOnIds?: string[];
+
+  @ApiPropertyOptional({
+    description: 'Licensed user seats (plan unit price × seats). Defaults to workspace subscription.',
+    example: 5,
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(10000)
+  licensedSeats?: number;
 }

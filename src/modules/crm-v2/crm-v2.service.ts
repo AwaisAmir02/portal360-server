@@ -45,17 +45,15 @@ import { UpdateCrmV2EntityDto } from './dto/update-crm-v2-entity.dto';
 import { mapJsonToXeroInvoiceMapped } from '../integrations/mapping/xero/xero-invoice.mapper';
 import { parseAbrSearchByAbnXml } from './abr-search-xml.util';
 
+import { resolveTenantPortalBrowserOrigin } from '../../config/portal-domains';
+
 function resolvePortalPublicAssetUrl(
   pathOrUrl: string | null | undefined,
 ): string | null {
   if (!pathOrUrl?.trim()) return null;
   const t = pathOrUrl.trim();
   if (t.startsWith('https://') || t.startsWith('http://')) return t;
-  const base = (
-    process.env.APP_PUBLIC_URL ??
-    process.env.NEXT_PUBLIC_APP_URL ??
-    ''
-  ).replace(/\/+$/, '');
+  const base = resolveTenantPortalBrowserOrigin(process.env);
   if (!base) return null;
   return t.startsWith('/') ? `${base}${t}` : `${base}/${t}`;
 }

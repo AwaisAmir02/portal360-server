@@ -68,6 +68,7 @@ import { LodgementsModule } from './modules/lodgements/lodgements.module';
 import { BroadcastModule } from './modules/broadcast/broadcast.module';
 import { ChatChannelsModule } from './modules/chat-channels/chat-channels.module';
 import { TagsModule } from './modules/tags/tags.module';
+import { AppVersionModule } from './modules/app-version/app-version.module';
 
 const queuesDisabled = isQueuesDisabled();
 
@@ -191,6 +192,7 @@ const queueSupportImports: (Type<unknown> | DynamicModule)[] = queuesDisabled
     BroadcastModule,
     ChatChannelsModule,
     TagsModule,
+    AppVersionModule,
   ],
   controllers: [AppController],
   providers: [

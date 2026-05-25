@@ -7,6 +7,15 @@ import { PrismaService } from '../../prisma/prisma.service';
 
 type PlanLimits = Record<string, number | string | boolean | null | undefined>;
 
+type SubscriptionWithPlanAndAddons = {
+  plan: { limits: unknown; name: string; code: string };
+  status: string;
+  addOns: Array<{
+    quantity: number;
+    addOn: { metadata: unknown };
+  }>;
+};
+
 /** Bytes from DB row (sizeBytes or estimate from data URL). */
 export function resolveBytesFromFileRow(row: {
   sizeBytes: number | null;
@@ -75,6 +84,57 @@ export class PlanLimitsService {
     return Math.min(100, Math.round((used / limit) * 100));
   }
 
+  /** Apply purchased add-on increments onto finite plan limits. */
+  private mergeAddonBonuses(
+    baseLimits: PlanLimits,
+    addOns: SubscriptionWithPlanAndAddons['addOns'],
+  ): PlanLimits {
+    const effective: PlanLimits = { ...baseLimits };
+    const bonuses: Record<string, number> = {};
+
+    for (const row of addOns) {
+      const meta = row.addOn.metadata as Record<string, unknown> | null;
+      const limitKey =
+        typeof meta?.limitKey === 'string' ? meta.limitKey.trim() : '';
+      if (!limitKey) continue;
+      const incrementPerUnit = Number(meta?.incrementPerUnit ?? 1);
+      if (!Number.isFinite(incrementPerUnit) || incrementPerUnit <= 0) continue;
+      bonuses[limitKey] =
+        (bonuses[limitKey] ?? 0) + row.quantity * incrementPerUnit;
+    }
+
+    for (const [key, bonus] of Object.entries(bonuses)) {
+      const current = this.parseNumericPlanLimit(effective[key]);
+      if (current != null) {
+        effective[key] = current + bonus;
+      }
+    }
+
+    return effective;
+  }
+
+  private async loadSubscriptionWithAddons(
+    clientId: string,
+  ): Promise<SubscriptionWithPlanAndAddons | null> {
+    return this.prisma.subscription.findUnique({
+      where: { clientId },
+      include: {
+        plan: true,
+        addOns: { include: { addOn: true } },
+      },
+    });
+  }
+
+  private async getEffectiveLimits(clientId: string): Promise<PlanLimits> {
+    const sub = await this.loadSubscriptionWithAddons(clientId);
+    if (!sub) throw new NotFoundException('Subscription not found for client');
+    if (sub.status === 'EXPIRED' || sub.status === 'CANCELED') {
+      throw new ForbiddenException('Subscription is not active');
+    }
+    const base = (sub.plan.limits ?? {}) as PlanLimits;
+    return this.mergeAddonBonuses(base, sub.addOns);
+  }
+
   /** Parse plan storage: `storageGB`, `storage`, `fileStorage`, or `fileStorageMB`. */
   parseStorageLimitBytes(limits: PlanLimits): number | null {
     const storageGb = this.parseNumericPlanLimit(limits['storageGB']);
@@ -123,10 +183,7 @@ export class PlanLimitsService {
     subscriptionStatus: string | null;
     limitLabel: string | null;
   }> {
-    const sub = await this.prisma.subscription.findUnique({
-      where: { clientId },
-      include: { plan: true },
-    });
+    const sub = await this.loadSubscriptionWithAddons(clientId);
     const usedBytes = await this.sumTenantPersonalFileBytes(clientId);
     if (!sub) {
       return {
@@ -138,7 +195,10 @@ export class PlanLimitsService {
         limitLabel: null,
       };
     }
-    const limits = (sub.plan.limits ?? {}) as PlanLimits;
+    const limits = this.mergeAddonBonuses(
+      (sub.plan.limits ?? {}) as PlanLimits,
+      sub.addOns,
+    );
     const limitBytes = this.parseStorageLimitBytes(limits);
     const rawStorage =
       limits['storageGB'] ?? limits['storage'] ?? limits['fileStorage'];
@@ -176,6 +236,7 @@ export class PlanLimitsService {
     clientRecords: { used: number; limit: number | null; percentUsed: number | null };
     contacts: { used: number; limit: number | null; percentUsed: number | null };
     crmEntities: { used: number; limit: number | null; percentUsed: number | null };
+    portalSeats: { used: number; limit: number | null; percentUsed: number | null };
     tasks: { used: number; limit: number | null; percentUsed: number | null };
   }> {
     const [
@@ -185,6 +246,7 @@ export class PlanLimitsService {
       clientRecordUsed,
       contactUsed,
       entityUsed,
+      portalSeatUsed,
       taskUsed,
     ] = await Promise.all([
       this.sumTenantPersonalFileBytes(clientId),
@@ -193,13 +255,13 @@ export class PlanLimitsService {
       this.prisma.crmClientRecordV2.count({ where: { clientId } }),
       this.prisma.crmContactV2.count({ where: { clientId } }),
       this.prisma.crmEntityV2.count({ where: { clientId } }),
+      this.prisma.crmContactV2.count({
+        where: { clientId, hasPortalAccess: true },
+      }),
       this.prisma.task.count({ where: { clientId, isDeleted: false } }),
     ]);
 
-    const sub = await this.prisma.subscription.findUnique({
-      where: { clientId },
-      include: { plan: true },
-    });
+    const sub = await this.loadSubscriptionWithAddons(clientId);
 
     const emptyMeter = (used: number) => ({
       used,
@@ -223,11 +285,15 @@ export class PlanLimitsService {
         clientRecords: emptyMeter(clientRecordUsed),
         contacts: emptyMeter(contactUsed),
         crmEntities: emptyMeter(entityUsed),
+        portalSeats: emptyMeter(portalSeatUsed),
         tasks: emptyMeter(taskUsed),
       };
     }
 
-    const limits = (sub.plan.limits ?? {}) as PlanLimits;
+    const limits = this.mergeAddonBonuses(
+      (sub.plan.limits ?? {}) as PlanLimits,
+      sub.addOns,
+    );
     const limitBytes = this.parseStorageLimitBytes(limits);
     const rawStorage =
       limits['storageGB'] ?? limits['storage'] ?? limits['fileStorage'];
@@ -247,6 +313,10 @@ export class PlanLimitsService {
     const contactLimit = this.parseNumericPlanLimit(limits['contacts']);
     const entityLimit = this.parseNumericPlanLimit(
       limits['clients'] ?? limits['maxClients'],
+    );
+    const portalSeatLimit = this.parseNumericPlanLimit(
+      limits['clientsWithPortalAccess'] ??
+        limits['maxClientsWithPortalAccess'],
     );
     const taskLimit = this.parseNumericPlanLimit(
       limits['tasks'] ?? limits['maxTasks'],
@@ -287,6 +357,11 @@ export class PlanLimitsService {
         limit: entityLimit,
         percentUsed: this.meterPct(entityUsed, entityLimit),
       },
+      portalSeats: {
+        used: portalSeatUsed,
+        limit: portalSeatLimit,
+        percentUsed: this.meterPct(portalSeatUsed, portalSeatLimit),
+      },
       tasks: {
         used: taskUsed,
         limit: taskLimit,
@@ -307,10 +382,7 @@ export class PlanLimitsService {
     clientId: string,
     additionalBytes: number,
   ): Promise<void> {
-    const sub = await this.prisma.subscription.findUnique({
-      where: { clientId },
-      include: { plan: true },
-    });
+    const sub = await this.loadSubscriptionWithAddons(clientId);
     if (!sub) {
       throw new ForbiddenException('No subscription for this workspace');
     }
@@ -319,7 +391,10 @@ export class PlanLimitsService {
         'Subscription is not active — renew your plan to add files.',
       );
     }
-    const limits = (sub.plan.limits ?? {}) as PlanLimits;
+    const limits = this.mergeAddonBonuses(
+      (sub.plan.limits ?? {}) as PlanLimits,
+      sub.addOns,
+    );
     const limitBytes = this.parseStorageLimitBytes(limits);
     if (limitBytes == null) return;
     const used = await this.sumTenantPersonalFileBytes(clientId);
@@ -331,15 +406,7 @@ export class PlanLimitsService {
   }
 
   private async getPlanLimits(clientId: string): Promise<PlanLimits> {
-    const sub = await this.prisma.subscription.findUnique({
-      where: { clientId },
-      include: { plan: true },
-    });
-    if (!sub) throw new NotFoundException('Subscription not found for client');
-    if (sub.status === 'EXPIRED' || sub.status === 'CANCELED') {
-      throw new ForbiddenException('Subscription is not active');
-    }
-    return (sub.plan.limits ?? {}) as PlanLimits;
+    return this.getEffectiveLimits(clientId);
   }
 
   private async assertCapacity(
