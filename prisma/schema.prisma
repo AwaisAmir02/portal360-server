@@ -62,6 +62,7 @@ model Client {
   crmV2Entities                 CrmEntityV2[]
   crmV2FieldPolicies            CrmFieldProtectionPolicyV2[]
   crmV2FieldRevealAudits        CrmFieldRevealAuditV2[]
+  crmV2FieldHistory             CrmFieldHistoryV2[]
   leads                         CrmLead[]
   crmV2Ownerships               CrmOwnershipV2[]
   crmV2SavedFilters             CrmSavedFilterV2[]
@@ -113,6 +114,7 @@ model Client {
   workflowAutomations           WorkflowAutomation[]
   workflowAutomationRuns        WorkflowAutomationRun[]
   worksheets                    Worksheet[]
+  worksheetAssignments          WorksheetAssignment[]
   xeroCompanyConnections        XeroCompanyConnection[]
   complianceLodgements          ComplianceLodgement[]
 }
@@ -192,6 +194,7 @@ model User {
   crmV2EntityInvitesCreated       CrmEntityInviteV2[]
   crmV2EntitiesCreated            CrmEntityV2[]               @relation("CrmV2EntityCreator")
   crmV2FieldRevealAudits          CrmFieldRevealAuditV2[]
+  crmV2FieldHistoryAuthored       CrmFieldHistoryV2[]         @relation("CrmFieldHistoryActor")
   eSignDocumentsCreated           ESignDocument[]             @relation("ESignCreatedBy")
   eSignDocumentsVoided            ESignDocument[]             @relation("ESignVoidedBy")
   emailAccounts                   EmailAccount[]              @relation("EmailAccountOwner")
@@ -236,6 +239,8 @@ model User {
   createdWorkflowAutomations      WorkflowAutomation[]        @relation("WorkflowAutomationCreator")
   workflowAutomationRuns          WorkflowAutomationRun[]     @relation("WorkflowAutomationRunStarter")
   worksheets                      Worksheet[]                 @relation("WorksheetCreator")
+  worksheetAssignmentsReceived    WorksheetAssignment[]       @relation("WorksheetAssignmentGrantee")
+  worksheetAssignmentsCreated     WorksheetAssignment[]       @relation("WorksheetAssignmentAssignedBy")
 
   @@index([clientId])
   @@index([email])
@@ -813,22 +818,45 @@ model CmsContent {
 }
 
 model Worksheet {
-  id          String    @id @default(cuid())
+  id          String                 @id @default(cuid())
   name        String
   description String?
   clientId    String
   createdBy   String
-  createdAt   DateTime  @default(now())
-  updatedAt   DateTime  @updatedAt
+  createdAt   DateTime               @default(now())
+  updatedAt   DateTime               @updatedAt
   deletedAt   DateTime?
   deletedBy   String?
-  isDeleted   Boolean   @default(false)
+  isDeleted   Boolean                @default(false)
   tasks       Task[]
-  client      Client    @relation(fields: [clientId], references: [id], onDelete: Cascade)
-  creator     User      @relation("WorksheetCreator", fields: [createdBy], references: [id], onDelete: Cascade)
+  assignments WorksheetAssignment[]
+  client      Client                 @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  creator     User                   @relation("WorksheetCreator", fields: [createdBy], references: [id], onDelete: Cascade)
 
   @@index([clientId])
   @@index([createdBy])
+}
+
+/// Explicit grant — replaces the legacy "worksheet name starts with entity
+/// name" prefix match. The tenant owner shares a worksheet with one of their
+/// client-portal users; only worksheets with a matching assignment row are
+/// visible to that user.
+model WorksheetAssignment {
+  id             String    @id @default(cuid())
+  worksheetId    String
+  granteeUserId  String
+  clientId       String
+  assignedById   String
+  assignedAt     DateTime  @default(now())
+  revokedAt      DateTime?
+  worksheet      Worksheet @relation(fields: [worksheetId], references: [id], onDelete: Cascade)
+  grantee        User      @relation("WorksheetAssignmentGrantee", fields: [granteeUserId], references: [id], onDelete: Cascade)
+  assignedBy     User      @relation("WorksheetAssignmentAssignedBy", fields: [assignedById], references: [id], onDelete: Cascade)
+  client         Client    @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  @@unique([worksheetId, granteeUserId])
+  @@index([clientId])
+  @@index([granteeUserId])
 }
 
 model Task {
@@ -1714,6 +1742,38 @@ model CrmFieldRevealAuditV2 {
 
   @@index([clientId, userId, revealedAt])
   @@index([clientId, attachTo, fieldKey])
+}
+
+/// Field-level edit log for CRM v2 records. Writes one row per changed field
+/// so the tenant UI can render a "Last edited by …" badge and detect changes
+/// that came from a CLIENT_PORTAL user vs internal staff.
+model CrmFieldHistoryV2 {
+  id           String                   @id @default(cuid())
+  clientId     String
+  resourceType CrmCustomFieldAttachToV2
+  /// CrmEntityV2.id, CrmContactV2.id, or CrmClientRecordV2.id depending on resourceType.
+  resourceId   String
+  fieldKey     String
+  oldValue     String?
+  newValue     String?
+  /// Null only when the change was authored by an invite token submission.
+  actorUserId  String?
+  actorKind    CrmEditActorKindV2
+  reason       String?
+  createdAt    DateTime                 @default(now())
+  client       Client                   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  actor        User?                    @relation("CrmFieldHistoryActor", fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  @@index([clientId, resourceType, resourceId, createdAt])
+  @@index([clientId, actorKind, createdAt])
+}
+
+enum CrmEditActorKindV2 {
+  STAFF
+  USER
+  CLIENT_PORTAL
+  INVITE
+  SYSTEM
 }
 
 model PortalCallLog {

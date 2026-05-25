@@ -56,4 +56,39 @@ export class WorksheetsController {
   remove(@CurrentUser() actor: AuthenticatedUser, @Param('id') id: string) {
     return this.worksheetsService.remove(actor, id);
   }
+
+  @Roles(UserRole.USER)
+  @Get(':id/assignments')
+  @ApiOperation({ summary: 'List active grants for this worksheet' })
+  listAssignments(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('id') id: string,
+  ) {
+    return this.worksheetsService.listAssignments(actor, id);
+  }
+
+  @Roles(UserRole.USER)
+  @Post(':id/share/:userId')
+  @ApiOperation({
+    summary:
+      'Share worksheet with a CLIENT_PORTAL user (must belong to this tenant)',
+  })
+  share(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('id') id: string,
+    @Param('userId') userId: string,
+  ) {
+    return this.worksheetsService.share(actor, id, userId);
+  }
+
+  @Roles(UserRole.USER)
+  @Delete(':id/share/:userId')
+  @ApiOperation({ summary: 'Revoke worksheet share' })
+  unshare(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('id') id: string,
+    @Param('userId') userId: string,
+  ) {
+    return this.worksheetsService.unshare(actor, id, userId);
+  }
 }
