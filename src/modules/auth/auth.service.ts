@@ -330,7 +330,10 @@ export class AuthService {
 
     const greetingName =
       user.fullName?.trim() ||
-      fullNameFromParts(user.firstName, user.lastName) ||
+      fullNameFromParts(
+        user.firstName ?? undefined,
+        user.lastName ?? undefined,
+      ) ||
       user.firstName?.trim() ||
       undefined;
 
