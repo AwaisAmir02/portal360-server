@@ -148,7 +148,7 @@ export class CrmV2Service {
 
     const rows = await this.prisma.crmClientRecordV2.findMany({
       where,
-      orderBy: { clientName: 'asc' },
+      orderBy: { createdAt: 'desc' },
       select: {
         id: true,
         clientNumber: true,
