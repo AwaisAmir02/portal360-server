@@ -111,6 +111,10 @@ async function mountSwaggerDocumentation(
     .addTag('Integrations — Outlook / Microsoft 365', 'Outlook OAuth & send')
     .addTag('Integrations — Email inbox', 'Unified inbox')
     .addTag('Integrations — Email send', 'Send via connected mailbox')
+    .addTag(
+      'App Version',
+      'Mobile app minimum / latest build policy + force-update enforcement (X-Platform / X-App-Build)',
+    )
     .addServer('/', 'Current origin')
     .addServer(apiPublicUrl, 'Configured public URL')
     .addServer(`http://127.0.0.1:${localSwaggerPort}`, 'Local API')
@@ -229,7 +233,13 @@ async function bootstrap() {
         : devOrigins,
     credentials: true,
     methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Authorization', 'Content-Type'],
+    allowedHeaders: [
+      'Authorization',
+      'Content-Type',
+      'X-Platform',
+      'X-App-Build',
+      'X-App-Version',
+    ],
   });
 
   const apiPublicUrl =

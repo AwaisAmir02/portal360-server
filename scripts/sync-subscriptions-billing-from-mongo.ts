@@ -63,16 +63,25 @@ async function syncSubscription(
   const start = pickDate(sub.createdAt) || new Date();
   const period = planDetails?.period as string | undefined;
 
+  const status = mapSubscriptionStatus(sub.status as string | undefined);
+  const legacyActive =
+    status === 'ACTIVE' ||
+    status === 'TRIALING' ||
+    status === 'PAST_DUE';
+  const stripeId = sub.stripeSubscriptionId
+    ? String(sub.stripeSubscriptionId)
+    : legacyActive
+      ? 'legacy:migrated'
+      : null;
+
   await prisma.subscription.upsert({
     where: { clientId },
     create: {
       clientId,
       planId,
-      status: mapSubscriptionStatus(sub.status as string | undefined),
+      status,
       billingCycle: billingCycleFromPeriod(period),
-      stripeSubscriptionId: sub.stripeSubscriptionId
-        ? String(sub.stripeSubscriptionId)
-        : null,
+      stripeSubscriptionId: stripeId,
       startDate: start,
       endDate: end,
       currentPeriodStart: start,
@@ -80,11 +89,9 @@ async function syncSubscription(
     },
     update: {
       planId,
-      status: mapSubscriptionStatus(sub.status as string | undefined),
+      status,
       billingCycle: billingCycleFromPeriod(period),
-      stripeSubscriptionId: sub.stripeSubscriptionId
-        ? String(sub.stripeSubscriptionId)
-        : null,
+      stripeSubscriptionId: stripeId,
       endDate: end,
       currentPeriodEnd: end,
     },

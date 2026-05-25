@@ -9,6 +9,11 @@ import { PrismaService } from '../../prisma/prisma.service';
 import type { AuthenticatedUser } from '../../common/interfaces/authenticated-user.interface';
 import { StorageService } from '../../storage/storage.service';
 import { UpdateProfileDto } from './dto/update-profile.dto';
+import {
+  isPasswordRotationDue,
+  passwordDaysRemaining,
+  PASSWORD_MAX_AGE_DAYS,
+} from '../auth/password-rotation';
 
 const userPublicSelect = {
   id: true,
@@ -28,9 +33,23 @@ const userPublicSelect = {
   clientId: true,
   role: true,
   memberKind: true,
+  passwordChangedAt: true,
+  mustChangePassword: true,
   createdAt: true,
   updatedAt: true,
 } as const;
+
+type UserPublicRow = Prisma.UserGetPayload<{ select: typeof userPublicSelect }>;
+
+function decoratePasswordRotation<T extends UserPublicRow>(user: T) {
+  const due = isPasswordRotationDue(user);
+  return {
+    ...user,
+    mustChangePassword: due,
+    passwordDaysRemaining: passwordDaysRemaining(user),
+    passwordMaxAgeDays: PASSWORD_MAX_AGE_DAYS,
+  };
+}
 
 @Injectable()
 export class UsersService {
@@ -59,12 +78,13 @@ export class UsersService {
         where: { id: userId },
         data: { profileImage },
       });
-      return this.prisma.user.findUniqueOrThrow({
+      const refreshed = await this.prisma.user.findUniqueOrThrow({
         where: { id: userId },
         select: userPublicSelect,
       });
+      return decoratePasswordRotation(refreshed);
     }
-    return user;
+    return decoratePasswordRotation(user);
   }
 
   async updateProfile(userId: string, dto: UpdateProfileDto) {
@@ -146,7 +166,7 @@ export class UsersService {
       return this.getProfile(userId);
     }
 
-    return updated;
+    return decoratePasswordRotation(updated);
   }
 
   async uploadProfileImage(userId: string, file: Express.Multer.File) {
@@ -197,11 +217,12 @@ export class UsersService {
   }
 
   async listAllForAdmin() {
-    return this.prisma.user.findMany({
+    const users = await this.prisma.user.findMany({
       select: userPublicSelect,
       orderBy: { createdAt: 'desc' },
       take: 500,
     });
+    return users.map(decoratePasswordRotation);
   }
 
   async softDeleteUser(actor: AuthenticatedUser, targetId: string) {

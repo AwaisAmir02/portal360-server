@@ -48,6 +48,7 @@ import { PiIntelligenceModule } from './modules/pi-intelligence/pi-intelligence.
 import { ReportsModule } from './modules/reports/reports.module';
 import { ESignModule } from './modules/signature/esign.module'
 import { CrmV2Module } from './modules/crm-v2/crm-v2.module';
+import { ComplianceLodgementModule } from './modules/compliance-lodgement/compliance-lodgement.module';
 import { CrmActivitiesV2Module } from './modules/crm-activities-v2/crm-activities-v2.module';
 import { CrmSettingsV2Module } from './modules/crm-settings-v2/crm-settings-v2.module';
 import { ApprovalsModule } from './modules/approvals/approvals.module';
@@ -66,6 +67,7 @@ import { TaskStatusesModule } from './modules/task-statuses/task-statuses.module
 import { LodgementsModule } from './modules/lodgements/lodgements.module';
 import { BroadcastModule } from './modules/broadcast/broadcast.module';
 import { ChatChannelsModule } from './modules/chat-channels/chat-channels.module';
+import { AppVersionModule } from './modules/app-version/app-version.module';
 
 const queuesDisabled = isQueuesDisabled();
 
@@ -161,6 +163,7 @@ const queueSupportImports: (Type<unknown> | DynamicModule)[] = queuesDisabled
     WorksheetsModule,
     CrmModule,
     CrmV2Module,
+    ComplianceLodgementModule,
     CrmActivitiesV2Module,
     CrmSettingsV2Module,
     BillingModule,
@@ -187,6 +190,7 @@ const queueSupportImports: (Type<unknown> | DynamicModule)[] = queuesDisabled
     ImportModule,
     BroadcastModule,
     ChatChannelsModule,
+    AppVersionModule,
   ],
   controllers: [AppController],
   providers: [

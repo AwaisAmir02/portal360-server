@@ -5,6 +5,7 @@ import {
   QUEUE_INTEGRATION_SYNC,
   QUEUE_NOTIFICATION,
   QUEUE_REMINDERS,
+  QUEUE_TASK_RECURRENCE,
 } from './queue.constants';
 
 const defaultJobOptions = {
@@ -32,6 +33,10 @@ const defaultJobOptions = {
     }),
     BullModule.registerQueue({
       name: QUEUE_REMINDERS,
+      defaultJobOptions,
+    }),
+    BullModule.registerQueue({
+      name: QUEUE_TASK_RECURRENCE,
       defaultJobOptions,
     }),
   ],

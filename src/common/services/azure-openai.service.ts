@@ -1,7 +1,8 @@
-import { BadGatewayException, Injectable } from '@nestjs/common';
+import { BadGatewayException, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import OpenAI from 'openai';
 import type { ChatCompletionCreateParamsNonStreaming } from 'openai/resources/chat/completions';
+import { PrismaService } from '../../prisma/prisma.service';
 
 type AzureOpenAiConfig = {
   endpoint: string;
@@ -14,6 +15,12 @@ type AzureOpenAiConfig = {
 type AzureChatMessage = {
   role: 'system' | 'user' | 'assistant';
   content: string;
+};
+
+export type AiUsageContext = {
+  clientId?: string | null;
+  userId?: string | null;
+  moduleKey: string;
 };
 
 /** Accepts Azure host root or …/openai/v1[/chat/completions] — yields OpenAI-compat base `{scheme}://{host}/openai/v1`. */
@@ -43,7 +50,12 @@ export function normalizeAzureOpenAiBaseUrl(raw: string): string {
 
 @Injectable()
 export class AzureOpenAiService {
-  constructor(private readonly config: ConfigService) {}
+  private readonly logger = new Logger(AzureOpenAiService.name);
+
+  constructor(
+    private readonly config: ConfigService,
+    private readonly prisma: PrismaService,
+  ) {}
 
   getRuntimeConfig(): AzureOpenAiConfig {
     return {
@@ -69,10 +81,61 @@ export class AzureOpenAiService {
     return (cfg.deployment || cfg.model || '').trim();
   }
 
+  private extractText(completion: {
+    choices: Array<{ message?: { content?: string | null } }>;
+  }): string {
+    return typeof completion.choices[0]?.message?.content === 'string'
+      ? completion.choices[0]!.message!.content!.trim()
+      : '';
+  }
+
+  private extractUsage(completion: {
+    usage?: {
+      prompt_tokens?: number;
+      completion_tokens?: number;
+      total_tokens?: number;
+    };
+  }) {
+    const u = completion.usage;
+    const promptTokens = u?.prompt_tokens ?? 0;
+    const completionTokens = u?.completion_tokens ?? 0;
+    const totalTokens =
+      u?.total_tokens ?? promptTokens + completionTokens;
+    return { promptTokens, completionTokens, totalTokens };
+  }
+
+  private logUsage(
+    deployment: string,
+    usage: { promptTokens: number; completionTokens: number; totalTokens: number },
+    usageContext?: AiUsageContext,
+  ): void {
+    if (!usageContext?.moduleKey?.trim()) return;
+  void this.prisma.aiUsageEvent
+      .create({
+        data: {
+          clientId: usageContext.clientId?.trim() || null,
+          userId: usageContext.userId?.trim() || null,
+          moduleKey: usageContext.moduleKey.trim(),
+          model: deployment || null,
+          promptTokens: usage.promptTokens,
+          completionTokens: usage.completionTokens,
+          totalTokens: usage.totalTokens,
+        },
+      })
+      .catch((err: unknown) => {
+        this.logger.warn(
+          `Failed to persist AI usage (${usageContext.moduleKey}): ${
+            err instanceof Error ? err.message : String(err)
+          }`,
+        );
+      });
+  }
+
   async chat(params: {
     messages: AzureChatMessage[];
     temperature?: number;
     maxTokens?: number;
+    usageContext?: AiUsageContext;
   }): Promise<string> {
     const cfg = this.getRuntimeConfig();
     const deployment = this.resolveModel(cfg);
@@ -95,13 +158,14 @@ export class AzureOpenAiService {
     const preferCompletionTokens = /^gpt-5|^o\d|^o1/i.test(deployment);
 
     let text = '';
-
-    const extractText = (completion: {
+    let lastCompletion: {
       choices: Array<{ message?: { content?: string | null } }>;
-    }): string =>
-      typeof completion.choices[0]?.message?.content === 'string'
-        ? completion.choices[0]!.message!.content!.trim()
-        : '';
+      usage?: {
+        prompt_tokens?: number;
+        completion_tokens?: number;
+        total_tokens?: number;
+      };
+    } | null = null;
 
     try {
       if (preferCompletionTokens) {
@@ -111,7 +175,8 @@ export class AzureOpenAiService {
           max_completion_tokens: max,
           ...(temp > 0 ? { temperature: temp } : {}),
         } as ChatCompletionCreateParamsNonStreaming);
-        text = extractText(completion);
+        lastCompletion = completion;
+        text = this.extractText(completion);
       } else {
         const completion = await client.chat.completions.create({
           model: deployment,
@@ -119,7 +184,8 @@ export class AzureOpenAiService {
           temperature: temp,
           max_tokens: max,
         });
-        text = extractText(completion);
+        lastCompletion = completion;
+        text = this.extractText(completion);
       }
     } catch (firstErr) {
       try {
@@ -129,7 +195,8 @@ export class AzureOpenAiService {
           temperature: temp,
           max_completion_tokens: max,
         } as ChatCompletionCreateParamsNonStreaming);
-        text = extractText(completion);
+        lastCompletion = completion;
+        text = this.extractText(completion);
       } catch {
         throw firstErr;
       }
@@ -143,7 +210,8 @@ export class AzureOpenAiService {
           temperature: temp,
           max_tokens: max,
         });
-        text = extractText(completion);
+        lastCompletion = completion;
+        text = this.extractText(completion);
       } catch {
         // fall through
       }
@@ -151,6 +219,14 @@ export class AzureOpenAiService {
 
     if (!text?.length) {
       throw new BadGatewayException('Portal AI returned an empty response');
+    }
+
+    if (lastCompletion) {
+      this.logUsage(
+        deployment,
+        this.extractUsage(lastCompletion),
+        params.usageContext,
+      );
     }
 
     return text;

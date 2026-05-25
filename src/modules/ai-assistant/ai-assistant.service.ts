@@ -194,6 +194,11 @@ export class AiAssistantService {
       const modelResponse = await this.azureOpenAi.chat({
         temperature: 0,
         maxTokens: 20,
+        usageContext: {
+          clientId: clientId,
+          userId: actor.userId,
+          moduleKey: 'ai-assistant-test',
+        },
         messages: [
           { role: 'user', content: 'Reply with exactly one word: connected' },
         ],
@@ -408,6 +413,11 @@ export class AiAssistantService {
     const raw = await this.azureOpenAi.chat({
       temperature: 0,
       maxTokens: 350,
+      usageContext: {
+        clientId: actor.clientId,
+        userId: actor.userId,
+        moduleKey: 'ai-assistant',
+      },
       messages: [
         {
           role: 'system',
@@ -456,6 +466,11 @@ export class AiAssistantService {
     const raw = await this.azureOpenAi.chat({
       temperature: 0.15,
       maxTokens: 900,
+      usageContext: {
+        clientId: actor.clientId,
+        userId: actor.userId,
+        moduleKey: 'ai-assistant',
+      },
       messages: [
         {
           role: 'system',

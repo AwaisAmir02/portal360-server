@@ -1,5 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import type { Response } from 'express';
+import { resolveTenantPortalBrowserOrigin } from '../../config/portal-domains';
 
 /**
  * Generic OAuth browser callback for QuickBooks, MYOB, XPM (and any future provider).
@@ -14,7 +15,7 @@ export async function handleOAuthBrowserCallback(
   params: { code?: string; state?: string; oauthError?: string },
   completeOAuth: () => Promise<unknown>,
 ): Promise<void> {
-  const browserBase = process.env.OAUTH_BROWSER_REDIRECT_BASE?.replace(/\/$/, '');
+  const browserBase = resolveTenantPortalBrowserOrigin(process.env);
 
   const redirectErr = (message: string) => {
     if (!browserBase) return;

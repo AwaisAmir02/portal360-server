@@ -3,6 +3,7 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Logger,
 } from '@nestjs/common';
 import {
   Prisma,
@@ -11,6 +12,8 @@ import {
   TenantMemberKind,
   UserRole,
 } from '@prisma/client';
+import { RRule } from 'rrule';
+import { DateTime } from 'luxon';
 import { RealtimeEventsService } from '../../common/services/realtime-events.service';
 import { assertNotClientPortal } from '../../common/utils/tenant-member-policy.util';
 import { AuthenticatedUser } from '../../common/interfaces/authenticated-user.interface';
@@ -29,6 +32,7 @@ import { ListTasksQueryDto } from './dto/list-tasks-query.dto';
 import { CreateSubtaskDto } from './dto/create-subtask.dto';
 import { CreateSubtaskItemDto } from './dto/create-subtask-item.dto';
 import { UpdateSubtaskDto } from './dto/update-subtask.dto';
+import { RecurrenceService } from './recurrence.service';
 
 const taskWithAssigneesInclude = {
   assignees: {
@@ -81,6 +85,8 @@ const taskListInclude = {
 
 const taskReturnInclude = {
   customStatus: customStatusSelect,
+  checklistTemplate: { select: { id: true, name: true } },
+  subtaskTemplate: { select: { id: true, name: true } },
   ...taskWithAssigneesInclude,
   ...subtasksInclude,
 } satisfies Prisma.TaskInclude;
@@ -88,6 +94,8 @@ const taskReturnInclude = {
 const taskDetailInclude = {
   worksheet: true,
   customStatus: customStatusSelect,
+  checklistTemplate: { select: { id: true, name: true } },
+  subtaskTemplate: { select: { id: true, name: true } },
   assignees: taskWithAssigneesInclude.assignees,
   comments: {
     orderBy: { createdAt: 'desc' as const },
@@ -134,6 +142,7 @@ const taskDetailInclude = {
 
 @Injectable()
 export class TasksService {
+  private readonly logger = new Logger(TasksService.name);
   constructor(
     private readonly prisma: PrismaService,
     private readonly realtime: RealtimeEventsService,
@@ -141,6 +150,7 @@ export class TasksService {
     private readonly storage: StorageService,
     private readonly planLimits: PlanLimitsService,
     private readonly workflowAutomation: WorkflowAutomationService,
+    private readonly recurrence: RecurrenceService,
   ) {}
 
   private async createImmediateRecurringInstances(
@@ -614,10 +624,13 @@ export class TasksService {
 
     let description = dto.description?.trim();
     let templateIdForChecklist = dto.checklistTemplateId?.trim();
+    let templateIdForSubtasks = dto.subtaskTemplateId?.trim();
+
     if (dto.taskTemplateId?.trim()) {
+      console.log(`[CREATE_TASK] Using legacy taskTemplateId: ${dto.taskTemplateId}`);
       const tt = await this.prisma.taskTemplate.findFirst({
         where: { id: dto.taskTemplateId.trim(), clientId },
-        select: { description: true, checklistTemplateId: true },
+        select: { id: true, description: true, checklistTemplateId: true },
       });
       if (tt) {
         if (!description && tt.description?.trim()) {
@@ -626,16 +639,60 @@ export class TasksService {
         if (!templateIdForChecklist && tt.checklistTemplateId) {
           templateIdForChecklist = tt.checklistTemplateId;
         }
+        if (!templateIdForSubtasks) {
+          templateIdForSubtasks = tt.id;
+        }
+      } else {
+        console.warn(`[CREATE_TASK] taskTemplateId ${dto.taskTemplateId} not found`);
       }
     }
+    
+    console.log(`[CREATE_TASK] Resolved templates - Checklist: ${templateIdForChecklist}, Subtasks: ${templateIdForSubtasks}`);
 
     const task = await this.prisma.$transaction(async (tx) => {
-      // For recurring tasks, we'll create the template with the recurrence rule
-      // and then create instances based on the rule
+      if (dto.isRecurring && dto.recurrenceRule?.rrule) {
+        // New recurrence model
+        const rrule = dto.recurrenceRule.rrule as string;
+        const timezone = (dto.recurrenceRule.timezone as string) || 'UTC';
+        const startDate = dto.startDate ? new Date(dto.startDate) : new Date();
+        
+        const templateData = {
+          title: dto.title.trim(),
+          description: description,
+          priority: dto.priority ?? 'MEDIUM',
+          worksheetId: worksheet.id,
+          createdBy: actor.userId,
+          assignedTo: assigneeIds[0] || null,
+          billingMode: 'time',
+          isLodgement: dto.isLodgement || false,
+        };
+
+        const seriesId = await this.recurrence.createSeries({
+          clientId,
+          templateData,
+          rrule,
+          timezone,
+          startDate,
+          endCondition: dto.recurrenceRule.endCondition || { type: 'never' },
+        });
+
+        // After creating the series, we want to return one of the materialized tasks 
+        // so the UI has something to show.
+        const firstTask = await tx.task.findFirst({
+          where: { seriesId, clientId },
+          orderBy: { occurrenceDate: 'asc' },
+          include: taskReturnInclude,
+        });
+
+        if (!firstTask) {
+          throw new BadRequestException('Failed to materialize recurring tasks');
+        }
+        return firstTask;
+      }
+
+      // Legacy/Single task creation
       let finalRecurrenceRule = dto.recurrenceRule;
-      
       if (dto.isRecurring && dto.recurrenceRule) {
-        // Mark this as a recurring template
         finalRecurrenceRule = {
           ...dto.recurrenceRule,
           lastRecurredAt: new Date().toISOString(),
@@ -650,6 +707,8 @@ export class TasksService {
         worksheetId: worksheet.id,
         createdBy: actor.userId,
         clientId,
+        checklistTemplateId: templateIdForChecklist,
+        subtaskTemplateId: templateIdForSubtasks,
         isLodgement: dto.isLodgement ?? false,
         isRecurring: dto.isRecurring ?? false,
         ...(dto.lodgementId ? { lodgementId: dto.lodgementId } : {}),
@@ -698,6 +757,30 @@ export class TasksService {
           created.id,
           dto.subtasks,
         );
+      } else if (templateIdForSubtasks) {
+        console.log(`[CREATE_TASK] Attempting to materialize subtasks from template: ${templateIdForSubtasks}`);
+        const tpl = await tx.taskTemplate.findFirst({
+          where: { id: templateIdForSubtasks, clientId },
+          include: { subtasks: true },
+        });
+        if (tpl) {
+          console.log(`[CREATE_TASK] Found template "${tpl.name}" with ${tpl.subtasks?.length ?? 0} subtasks`);
+          if (tpl.subtasks?.length) {
+            for (let i = 0; i < tpl.subtasks.length; i++) {
+              const st = tpl.subtasks[i];
+              await tx.taskSubtask.create({
+                data: {
+                  taskId: created.id,
+                  title: st.title,
+                  priority: st.priority,
+                  orderIndex: st.orderIndex ?? i,
+                },
+              });
+            }
+          }
+        } else {
+          console.warn(`[CREATE_TASK] Subtask template ${templateIdForSubtasks} not found for client ${clientId}`);
+        }
       }
       if (templateIdForChecklist) {
         const tpl = await tx.checklistTemplate.findFirst({
@@ -937,23 +1020,111 @@ export class TasksService {
       ? { ...taskListInclude, ...subtasksInclude }
       : taskListInclude;
 
-    const [items, total] = await Promise.all([
+    // If a date range is provided, include virtual occurrences from recurring series
+    const startRange = query?.startDate ? new Date(query.startDate) : null;
+    const endRange = query?.endDate ? new Date(query.endDate) : null;
+
+    // Fetch materialized tasks matching base filters and (optionally) date range
+    const materializedWhere: Prisma.TaskWhereInput = where;
+    if (startRange || endRange) {
+      const existingAnd = Array.isArray(materializedWhere.AND)
+        ? materializedWhere.AND
+        : materializedWhere.AND
+        ? [materializedWhere.AND]
+        : [];
+
+      const orClauses: Prisma.TaskWhereInput[] = [];
+      if (startRange) orClauses.push({ occurrenceDate: { gte: startRange } });
+      if (endRange) orClauses.push({ occurrenceDate: { lte: endRange } });
+      if (startRange) orClauses.push({ dueDate: { gte: startRange } });
+      if (endRange) orClauses.push({ dueDate: { lte: endRange } });
+
+      existingAnd.push({ OR: orClauses });
+      materializedWhere.AND = existingAnd as any;
+    }
+
+    const [materializedItems, totalMaterialized] = await Promise.all([
       this.prisma.task.findMany({
-        where,
+        where: materializedWhere,
         include: listInclude,
         orderBy: { createdAt: 'desc' },
-        skip,
-        take: pageSize,
       }),
       this.prisma.task.count({ where }),
     ]);
 
+    // If no date range requested, return normal paginated result
+    if (!startRange && !endRange) {
+      const paged = materializedItems.slice(skip, skip + pageSize);
+      return {
+        items: paged,
+        total: totalMaterialized,
+        page,
+        pageSize,
+        hasMore: skip + paged.length < totalMaterialized,
+      };
+    }
+
+    // Build a set of existing materialized occurrences to dedupe virtuals
+    const existingSet = new Set(materializedItems.map((t) => `${t.seriesId ?? ''}::${t.occurrenceDate?.toISOString() ?? ''}`));
+
+    // Fetch active series for this client that could have occurrences in range
+    const activeSeries = await this.prisma.recurringTaskSeries.findMany({
+      where: { clientId, status: 'active' },
+    });
+
+    // Expand virtual occurrences
+    const virtuals: any[] = [];
+    for (const series of activeSeries) {
+      try {
+        const ruleOptions = RRule.parseString(series.rrule);
+        // Determine dtstart in series timezone
+        let dtstart = series.startDate;
+        if (series.timezone) {
+          try {
+            dtstart = DateTime.fromJSDate(series.startDate).setZone(series.timezone, { keepLocalTime: true }).toUTC().toJSDate();
+          } catch (e) {
+            this.logger.warn(`Invalid timezone for series ${series.id}: ${series.timezone}`);
+          }
+        }
+        if (!ruleOptions.dtstart) ruleOptions.dtstart = dtstart;
+        const rule = new RRule(ruleOptions as any);
+        const occurrences = rule.between(startRange ?? dtstart, endRange ?? new Date(), true);
+        for (const occ of occurrences) {
+          const key = `${series.id}::${occ.toISOString()}`;
+          if (existingSet.has(key)) continue;
+          // Create a synthetic task-like object
+          virtuals.push({
+            id: `${series.id}:${occ.toISOString()}`,
+            title: (series.templateData as any)?.title,
+            description: (series.templateData as any)?.description,
+            status: 'TODO',
+            priority: (series.templateData as any)?.priority ?? 'MEDIUM',
+            clientId: series.clientId,
+            seriesId: series.id,
+            occurrenceDate: occ,
+            isMaterialized: false,
+            assignees: [],
+          });
+        }
+      } catch (error) {
+        this.logger.warn(`Failed to expand series ${series.id}: ${error?.message ?? error}`);
+      }
+    }
+
+    // Merge materialized + virtuals, sort by occurrenceDate (asc)
+    const merged = [...materializedItems, ...virtuals].sort((a, b) => {
+      const da = a.occurrenceDate ? new Date(a.occurrenceDate).getTime() : 0;
+      const db = b.occurrenceDate ? new Date(b.occurrenceDate).getTime() : 0;
+      return da - db;
+    });
+
+    const pageItems = merged.slice(skip, skip + pageSize);
     return {
-      items,
-      total,
+      items: pageItems,
+      total: merged.length,
       page,
       pageSize,
-      hasMore: skip + items.length < total,
+      hasMore: skip + pageItems.length < merged.length,
     };
   }
 
@@ -1064,6 +1235,73 @@ export class TasksService {
     // Check if we're enabling recurrence
     const enablingRecurrence = dto.isRecurring === true && dto.recurrenceRule;
 
+    // Handle Recurring Series updates
+    let seriesIdToLink: string | null = null;
+    let occurrenceDateToLink: Date | null = null;
+
+    if (task.seriesId && dto.recurrenceUpdateMode) {
+      if (dto.recurrenceUpdateMode === 'single') {
+        // Create an exception for this occurrence
+        await this.recurrence.createException({
+          seriesId: task.seriesId,
+          occurrenceDate: task.occurrenceDate!,
+          overrides: {
+            title: dto.title,
+            description: dto.description,
+            priority: dto.priority,
+          },
+        });
+        // Proceed with updating the single task row as usual
+      } else if (dto.recurrenceUpdateMode === 'future') {
+        // Split the series
+        const series = await this.prisma.recurringTaskSeries.findUnique({
+          where: { id: task.seriesId },
+        });
+        if (series) {
+          const newTemplateData = {
+            ...(series.templateData as any),
+            title: dto.title || (series.templateData as any).title,
+            description: dto.description || (series.templateData as any).description,
+            priority: dto.priority || (series.templateData as any).priority,
+          };
+          
+          await this.recurrence.splitSeries({
+            oldSeriesId: series.id,
+            splitDate: task.occurrenceDate!,
+            newTemplateData,
+            newRRule: series.rrule, // Or update rrule if dto has it
+            clientId: task.clientId,
+          });
+        }
+      }
+    } else if (enablingRecurrence && !task.seriesId && dto.recurrenceRule?.rrule) {
+      // Convert single task to recurring series
+      const rrule = dto.recurrenceRule.rrule as string;
+      const timezone = (dto.recurrenceRule.timezone as string) || 'UTC';
+      const startDate = dto.startDate ? new Date(dto.startDate) : (task.startDate || new Date());
+
+      const templateData = {
+        title: dto.title || task.title,
+        description: dto.description || task.description,
+        priority: dto.priority || task.priority,
+        worksheetId: task.worksheetId,
+        createdBy: task.createdBy,
+        assignedTo: task.assignedTo,
+        billingMode: task.billingMode || 'time',
+        isLodgement: task.isLodgement,
+      };
+
+      seriesIdToLink = await this.recurrence.createSeries({
+        clientId: task.clientId,
+        templateData,
+        rrule,
+        timezone,
+        startDate,
+        endCondition: dto.recurrenceRule.endCondition || { type: 'never' },
+      });
+      occurrenceDateToLink = startDate;
+    }
+
     const baseUpdateData: Prisma.TaskUncheckedUpdateInput = {
       ...(dto.title !== undefined ? { title: dto.title.trim() } : {}),
       ...(dto.description !== undefined
@@ -1085,16 +1323,26 @@ export class TasksService {
         : {}),
       ...(dto.isLodgement !== undefined ? { isLodgement: dto.isLodgement } : {}),
       ...(dto.lodgementId !== undefined ? { lodgementId: dto.lodgementId } : {}),
-      ...(dto.isRecurring !== undefined ? { isRecurring: dto.isRecurring } : {}),
-      ...(dto.recurrenceRule !== undefined
-        ? { 
-            recurrenceRule: {
-              ...dto.recurrenceRule,
-              lastRecurredAt: new Date().toISOString(),
-              isRecurringTemplate: true,
-            } as Prisma.InputJsonValue 
+      // If we are using the new model, we clear the legacy fields
+      ...(seriesIdToLink
+        ? {
+            seriesId: seriesIdToLink,
+            occurrenceDate: occurrenceDateToLink,
+            isRecurring: false,
+            recurrenceRule: Prisma.JsonNull,
           }
-        : {}),
+        : {
+            ...(dto.isRecurring !== undefined ? { isRecurring: dto.isRecurring } : {}),
+            ...(dto.recurrenceRule !== undefined
+              ? {
+                  recurrenceRule: {
+                    ...dto.recurrenceRule,
+                    lastRecurredAt: new Date().toISOString(),
+                    isRecurringTemplate: true,
+                  } as Prisma.InputJsonValue,
+                }
+              : {}),
+          }),
     };
 
     let updated: Prisma.TaskGetPayload<{ include: typeof taskReturnInclude }>;

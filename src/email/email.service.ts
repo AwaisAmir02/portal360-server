@@ -1,14 +1,34 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import sgMail from '@sendgrid/mail';
+import {
+  PROD_RESET_PASSWORD_BASE_URL,
+  PROD_TENANT_PORTAL_ORIGIN,
+  resolveResetPasswordBaseUrl,
+  resolveTenantPortalBrowserOrigin,
+} from '../config/portal-domains';
+
+function isLocalDevelopmentRuntime(): boolean {
+  return (process.env.NODE_ENV ?? '').trim().toLowerCase() === 'development';
+}
+
+function isLeakyOrigin(url: string): boolean {
+  const lower = (url ?? '').toLowerCase();
+  if (!lower) return true;
+  return (
+    lower.includes('localhost') ||
+    lower.includes('127.0.0.1') ||
+    lower.includes('::1') ||
+    lower.includes('.azurewebsites.net') ||
+    lower.includes('0.0.0.0')
+  );
+}
 
 @Injectable()
 export class EmailService {
   private readonly logger = new Logger(EmailService.name);
   private readonly from: string;
   private readonly isConfigured: boolean;
-  private readonly resetBaseUrl: string;
-  private readonly appPublicUrl: string;
   /** HTTPS PNG — works in Gmail, Outlook, Apple Mail (many clients do not render SVG in img). */
   private readonly portalEmailLogoUrl: string;
 
@@ -21,22 +41,6 @@ export class EmailService {
       this.config.get<string>('sendgrid.fromEmail') ??
       process.env.SENDGRID_FROM_EMAIL ??
       'no-reply@portal360.local';
-    this.resetBaseUrl =
-      this.config.get<string>('auth.resetPasswordBaseUrl') ??
-      process.env.RESET_PASSWORD_BASE_URL ??
-      '';
-    const appUrlFromConfig = (
-      this.config.get<string>('auth.appPublicUrl') ??
-      process.env.APP_PUBLIC_URL ??
-      process.env.NEXT_PUBLIC_APP_URL ??
-      ''
-    ).replace(/\/+$/, '');
-    /** Non-production default so local/sandbox invite emails get real hrefs without env drift (production must set APP_PUBLIC_URL). */
-    this.appPublicUrl =
-      appUrlFromConfig ||
-      (process.env.NODE_ENV !== 'production'
-        ? 'http://localhost:3000'
-        : '');
     this.portalEmailLogoUrl =
       this.config.get<string>('email.portalLogoUrl')?.trim() ||
       'https://res.cloudinary.com/dpz0exww7/image/upload/v1778464172/b3n4jj4hrzycpv915e4e.png';
@@ -46,17 +50,56 @@ export class EmailService {
     } else {
       this.logger.warn('SendGrid API key missing; email sending is disabled.');
     }
-    if (this.isConfigured && !appUrlFromConfig.trim()) {
-      if (process.env.NODE_ENV === 'production') {
-        this.logger.warn(
-          'APP_PUBLIC_URL / NEXT_PUBLIC_APP_URL is empty — CRM invite emails cannot build correct links. Set APP_PUBLIC_URL to your Next.js URL (no trailing slash), e.g. https://app.portal360.app',
-        );
-      } else {
-        this.logger.log(
-          `APP_PUBLIC_URL not set; using ${this.appPublicUrl} for email links (development only).`,
-        );
-      }
+  }
+
+  /**
+   * Reset-password URL used inside customer emails. Computed at SEND time
+   * (not at boot) so we never bake a stale value into the service:
+   *  - Production / staging / any non-`development` runtime → always the
+   *    hardcoded live URL. Stale `RESET_PASSWORD_BASE_URL` is ignored.
+   *  - Local dev → respects `RESET_PASSWORD_BASE_URL` if explicit AND does
+   *    not look like a leaky origin (localhost / azurewebsites.net).
+   *  - Defensive last-resort guard: even if everything above somehow returned
+   *    a leaky URL, we still force `PROD_RESET_PASSWORD_BASE_URL`. This is
+   *    the "ek baar hardcode kar do" the team kept asking for.
+   */
+  private get resetBaseUrl(): string {
+    if (!isLocalDevelopmentRuntime()) {
+      return PROD_RESET_PASSWORD_BASE_URL;
     }
+    const fromConfig =
+      this.config.get<string>('auth.resetPasswordBaseUrl') ??
+      process.env.RESET_PASSWORD_BASE_URL ??
+      resolveResetPasswordBaseUrl(process.env);
+    if (isLeakyOrigin(fromConfig)) {
+      this.logger.warn(
+        `resetBaseUrl override "${fromConfig}" looks like a leaky/local origin — falling back to ${PROD_RESET_PASSWORD_BASE_URL}`,
+      );
+      return PROD_RESET_PASSWORD_BASE_URL;
+    }
+    return fromConfig.replace(/\/+$/, '');
+  }
+
+  /**
+   * Tenant portal origin used for buttons in invite / branded emails. Same
+   * resolve-at-send-time rules as {@link resetBaseUrl}.
+   */
+  private get appPublicUrl(): string {
+    if (!isLocalDevelopmentRuntime()) {
+      return PROD_TENANT_PORTAL_ORIGIN;
+    }
+    const appUrlFromConfig = (
+      this.config.get<string>('auth.appPublicUrl') ??
+      process.env.APP_PUBLIC_URL ??
+      process.env.NEXT_PUBLIC_APP_URL ??
+      ''
+    ).replace(/\/+$/, '');
+    const resolved =
+      appUrlFromConfig || resolveTenantPortalBrowserOrigin(process.env);
+    if (isLeakyOrigin(resolved)) {
+      return PROD_TENANT_PORTAL_ORIGIN;
+    }
+    return resolved;
   }
 
   /** True when `SENDGRID_API_KEY` is set — OTP and transactional mail can be sent. */
@@ -79,12 +122,28 @@ export class EmailService {
   async sendForgotPasswordEmail(
     email: string,
     resetToken: string,
+    opts?: { name?: string | null; expiresInMinutes?: number },
   ): Promise<void> {
     const link = `${this.resetBaseUrl}?token=${encodeURIComponent(resetToken)}`;
+    const greetingName =
+      (opts?.name?.trim() || email.split('@')[0] || 'there').slice(0, 80);
+    const expiresInMinutes = Math.max(1, Math.round(opts?.expiresInMinutes ?? 20));
     const inner = `
-      <p style="margin:0 0 16px;font-size:15px;line-height:1.6;color:#334155;">We received a request to reset your password.</p>
-      ${this.emailCtaButton(link, 'Reset password')}
-      <p style="margin:0;font-size:12px;color:#64748b;">If you did not request this, you can ignore this email.</p>
+      <p style="margin:0 0 14px;font-size:16px;line-height:1.5;color:#0f172a;">Hi ${this.escapeHtml(greetingName)},</p>
+      <p style="margin:0 0 22px;font-size:15px;line-height:1.65;color:#334155;">
+        We received a request to reset the password for your Portal360 account
+        (<strong style="color:#0f172a;">${this.escapeHtml(email)}</strong>).
+        Click the button below to choose a new password.
+      </p>
+      ${this.emailCtaButtonCentered(link, 'Reset password')}
+      <p style="margin:0 0 16px;font-size:13px;line-height:1.6;color:#64748b;text-align:center;">
+        This secure link expires in <strong style="color:#0f172a;">${expiresInMinutes} minute${expiresInMinutes === 1 ? '' : 's'}</strong>.
+      </p>
+      <p style="margin:0 0 12px;font-size:12px;line-height:1.55;color:#64748b;">
+        If the button doesn&rsquo;t work, copy and paste this URL into your browser:<br/>
+        <span style="word-break:break-all;color:#475569;">${this.escapeHtml(link)}</span>
+      </p>
+      <p style="margin:18px 0 0;font-size:12px;color:#64748b;">If you did not request a password reset, you can safely ignore this email — your password will stay the same.</p>
     `;
     await this.sendEmail(
       email,
@@ -122,9 +181,21 @@ export class EmailService {
       return;
     }
     if (params.template === 'forgot_password') {
+      const rawName =
+        typeof params.payload.name === 'string' ? params.payload.name : '';
+      const rawExpiry =
+        typeof params.payload.expiresInMinutes === 'number'
+          ? params.payload.expiresInMinutes
+          : Number(params.payload.expiresInMinutes ?? 0);
       await this.sendForgotPasswordEmail(
         params.to,
         String(params.payload.token ?? ''),
+        {
+          name: rawName,
+          expiresInMinutes: Number.isFinite(rawExpiry) && rawExpiry > 0
+            ? rawExpiry
+            : undefined,
+        },
       );
       return;
     }
@@ -330,6 +401,22 @@ export class EmailService {
 <tr>
 <td align="left" bgcolor="#4f46e5" style="background-color:#4f46e5;border-radius:12px;">
 <a href="${h}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:14px 28px;border-radius:12px;background-color:#4f46e5;color:#ffffff;font-family:system-ui,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;font-size:15px;font-weight:700;line-height:1.25;text-decoration:none;border:1px solid #4338ca;">${l}</a>
+</td>
+</tr>
+</table>`;
+  }
+
+  /**
+   * Centered version of the indigo CTA — used for transactional confirmations
+   * (password reset, etc.) where the action should sit in the visual middle.
+   */
+  private emailCtaButtonCentered(href: string, label: string): string {
+    const h = this.escapeHtml(href);
+    const l = this.escapeHtml(label);
+    return `<table role="presentation" cellspacing="0" cellpadding="0" border="0" align="center" style="margin:8px auto 22px;">
+<tr>
+<td align="center" bgcolor="#4f46e5" style="background-color:#4f46e5;border-radius:12px;">
+<a href="${h}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:14px 32px;border-radius:12px;background-color:#4f46e5;color:#ffffff;font-family:system-ui,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;font-size:15px;font-weight:700;line-height:1.25;text-decoration:none;border:1px solid #4338ca;">${l}</a>
 </td>
 </tr>
 </table>`;

@@ -99,7 +99,7 @@ export class TaskTemplatesService {
           subtasks: dto.subtasks?.length
             ? {
                 create: dto.subtasks.map((s, i) => ({
-                  title: s.title.trim(),
+                  title: s.title?.trim() || 'Untitled Subtask',
                   priority: s.priority ?? 'MEDIUM',
                   orderIndex: s.orderIndex ?? i,
                 })),
@@ -119,7 +119,7 @@ export class TaskTemplatesService {
 
     let checklistTemplateId: string | null | undefined = undefined;
     if (dto.checklistTemplateId !== undefined) {
-      const t = dto.checklistTemplateId.trim();
+      const t = dto.checklistTemplateId?.trim();
       if (!t) {
         checklistTemplateId = null;
       } else {
@@ -153,7 +153,7 @@ export class TaskTemplatesService {
           await tx.taskTemplateSubtask.createMany({
             data: dto.subtasks.map((s, i) => ({
               templateId: id,
-              title: s.title.trim(),
+              title: s.title?.trim() || 'Untitled Subtask',
               priority: s.priority ?? 'MEDIUM',
               orderIndex: s.orderIndex ?? i,
             })),
@@ -164,10 +164,10 @@ export class TaskTemplatesService {
       return tx.taskTemplate.update({
         where: { id },
         data: {
-          ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
-          ...(dto.title !== undefined ? { title: dto.title.trim() } : {}),
+          ...(dto.name !== undefined ? { name: dto.name?.trim() } : {}),
+          ...(dto.title !== undefined ? { title: dto.title?.trim() } : {}),
           ...(dto.description !== undefined
-            ? { description: dto.description.trim() || null }
+            ? { description: dto.description?.trim() || null }
             : {}),
           ...(dto.priority !== undefined ? { priority: dto.priority } : {}),
           ...(dto.billingMode !== undefined ? { billingMode: dto.billingMode } : {}),

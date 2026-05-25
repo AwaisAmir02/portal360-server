@@ -16,13 +16,18 @@ import { RemoveAddonDto } from './dto/remove-addon.dto';
 import { SelectPlanDto } from './dto/select-plan.dto';
 import { CreateCheckoutSessionDto } from './dto/create-checkout-session.dto';
 import { StripeBillingService } from './stripe-billing.service';
+import { StripeCatalogSyncService } from './stripe-catalog-sync.service';
+import { StripePlatformConfigService } from './stripe-platform-config.service';
 import { IntegrationOffboardingService } from '../integrations/integration-offboarding.service';
+import type { UpdateStripePlatformConfigDto } from './dto/update-stripe-platform-config.dto';
 
 @Injectable()
 export class BillingService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly stripeBilling: StripeBillingService,
+    private readonly stripeCatalogSync: StripeCatalogSyncService,
+    private readonly stripePlatformConfig: StripePlatformConfigService,
     private readonly integrationOffboarding: IntegrationOffboardingService,
     @Optional()
     @InjectQueue(QUEUE_EMAIL)
@@ -188,6 +193,22 @@ export class BillingService {
     body?: unknown;
   }) {
     return this.stripeBilling.handleWebhookEvent(event);
+  }
+
+  getStripePlatformConfig() {
+    return this.stripePlatformConfig.getPublicView();
+  }
+
+  updateStripePlatformConfig(dto: UpdateStripePlatformConfigDto) {
+    return this.stripePlatformConfig.upsertConfig(dto);
+  }
+
+  syncStripePlan(planId: string) {
+    return this.stripeCatalogSync.syncPlanById(planId.trim());
+  }
+
+  syncStripeAddon(addonId: string) {
+    return this.stripeCatalogSync.syncAddonById(addonId.trim());
   }
 
   async removeAddon(actor: AuthenticatedUser, dto: RemoveAddonDto) {

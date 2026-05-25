@@ -8,13 +8,23 @@ import {
   Req,
   UseGuards,
 } from '@nestjs/common';
+import { UserRole } from '@prisma/client';
 import { BroadcastService } from './broadcast.service';
 import { CreateBroadcastDto } from './dto/create-broadcast.dto';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
+import { Roles } from '../../common/decorators/roles.decorator';
 
+/**
+ * Broadcast is a tenant-owner feature only — invited CLIENT users (whether
+ * STAFF or CLIENT_PORTAL) cannot read, create, send, cancel, or delete
+ * broadcasts. The previous version had no @Roles decorator, which meant the
+ * default RolesGuard let every authenticated user (including external client
+ * portal accounts) through.
+ */
 @Controller('broadcast')
 @UseGuards(JwtAuthGuard, RolesGuard)
+@Roles(UserRole.USER)
 export class BroadcastController {
   constructor(private readonly broadcastService: BroadcastService) {}
 

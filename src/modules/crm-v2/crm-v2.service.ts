@@ -7,7 +7,15 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { IntegrationProvider, Prisma, StoredAssetResourceType, TenantMemberKind, UserRole } from '@prisma/client';
+import {
+  CrmCustomFieldAttachToV2,
+  CrmEditActorKindV2,
+  IntegrationProvider,
+  Prisma,
+  StoredAssetResourceType,
+  TenantMemberKind,
+  UserRole,
+} from '@prisma/client';
 import { hash } from 'bcrypt';
 import type { AuthenticatedUser } from '../../common/interfaces/authenticated-user.interface';
 import {
@@ -19,6 +27,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { StorageService } from '../../storage/storage.service';
 import { WorkflowAutomationService } from '../workflow-automation/workflow-automation.service';
 import { PlanLimitsService } from '../billing/plan-limits.service';
+import { ComplianceLodgementService } from '../compliance-lodgement/compliance-lodgement.service';
 import { mapJsonToXeroContactMapped } from '../integrations/mapping/xero/xero-contact.mapper';
 import type { XeroContactMapped } from '../integrations/mapping/xero/xero-contact.mapper';
 import { mapJsonToMyobCustomerMapped } from '../integrations/mapping/myob/myob-customer.mapper';
@@ -44,17 +53,15 @@ import { UpdateCrmV2EntityDto } from './dto/update-crm-v2-entity.dto';
 import { mapJsonToXeroInvoiceMapped } from '../integrations/mapping/xero/xero-invoice.mapper';
 import { parseAbrSearchByAbnXml } from './abr-search-xml.util';
 
+import { resolveTenantPortalBrowserOrigin } from '../../config/portal-domains';
+
 function resolvePortalPublicAssetUrl(
   pathOrUrl: string | null | undefined,
 ): string | null {
   if (!pathOrUrl?.trim()) return null;
   const t = pathOrUrl.trim();
   if (t.startsWith('https://') || t.startsWith('http://')) return t;
-  const base = (
-    process.env.APP_PUBLIC_URL ??
-    process.env.NEXT_PUBLIC_APP_URL ??
-    ''
-  ).replace(/\/+$/, '');
+  const base = resolveTenantPortalBrowserOrigin(process.env);
   if (!base) return null;
   return t.startsWith('/') ? `${base}${t}` : `${base}/${t}`;
 }
@@ -69,6 +76,7 @@ export class CrmV2Service {
     private readonly email: EmailService,
     private readonly storage: StorageService,
     private readonly planLimits: PlanLimitsService,
+    private readonly complianceLodgement: ComplianceLodgementService,
   ) { }
 
   // ── Client records (group/household) ───────────────────────────────────────
@@ -118,8 +126,28 @@ export class CrmV2Service {
 
   async listClientRecords(actor: AuthenticatedUser) {
     const clientId = this.requireClient(actor);
+    const where: Prisma.CrmClientRecordV2WhereInput = { clientId };
+
+    // CLIENT_PORTAL users may only see client records that link to one of
+    // their allowed entities. STAFF (and tenant owners) still see everything.
+    if (actor.role === UserRole.CLIENT) {
+      const kind = await resolveTenantMemberKind(actor, this.prisma);
+      if (kind === TenantMemberKind.CLIENT_PORTAL) {
+        const allowedIds = await this.getAllowedEntityIdsForContact(
+          clientId,
+          actor.email,
+        );
+        if (allowedIds.size === 0) {
+          return { rows: [] };
+        }
+        where.entityLinks = {
+          some: { entityId: { in: Array.from(allowedIds) } },
+        };
+      }
+    }
+
     const rows = await this.prisma.crmClientRecordV2.findMany({
-      where: { clientId },
+      where,
       orderBy: { clientName: 'asc' },
       select: {
         id: true,
@@ -153,6 +181,33 @@ export class CrmV2Service {
 
   async getClientRecord(actor: AuthenticatedUser, id: string) {
     const clientId = this.requireClient(actor);
+
+    // Enforce the entity allow-list for CLIENT_PORTAL on single-record reads —
+    // a portal user must only resolve records linked to one of their entities.
+    if (actor.role === UserRole.CLIENT) {
+      const kind = await resolveTenantMemberKind(actor, this.prisma);
+      if (kind === TenantMemberKind.CLIENT_PORTAL) {
+        const allowedIds = await this.getAllowedEntityIdsForContact(
+          clientId,
+          actor.email,
+        );
+        if (allowedIds.size === 0) {
+          throw new NotFoundException('Client record not found');
+        }
+        const linked = await this.prisma.crmClientRecordEntityLinkV2.findFirst({
+          where: {
+            clientId,
+            recordId: id,
+            entityId: { in: Array.from(allowedIds) },
+          },
+          select: { id: true },
+        });
+        if (!linked) {
+          throw new NotFoundException('Client record not found');
+        }
+      }
+    }
+
     const record = await this.prisma.crmClientRecordV2.findFirst({
       where: { id, clientId },
       include: {
@@ -1143,6 +1198,31 @@ export class CrmV2Service {
     });
   }
 
+  private async saveCustomFieldValues(
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    db: any,
+    clientId: string,
+    entityId: string | null,
+    contactId: string | null,
+    values?: Array<{ fieldId: string; valueString?: string; valueNumber?: number; valueBoolean?: boolean }>,
+  ): Promise<void> {
+    if (!values?.length) return;
+    const rows = values.filter((v) => v.fieldId?.trim());
+    if (!rows.length) return;
+    await db.crmCustomFieldValueV2.createMany({
+      data: rows.map((v) => ({
+        clientId,
+        fieldId: v.fieldId,
+        entityId: entityId ?? undefined,
+        contactId: contactId ?? undefined,
+        valueString: v.valueString ?? null,
+        valueNumber: v.valueNumber != null ? v.valueNumber : null,
+        valueBoolean: v.valueBoolean ?? null,
+      })),
+      skipDuplicates: true,
+    });
+  }
+
   async addClientWizard(actor: AuthenticatedUser, dto: CreateAddClientWizardDto) {
     await assertNotClientPortal(actor, this.prisma);
     const clientId = this.requireClient(actor);
@@ -1340,6 +1420,10 @@ export class CrmV2Service {
         } as any,
       });
 
+      if (dto.entity.customFieldValues?.length) {
+        await this.saveCustomFieldValues(tx, clientId, entity.id, null, dto.entity.customFieldValues);
+      }
+
       const contacts = await Promise.all(
         contactsPayload.map(async (contact) => {
           const portalHash =
@@ -1412,6 +1496,24 @@ export class CrmV2Service {
           },
         });
       }
+
+      await this.complianceLodgement.seedLodgementsForEntity(
+        clientId,
+        {
+          id: entity.id,
+          entityType: entity.entityType,
+          basEnabled: entity.basEnabled,
+          basFrequency: entity.basFrequency ?? null,
+          payrollEnabled: entity.payrollEnabled,
+          payrollState: entity.payrollState ?? null,
+          workcoverEnabled: entity.workcoverEnabled,
+          workcoverState: entity.workcoverState ?? null,
+          abn: entity.abn ?? null,
+          acn: entity.acn ?? null,
+          tfn: entity.tfn ?? null,
+        },
+        tx,
+      );
 
       return { entity, contactsCount: contacts.length, ownershipCount: dto.ownerships.length };
     });
@@ -1577,8 +1679,29 @@ export class CrmV2Service {
 
   async getHierarchy(actor: AuthenticatedUser) {
     const clientId = this.requireClient(actor);
+    const entityWhere: Prisma.CrmEntityV2WhereInput = { clientId };
+    const ownershipWhere: Prisma.CrmOwnershipV2WhereInput = { clientId };
+
+    // CLIENT_PORTAL: scope the entire hierarchy to the user's allowed entities
+    // so the org chart does not leak the rest of the tenant's client roster.
+    if (actor.role === UserRole.CLIENT) {
+      const kind = await resolveTenantMemberKind(actor, this.prisma);
+      if (kind === TenantMemberKind.CLIENT_PORTAL) {
+        const allowedIds = await this.getAllowedEntityIdsForContact(
+          clientId,
+          actor.email,
+        );
+        if (allowedIds.size === 0) {
+          return { entities: [], ownerships: [], tree: [], engagements: [] };
+        }
+        const ids = Array.from(allowedIds);
+        entityWhere.id = { in: ids };
+        ownershipWhere.entityId = { in: ids };
+      }
+    }
+
     const entities = await this.prisma.crmEntityV2.findMany({
-      where: { clientId },
+      where: entityWhere,
       select: {
         id: true,
         entityName: true,
@@ -1601,7 +1724,7 @@ export class CrmV2Service {
       orderBy: { entityName: 'asc' },
     });
     const ownerships = await this.prisma.crmOwnershipV2.findMany({
-      where: { clientId },
+      where: ownershipWhere,
       select: {
         id: true,
         entityId: true,
@@ -1860,6 +1983,9 @@ export class CrmV2Service {
         hasPortalAccess: true,
       });
     }
+    if (dto.customFieldValues?.length) {
+      await this.saveCustomFieldValues(this.prisma, clientId, null, created.id, dto.customFieldValues);
+    }
     return created;
   }
 
@@ -1918,6 +2044,9 @@ export class CrmV2Service {
         hasPortalAccess: true,
       });
     }
+    if (dto.customFieldValues?.length) {
+      await this.saveCustomFieldValues(this.prisma, clientId, null, created.id, dto.customFieldValues);
+    }
     return created;
   }
 
@@ -1926,7 +2055,16 @@ export class CrmV2Service {
     const clientId = this.requireClient(actor);
     const existing = await this.prisma.crmContactV2.findFirst({
       where: { id: contactId, clientId },
-      select: { id: true, email: true, hasPortalAccess: true, entityId: true },
+      select: {
+        id: true,
+        email: true,
+        hasPortalAccess: true,
+        entityId: true,
+        firstName: true,
+        lastName: true,
+        phone: true,
+        role: true,
+      },
     });
     if (!existing) throw new NotFoundException('Contact not found');
 
@@ -2047,6 +2185,16 @@ export class CrmV2Service {
       hasPortalAccess: updated.hasPortalAccess,
     });
 
+    await this.logFieldHistory(
+      actor,
+      clientId,
+      CrmCustomFieldAttachToV2.CONTACT,
+      contactId,
+      existing,
+      updated,
+      ['firstName', 'lastName', 'email', 'phone', 'role'],
+    );
+
     return updated;
   }
 
@@ -2057,6 +2205,12 @@ export class CrmV2Service {
       where: { id: entityId, clientId },
     });
     if (!existing) throw new NotFoundException('Entity not found');
+    const entityBefore = {
+      entityName: existing.entityName,
+      tradingName: existing.tradingName,
+      abn: existing.abn,
+      status: existing.status,
+    };
 
     const entityTypeMap: Record<EntityTypeInput, any> = {
       [EntityTypeInput.Company]: 'COMPANY',
@@ -2289,6 +2443,20 @@ export class CrmV2Service {
         status: updated.status,
       });
     }
+    await this.logFieldHistory(
+      actor,
+      clientId,
+      CrmCustomFieldAttachToV2.ENTITY,
+      entityId,
+      entityBefore,
+      {
+        entityName: updated.entityName,
+        tradingName: updated.tradingName,
+        abn: updated.abn,
+        status: updated.status,
+      },
+      ['entityName', 'tradingName', 'abn', 'status'],
+    );
     return updated;
   }
 
@@ -2645,6 +2813,214 @@ export class CrmV2Service {
       message:
         'ABN is valid. Set ABR_AUTHENTICATION_GUID (or legacy ABR_GUID) in the backend environment to auto-fill from the Australian Business Register.',
     };
+  }
+
+  // ──────────────────────────────────────────────────────────────────────
+  // CRM field history (audit who changed what) + client-portal self-edit
+  // ──────────────────────────────────────────────────────────────────────
+
+  private actorKindFor(actor: AuthenticatedUser): CrmEditActorKindV2 {
+    if (actor.role === UserRole.USER) return CrmEditActorKindV2.USER;
+    if (actor.role === UserRole.ADMIN) return CrmEditActorKindV2.SYSTEM;
+    if (actor.memberKind === TenantMemberKind.CLIENT_PORTAL) {
+      return CrmEditActorKindV2.CLIENT_PORTAL;
+    }
+    return CrmEditActorKindV2.STAFF;
+  }
+
+  /**
+   * Writes one row per changed scalar field. Skips when before/after are
+   * equal after normalisation. Safe to call in the same transaction (or
+   * outside one) — failures are logged but never propagated, so an audit
+   * problem cannot break a CRM update.
+   */
+  private async logFieldHistory(
+    actor: AuthenticatedUser,
+    clientId: string,
+    resourceType: CrmCustomFieldAttachToV2,
+    resourceId: string,
+    before: Record<string, unknown>,
+    after: Record<string, unknown>,
+    trackedFields: string[],
+  ): Promise<void> {
+    const rows: Prisma.CrmFieldHistoryV2CreateManyInput[] = [];
+    const kind = this.actorKindFor(actor);
+    for (const field of trackedFields) {
+      const oldRaw = before[field];
+      const newRaw = after[field];
+      if (oldRaw === undefined && newRaw === undefined) continue;
+      const oldNorm =
+        oldRaw === null || oldRaw === undefined ? null : String(oldRaw).trim();
+      const newNorm =
+        newRaw === null || newRaw === undefined ? null : String(newRaw).trim();
+      if (oldNorm === newNorm) continue;
+      rows.push({
+        clientId,
+        resourceType,
+        resourceId,
+        fieldKey: field,
+        oldValue: oldNorm,
+        newValue: newNorm,
+        actorUserId: actor.userId,
+        actorKind: kind,
+      });
+    }
+    if (rows.length === 0) return;
+    try {
+      await this.prisma.crmFieldHistoryV2.createMany({ data: rows });
+    } catch (err) {
+      this.logger?.warn?.(
+        `crm field history write failed: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+    }
+  }
+
+  private async resolvePortalContact(actor: AuthenticatedUser, clientId: string) {
+    const email = actor.email.trim().toLowerCase();
+    const contact = await this.prisma.crmContactV2.findFirst({
+      where: {
+        clientId,
+        hasPortalAccess: true,
+        email: { equals: email, mode: 'insensitive' },
+      },
+      select: {
+        id: true,
+        firstName: true,
+        lastName: true,
+        email: true,
+        phone: true,
+        role: true,
+        entityId: true,
+        entity: {
+          select: { id: true, entityName: true, entityType: true, status: true },
+        },
+      },
+    });
+    if (!contact) {
+      throw new NotFoundException('Portal contact not found');
+    }
+    return contact;
+  }
+
+  /** CLIENT_PORTAL: read my contact record (the one tied to my login email). */
+  async getMyPortalContact(actor: AuthenticatedUser) {
+    const clientId = this.requireClient(actor);
+    if (
+      actor.role !== UserRole.CLIENT ||
+      actor.memberKind !== TenantMemberKind.CLIENT_PORTAL
+    ) {
+      throw new ForbiddenException('Only client portal users');
+    }
+    return this.resolvePortalContact(actor, clientId);
+  }
+
+  /**
+   * CLIENT_PORTAL: update fields on my own contact record. The allow-list is
+   * intentionally narrow — name + phone — to avoid letting a portal user
+   * pivot into tenant data (entityId, hasPortalAccess, tfn, role, etc.).
+   * Every change is logged in CrmFieldHistoryV2 with actorKind = CLIENT_PORTAL
+   * so the tenant UI can show a "Last edited by client" badge.
+   */
+  async updateMyPortalContact(
+    actor: AuthenticatedUser,
+    dto: { firstName?: string; lastName?: string; phone?: string },
+  ) {
+    const clientId = this.requireClient(actor);
+    if (
+      actor.role !== UserRole.CLIENT ||
+      actor.memberKind !== TenantMemberKind.CLIENT_PORTAL
+    ) {
+      throw new ForbiddenException('Only client portal users');
+    }
+    const contact = await this.resolvePortalContact(actor, clientId);
+    const data: Prisma.CrmContactV2UpdateInput = {};
+    if (dto.firstName !== undefined) data.firstName = dto.firstName.trim();
+    if (dto.lastName !== undefined) data.lastName = dto.lastName.trim();
+    if (dto.phone !== undefined) data.phone = dto.phone.trim();
+    if (Object.keys(data).length === 0) return contact;
+
+    const updated = await this.prisma.crmContactV2.update({
+      where: { id: contact.id },
+      data,
+    });
+    await this.logFieldHistory(
+      actor,
+      clientId,
+      CrmCustomFieldAttachToV2.CONTACT,
+      contact.id,
+      contact,
+      updated,
+      ['firstName', 'lastName', 'phone'],
+    );
+    return updated;
+  }
+
+  async listEntityFieldHistory(actor: AuthenticatedUser, entityId: string) {
+    const clientId = this.requireClient(actor);
+    // CLIENT_PORTAL must be allow-listed for this entity to read its history.
+    if (
+      actor.role === UserRole.CLIENT &&
+      actor.memberKind === TenantMemberKind.CLIENT_PORTAL
+    ) {
+      const allowed = await this.getAllowedEntityIdsForContact(
+        clientId,
+        actor.email,
+      );
+      if (!allowed.has(entityId)) {
+        throw new ForbiddenException('Not allowed to access this entity');
+      }
+    } else if (actor.role !== UserRole.USER && actor.role !== UserRole.CLIENT) {
+      throw new ForbiddenException('Not allowed');
+    }
+    return this.prisma.crmFieldHistoryV2.findMany({
+      where: {
+        clientId,
+        resourceType: CrmCustomFieldAttachToV2.ENTITY,
+        resourceId: entityId,
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 200,
+      include: {
+        actor: {
+          select: {
+            id: true,
+            firstName: true,
+            lastName: true,
+            email: true,
+            memberKind: true,
+          },
+        },
+      },
+    });
+  }
+
+  async listContactFieldHistory(actor: AuthenticatedUser, contactId: string) {
+    const clientId = this.requireClient(actor);
+    if (actor.role !== UserRole.USER) {
+      throw new ForbiddenException('Only tenant staff can read contact history');
+    }
+    return this.prisma.crmFieldHistoryV2.findMany({
+      where: {
+        clientId,
+        resourceType: CrmCustomFieldAttachToV2.CONTACT,
+        resourceId: contactId,
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 200,
+      include: {
+        actor: {
+          select: {
+            id: true,
+            firstName: true,
+            lastName: true,
+            email: true,
+            memberKind: true,
+          },
+        },
+      },
+    });
   }
 
   private async getAllowedEntityIdsForContact(clientId: string, email: string): Promise<Set<string>> {

@@ -17,6 +17,25 @@ import {
 import { Type } from 'class-transformer';
 import { CrmOwnershipOwnerTypeV2 } from '@prisma/client';
 
+export class CustomFieldValueInputDto {
+  @IsString()
+  @IsNotEmpty()
+  fieldId!: string;
+
+  @IsOptional()
+  @IsString()
+  valueString?: string;
+
+  @IsOptional()
+  @IsNumber()
+  @Type(() => Number)
+  valueNumber?: number;
+
+  @IsOptional()
+  @IsBoolean()
+  valueBoolean?: boolean;
+}
+
 export enum EntityTypeInput {
   Company = 'Company',
   Individual = 'Individual',
@@ -302,6 +321,12 @@ export class AddClientWizardEntityDto {
   @IsOptional() @IsString() kycMethod?: string;
   @IsOptional() @IsString() countryOfTaxResidence?: string;
   @IsOptional() @IsBoolean() doubleTaxTreatyFlag?: boolean;
+
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => CustomFieldValueInputDto)
+  customFieldValues?: CustomFieldValueInputDto[];
 
 }
 

@@ -4,8 +4,11 @@ import {
   ForbiddenException,
   Get,
   Headers,
+  Param,
   Post,
+  Put,
   Req,
+  UnauthorizedException,
 } from '@nestjs/common';
 import { SkipThrottle } from '@nestjs/throttler';
 import {
@@ -26,6 +29,7 @@ import { CreateCheckoutSessionDto } from './dto/create-checkout-session.dto';
 import { SyncCheckoutSessionDto } from './dto/sync-checkout-session.dto';
 import { RemoveAddonDto } from './dto/remove-addon.dto';
 import { SelectPlanDto } from './dto/select-plan.dto';
+import { UpdateStripePlatformConfigDto } from './dto/update-stripe-platform-config.dto';
 import type { Request } from 'express';
 
 @ApiTags('Billing')
@@ -85,7 +89,10 @@ export class BillingController {
 
   @Get('tenant-usage')
   @ApiBearerAuth('access-token')
-  @Roles(UserRole.USER, UserRole.CLIENT, UserRole.ADMIN)
+  // Tenant-wide seat / storage / worksheet counts are sensitive
+  // operational data — limited to platform admins and tenant owners.
+  // CLIENT (staff & client-portal) accounts must not see it.
+  @Roles(UserRole.USER, UserRole.ADMIN)
   @ApiOperation({
     summary: 'Aggregated plan usage: storage, team seats, worksheets',
   })
@@ -167,5 +174,64 @@ export class BillingController {
       rawBody: req.rawBody,
       signature,
     });
+  }
+
+  @Public()
+  @Get('stripe/config')
+  @ApiOperation({ summary: 'Public Stripe publishable config for checkout UI' })
+  getStripeConfig() {
+    return this.billingService.getStripePlatformConfig();
+  }
+
+  @Put('stripe/config')
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({ summary: 'Update platform Stripe keys (admin only)' })
+  updateStripeConfig(@Body() dto: UpdateStripePlatformConfigDto) {
+    return this.billingService.updateStripePlatformConfig(dto);
+  }
+
+  @Post('stripe/sync/plan/:planId')
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({ summary: 'Create/update Stripe product + prices for a plan' })
+  syncStripePlan(@Param('planId') planId: string) {
+    return this.billingService.syncStripePlan(planId);
+  }
+
+  @Post('stripe/sync/addon/:addonId')
+  @ApiBearerAuth('access-token')
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({ summary: 'Create/update Stripe product + price for an add-on' })
+  syncStripeAddon(@Param('addonId') addonId: string) {
+    return this.billingService.syncStripeAddon(addonId);
+  }
+
+  @Public()
+  @SkipThrottle()
+  @Post('stripe/internal/sync/plan/:planId')
+  internalSyncStripePlan(
+    @Param('planId') planId: string,
+    @Headers('x-billing-sync-secret') secret?: string,
+  ) {
+    const expected = process.env.BILLING_SYNC_SECRET?.trim() ?? '';
+    if (!expected || secret?.trim() !== expected) {
+      throw new UnauthorizedException('Invalid billing sync secret');
+    }
+    return this.billingService.syncStripePlan(planId);
+  }
+
+  @Public()
+  @SkipThrottle()
+  @Post('stripe/internal/sync/addon/:addonId')
+  internalSyncStripeAddon(
+    @Param('addonId') addonId: string,
+    @Headers('x-billing-sync-secret') secret?: string,
+  ) {
+    const expected = process.env.BILLING_SYNC_SECRET?.trim() ?? '';
+    if (!expected || secret?.trim() !== expected) {
+      throw new UnauthorizedException('Invalid billing sync secret');
+    }
+    return this.billingService.syncStripeAddon(addonId);
   }
 }

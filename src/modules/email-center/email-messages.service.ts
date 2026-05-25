@@ -12,6 +12,7 @@ import {
 } from '@prisma/client';
 import { randomUUID } from 'crypto';
 import type { AuthenticatedUser } from '../../common/interfaces/authenticated-user.interface';
+import { isClientPortalUser } from '../../common/utils/tenant-member-policy.util';
 import { PrismaService } from '../../prisma/prisma.service';
 import { WorkflowAutomationService } from '../workflow-automation/workflow-automation.service';
 import { AzureOpenAiService } from '../../common/services/azure-openai.service';
@@ -74,9 +75,16 @@ export class EmailMessagesService {
     return actor.clientId;
   }
 
-  private visibleMessageScope(
+  private async visibleMessageScope(
     actor: AuthenticatedUser,
-  ): Prisma.EmailMessageWhereInput {
+  ): Promise<Prisma.EmailMessageWhereInput> {
+    // CLIENT_PORTAL users only ever see mail on their own connected account.
+    // The org-visible / shared-mailbox / CRM-mapped branches below are
+    // explicitly for tenant staff — exposing them would surface staff inboxes
+    // (or the shared mailbox queue) to an external customer.
+    if (await isClientPortalUser(actor, this.prisma)) {
+      return { account: { userId: actor.userId } };
+    }
     return {
       OR: [
         { account: { userId: actor.userId } },
@@ -98,9 +106,10 @@ export class EmailMessagesService {
     messageId: string,
   ) {
     const clientId = this.requireClient(actor);
+    const scope = await this.visibleMessageScope(actor);
     const message = await this.prisma.emailMessage.findFirst({
       where: {
-        AND: [{ id: messageId }, { clientId }, this.visibleMessageScope(actor)],
+        AND: [{ id: messageId }, { clientId }, scope],
       },
       select: {
         id: true,
@@ -141,7 +150,7 @@ export class EmailMessagesService {
     const and: Prisma.EmailMessageWhereInput[] = [
       { clientId },
       { folder: dto.folder ?? EmailFolder.INBOX },
-      this.visibleMessageScope(actor),
+      await this.visibleMessageScope(actor),
     ];
 
     const where: Prisma.EmailMessageWhereInput = {
@@ -204,9 +213,10 @@ export class EmailMessagesService {
 
   async getDetail(actor: AuthenticatedUser, messageId: string) {
     const clientId = this.requireClient(actor);
+    const scope = await this.visibleMessageScope(actor);
     const message = await this.prisma.emailMessage.findFirst({
       where: {
-        AND: [{ id: messageId }, { clientId }, this.visibleMessageScope(actor)],
+        AND: [{ id: messageId }, { clientId }, scope],
       },
       include: {
         tags: { include: { tag: true } },
@@ -267,10 +277,11 @@ export class EmailMessagesService {
     if (dto.isRead !== undefined) data.isRead = dto.isRead;
     if (dto.folder !== undefined) data.folder = dto.folder;
 
+    const scope = await this.visibleMessageScope(actor);
     await this.prisma.emailMessage.updateMany({
       where: {
         clientId,
-        AND: [this.visibleMessageScope(actor)],
+        AND: [scope],
         ...(dto.messageIds?.length ? { id: { in: dto.messageIds } } : {}),
       },
       data,
@@ -399,7 +410,7 @@ export class EmailMessagesService {
     const clientId = this.requireClient(actor);
     const where: Prisma.EmailMessageWhereInput = {
       clientId,
-      AND: [this.visibleMessageScope(actor)],
+      AND: [await this.visibleMessageScope(actor)],
       isRead: false,
       ...(accountId ? { accountId } : {}),
     };
