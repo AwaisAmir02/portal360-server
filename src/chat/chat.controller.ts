@@ -48,11 +48,21 @@ export class ChatController {
   @Roles(UserRole.USER)
   @Get('export')
   @ApiOperation({ summary: 'Export chat messages as CSV' })
-  @ApiResponse({ status: 200 })
+  @ApiBearerAuth('access-token')
+  @ApiResponse({ status: 401, description: 'Unauthorized' })
+  @ApiResponse({
+    status: 200,
+    description: 'CSV file attachment',
+    content: {
+      'text/csv': {
+        schema: { type: 'string', format: 'binary' },
+      },
+    },
+  })
   async exportCsv(
     @CurrentUser() user: AuthenticatedUser,
     @Query() query: ListChatQueryDto,
-    @Res() res: Response,
+    @Res({ passthrough: true }) res: Response,
   ) {
     const csv = await this.chatService.exportCsv(user, query);
     const roomKey = query.roomKey?.trim() || 'general';
@@ -61,17 +71,27 @@ export class ChatController {
       'Content-Disposition',
       `attachment; filename="chat-${roomKey}-${Date.now()}.csv"`,
     );
-    res.send(csv);
+    return csv;
   }
 
   @Roles(UserRole.USER)
   @Get('export/pdf')
   @ApiOperation({ summary: 'Export chat messages as PDF' })
-  @ApiResponse({ status: 200 })
+  @ApiBearerAuth('access-token')
+  @ApiResponse({ status: 401, description: 'Unauthorized' })
+  @ApiResponse({
+    status: 200,
+    description: 'PDF file attachment',
+    content: {
+      'application/pdf': {
+        schema: { type: 'string', format: 'binary' },
+      },
+    },
+  })
   async exportPdf(
     @CurrentUser() user: AuthenticatedUser,
     @Query() query: ListChatQueryDto,
-    @Res() res: Response,
+    @Res({ passthrough: true }) res: Response,
   ) {
     const pdfBytes = await this.chatService.exportPdf(user, query);
     const roomKey = query.roomKey?.trim() || 'general';
@@ -80,6 +100,6 @@ export class ChatController {
       'Content-Disposition',
       `attachment; filename="chat-${roomKey}-${Date.now()}.pdf"`,
     );
-    res.end(Buffer.from(pdfBytes));
+    return Buffer.from(pdfBytes);
   }
 }
