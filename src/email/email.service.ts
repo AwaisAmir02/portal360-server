@@ -77,12 +77,28 @@ export class EmailService {
   async sendForgotPasswordEmail(
     email: string,
     resetToken: string,
+    opts?: { name?: string | null; expiresInMinutes?: number },
   ): Promise<void> {
     const link = `${this.resetBaseUrl}?token=${encodeURIComponent(resetToken)}`;
+    const greetingName =
+      (opts?.name?.trim() || email.split('@')[0] || 'there').slice(0, 80);
+    const expiresInMinutes = Math.max(1, Math.round(opts?.expiresInMinutes ?? 20));
     const inner = `
-      <p style="margin:0 0 16px;font-size:15px;line-height:1.6;color:#334155;">We received a request to reset your password.</p>
-      ${this.emailCtaButton(link, 'Reset password')}
-      <p style="margin:0;font-size:12px;color:#64748b;">If you did not request this, you can ignore this email.</p>
+      <p style="margin:0 0 14px;font-size:16px;line-height:1.5;color:#0f172a;">Hi ${this.escapeHtml(greetingName)},</p>
+      <p style="margin:0 0 22px;font-size:15px;line-height:1.65;color:#334155;">
+        We received a request to reset the password for your Portal360 account
+        (<strong style="color:#0f172a;">${this.escapeHtml(email)}</strong>).
+        Click the button below to choose a new password.
+      </p>
+      ${this.emailCtaButtonCentered(link, 'Reset password')}
+      <p style="margin:0 0 16px;font-size:13px;line-height:1.6;color:#64748b;text-align:center;">
+        This secure link expires in <strong style="color:#0f172a;">${expiresInMinutes} minute${expiresInMinutes === 1 ? '' : 's'}</strong>.
+      </p>
+      <p style="margin:0 0 12px;font-size:12px;line-height:1.55;color:#64748b;">
+        If the button doesn&rsquo;t work, copy and paste this URL into your browser:<br/>
+        <span style="word-break:break-all;color:#475569;">${this.escapeHtml(link)}</span>
+      </p>
+      <p style="margin:18px 0 0;font-size:12px;color:#64748b;">If you did not request a password reset, you can safely ignore this email — your password will stay the same.</p>
     `;
     await this.sendEmail(
       email,
@@ -120,9 +136,21 @@ export class EmailService {
       return;
     }
     if (params.template === 'forgot_password') {
+      const rawName =
+        typeof params.payload.name === 'string' ? params.payload.name : '';
+      const rawExpiry =
+        typeof params.payload.expiresInMinutes === 'number'
+          ? params.payload.expiresInMinutes
+          : Number(params.payload.expiresInMinutes ?? 0);
       await this.sendForgotPasswordEmail(
         params.to,
         String(params.payload.token ?? ''),
+        {
+          name: rawName,
+          expiresInMinutes: Number.isFinite(rawExpiry) && rawExpiry > 0
+            ? rawExpiry
+            : undefined,
+        },
       );
       return;
     }
@@ -328,6 +356,22 @@ export class EmailService {
 <tr>
 <td align="left" bgcolor="#4f46e5" style="background-color:#4f46e5;border-radius:12px;">
 <a href="${h}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:14px 28px;border-radius:12px;background-color:#4f46e5;color:#ffffff;font-family:system-ui,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;font-size:15px;font-weight:700;line-height:1.25;text-decoration:none;border:1px solid #4338ca;">${l}</a>
+</td>
+</tr>
+</table>`;
+  }
+
+  /**
+   * Centered version of the indigo CTA — used for transactional confirmations
+   * (password reset, etc.) where the action should sit in the visual middle.
+   */
+  private emailCtaButtonCentered(href: string, label: string): string {
+    const h = this.escapeHtml(href);
+    const l = this.escapeHtml(label);
+    return `<table role="presentation" cellspacing="0" cellpadding="0" border="0" align="center" style="margin:8px auto 22px;">
+<tr>
+<td align="center" bgcolor="#4f46e5" style="background-color:#4f46e5;border-radius:12px;">
+<a href="${h}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:14px 32px;border-radius:12px;background-color:#4f46e5;color:#ffffff;font-family:system-ui,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;font-size:15px;font-weight:700;line-height:1.25;text-decoration:none;border:1px solid #4338ca;">${l}</a>
 </td>
 </tr>
 </table>`;

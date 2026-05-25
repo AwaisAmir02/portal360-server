@@ -328,11 +328,21 @@ export class AuthService {
     const key = `${REDIS_KEY_PW_RESET}:${tokenHash}`;
     await this.redis.setex(key, RESET_TTL_SECONDS, user.id);
 
+    const greetingName =
+      user.fullName?.trim() ||
+      fullNameFromParts(user.firstName, user.lastName) ||
+      user.firstName?.trim() ||
+      undefined;
+
     const forgotPayload = {
       to: email,
       subject: 'Reset your Portal360 password',
       template: 'forgot_password' as const,
-      payload: { token: rawToken, expiresInMinutes: RESET_TTL_SECONDS / 60 },
+      payload: {
+        token: rawToken,
+        expiresInMinutes: RESET_TTL_SECONDS / 60,
+        name: greetingName,
+      },
     };
     if (this.emailQueue) {
       await this.emailQueue.add('forgot_password', forgotPayload);
