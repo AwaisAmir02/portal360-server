@@ -4,6 +4,7 @@ import {
   ForbiddenException,
   Injectable,
   Logger,
+  OnModuleInit,
   Optional,
   ServiceUnavailableException,
   UnauthorizedException,
@@ -19,7 +20,7 @@ import {
   UserRole,
 } from '@prisma/client';
 import * as bcrypt from 'bcrypt';
-import { Queue } from 'bullmq';
+import { JobType, Queue } from 'bullmq';
 import { createHash, randomBytes, randomInt, randomUUID } from 'crypto';
 import { OAuth2Client } from 'google-auth-library';
 import * as speakeasy from 'speakeasy';
@@ -100,7 +101,7 @@ const OTP_MAX_ATTEMPTS = 5;
 const RESET_TTL_SECONDS = 20 * 60;
 
 @Injectable()
-export class AuthService {
+export class AuthService implements OnModuleInit {
   private readonly logger = new Logger(AuthService.name);
   private readonly googleClient = new OAuth2Client();
 
@@ -116,6 +117,48 @@ export class AuthService {
     @InjectQueue(QUEUE_EMAIL)
     private readonly emailQueue?: Queue<EmailJobData>,
   ) {}
+
+  /**
+   * Drain any stale `forgot_password` jobs that were enqueued by an older
+   * build of the backend. We now send password-reset emails synchronously
+   * (see `forgotPassword` below), so anything still sitting in the queue can
+   * only have been put there by code that no longer exists. Letting an old
+   * worker process them would re-introduce the "localhost link in second
+   * email" bug, because the worker process captured the URL at its own boot
+   * time. We only target jobs named `forgot_password` — other email types
+   * (welcome / auth_otp) are still legitimately queued.
+   */
+  async onModuleInit(): Promise<void> {
+    if (!this.emailQueue) return;
+    try {
+      const states = ['wait', 'waiting', 'delayed', 'active'] as const;
+      const jobs = await this.emailQueue.getJobs(
+        states as unknown as JobType[],
+      );
+      let removed = 0;
+      for (const job of jobs) {
+        if (!job) continue;
+        const name = job.name ?? '';
+        const template = (job.data as { template?: string } | undefined)
+          ?.template;
+        if (name === 'forgot_password' || template === 'forgot_password') {
+          await job.remove().catch(() => {});
+          removed += 1;
+        }
+      }
+      if (removed > 0) {
+        this.logger.warn(
+          `Cleaned ${removed} stale forgot_password job(s) on boot; password resets now run synchronously.`,
+        );
+      }
+    } catch (err) {
+      this.logger.warn(
+        `Could not clean stale forgot_password jobs on boot: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+    }
+  }
 
   isGoogleAuthEnabled(): boolean {
     return this.config.get<boolean>('auth.googleAuthEnabled') !== false;
@@ -347,10 +390,27 @@ export class AuthService {
         name: greetingName,
       },
     };
-    if (this.emailQueue) {
-      await this.emailQueue.add('forgot_password', forgotPayload);
-    } else {
+    // NOTE: We intentionally bypass `this.emailQueue` for password resets even
+    // when BullMQ is configured. The forgot-password worker historically
+    // produced two different email templates in production — the old
+    // (pre-deploy) worker would pick a fresh job off the queue and render it
+    // with whichever code that worker booted with, including a stale
+    // `localhost` reset URL captured at boot. Sending synchronously here
+    // guarantees: (a) the user always sees the latest template, (b) the URL
+    // is resolved by the live web process (which we know is on the new
+    // build), and (c) there is no chance an old worker drains a queued reset
+    // job and produces a wrong link. Performance is fine — SendGrid responds
+    // in <200ms and we already swallow logging downstream.
+    try {
       await this.emailService.sendTemplateEmail(forgotPayload);
+    } catch (err) {
+      // We still log but never throw — the API contract is "always
+      // {requested:true}" to avoid leaking which emails exist.
+      this.logger.error(
+        `forgot password email send failed for ${email}: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
     }
     return { requested: true };
   }
