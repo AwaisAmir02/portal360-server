@@ -20,11 +20,20 @@ async function main() {
 
   const prisma = createMigratePrisma();
   const hash = await bcrypt.hash(plain, 12);
+  // Force every user to rotate the shared password on next sign-in. Setting
+  // `passwordChangedAt` to a fixed past date keeps the rotation gate firing.
+  const PAST = new Date('2000-01-01T00:00:00Z');
   const result = await prisma.user.updateMany({
-    data: { passwordHash: hash },
+    data: {
+      passwordHash: hash,
+      mustChangePassword: true,
+      passwordChangedAt: PAST,
+    },
   });
 
-  console.log(`Updated ${result.count} user password(s) to the shared migration password.`);
+  console.log(
+    `Updated ${result.count} user password(s) to the shared migration password and flagged mustChangePassword=true.`,
+  );
   await prisma.$disconnect();
 }
 

@@ -169,6 +169,10 @@ model User {
   mfaTotpEnabled                  Boolean                     @default(false)
   /// How this user first registered: GOOGLE | XERO | EMAIL (null = legacy accounts).
   signupAuthProvider              String?
+  /// Last time the password hash was rotated. Null = never (forces rotation).
+  passwordChangedAt               DateTime?
+  /// Force change-password modal on next login (e.g. after admin reset / migration).
+  mustChangePassword              Boolean                     @default(false)
   aiConnectionLogs                AiConnectionLog[]           @relation("AiConnectionLogTester")
   aiUsageEvents                   AiUsageEvent[]
   taskAttachments                 Attachment[]

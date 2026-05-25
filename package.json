@@ -46,6 +46,8 @@
     "db:reset-all-passwords": "npx ts-node --compiler-options '{\"module\":\"CommonJS\"}' scripts/reset-all-user-passwords.ts",
     "mongo:sync:billing": "npx ts-node --compiler-options '{\"module\":\"CommonJS\"}' scripts/sync-subscriptions-billing-from-mongo.ts",
     "mongo:mark-legacy-billing": "npx ts-node --compiler-options '{\"module\":\"CommonJS\"}' scripts/mark-migrated-billing-active.ts",
+    "mongo:activate-subs": "npx ts-node --compiler-options '{\"module\":\"CommonJS\"}' scripts/activate-migrated-subscriptions.ts",
+    "billing:activate-by-emails": "npx ts-node --compiler-options '{\"module\":\"CommonJS\"}' scripts/activate-subscriptions-by-emails.ts",
     "prisma:studio": "node ./node_modules/prisma/build/index.js studio --config ./prisma.config.ts",
     "prisma:seed": "prisma db seed",
     "prisma:seed:admin": "npx ts-node --compiler-options '{\"module\":\"CommonJS\"}' prisma/seed-platform-admin-only.ts",

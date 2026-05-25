@@ -39,6 +39,11 @@ import type { EmailJobData } from '../../queue/processors/email.processor';
 import { PlanLimitsService } from '../billing/plan-limits.service';
 import { RedisService } from '../../redis/redis.service';
 import { ChangePasswordDto } from './dto/change-password.dto';
+import {
+  isPasswordRotationDue,
+  passwordDaysRemaining,
+  PASSWORD_MAX_AGE_DAYS,
+} from './password-rotation';
 import { ForgotPasswordDto } from './dto/forgot-password.dto';
 import { Login2faDto } from './dto/login-2fa.dto';
 import { LoginDto } from './dto/login.dto';
@@ -203,6 +208,8 @@ export class AuthService {
         data: {
           email,
           passwordHash,
+          passwordChangedAt: new Date(),
+          mustChangePassword: false,
           role: UserRole.USER,
           clientId: null,
           signupAuthProvider:
@@ -354,7 +361,11 @@ export class AuthService {
     const passwordHash = await bcrypt.hash(dto.newPassword, 12);
     await this.prisma.user.update({
       where: { id: userId },
-      data: { passwordHash },
+      data: {
+        passwordHash,
+        passwordChangedAt: new Date(),
+        mustChangePassword: false,
+      },
     });
     await this.syncCrmContactPortalPasswordFromUser(before, passwordHash);
     await this.redis.del(key);
@@ -377,7 +388,11 @@ export class AuthService {
     const passwordHash = await bcrypt.hash(dto.newPassword, 12);
     await this.prisma.user.update({
       where: { id: userId },
-      data: { passwordHash },
+      data: {
+        passwordHash,
+        passwordChangedAt: new Date(),
+        mustChangePassword: false,
+      },
     });
     await this.syncCrmContactPortalPasswordFromUser(user, passwordHash);
     await this.revokeAllRefreshSessions(userId);
@@ -561,6 +576,8 @@ export class AuthService {
         data: {
           email,
           passwordHash,
+          passwordChangedAt: new Date(),
+          mustChangePassword: false,
           role: UserRole.CLIENT,
           memberKind: invite.memberKind,
           clientId: invite.clientId,
@@ -1579,6 +1596,10 @@ export class AuthService {
       lastName: user.lastName,
       fullName: user.fullName,
       profileImage: user.profileImage,
+      passwordChangedAt: user.passwordChangedAt,
+      mustChangePassword: isPasswordRotationDue(user),
+      passwordDaysRemaining: passwordDaysRemaining(user),
+      passwordMaxAgeDays: PASSWORD_MAX_AGE_DAYS,
       ...(user.role === UserRole.CLIENT
         ? {
             memberKind: user.memberKind ?? TenantMemberKind.STAFF,
