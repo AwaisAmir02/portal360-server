@@ -1,7 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
 import type { Response } from 'express';
 import type { XeroIntegrationService } from './xero-integration.service';
-import { resolveTenantPortalBrowserOrigin } from '../../config/portal-domains';
+import { resolveTenantPortalBrowserOrigin } from '../../../config/portal-domains';
 
 /**
  * Shared browser OAuth callback for Xero (used by `/api/integrations/xero/callback`

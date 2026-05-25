@@ -1,7 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
 import type { Response } from 'express';
 import { ConfigService } from '@nestjs/config';
-import { resolveTenantPortalBrowserOrigin } from '../../config/portal-domains';
+import { resolveTenantPortalBrowserOrigin } from '../../../config/portal-domains';
 
 export async function handleEmailOAuthBrowserCallback(
   res: Response,

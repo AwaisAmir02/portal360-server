@@ -90,17 +90,30 @@ export class StripeBillingService {
     return raw.split(',').map((id) => id.trim()).filter(Boolean);
   }
 
+  private parseLicensedSeats(raw?: string | number, fallback = 1): number {
+    const parsed =
+      typeof raw === 'number'
+        ? raw
+        : raw?.trim()
+          ? Number.parseInt(raw.trim(), 10)
+          : fallback;
+    if (!Number.isFinite(parsed) || parsed < 1) return Math.max(1, fallback);
+    return Math.min(10_000, Math.floor(parsed));
+  }
+
   private checkoutSessionMeta(dto: {
     clientId: string;
     planId: string;
     billingCycle: BillingCycle;
     addOnIds?: string[];
+    licensedSeats: number;
   }) {
     return {
       clientId: dto.clientId,
       planId: dto.planId,
       billingCycle: dto.billingCycle,
       addOnIds: (dto.addOnIds ?? []).join(','),
+      licensedSeats: String(dto.licensedSeats),
     };
   }
 
@@ -167,11 +180,24 @@ export class StripeBillingService {
     const billingCycle: BillingCycle = dto.billingCycle;
     const cfg = this.stripeConfigFromPlan(plan, billingCycle);
     const { client, customerId } = await this.ensureCustomerForClient(clientId);
+    const subRow = await this.prisma.subscription.findUnique({
+      where: { clientId },
+      select: { licensedSeats: true },
+    });
+    let licensedSeats = subRow?.licensedSeats ?? 1;
+    if (dto.licensedSeats !== undefined) {
+      licensedSeats = this.parseLicensedSeats(dto.licensedSeats, licensedSeats);
+      await this.prisma.subscription.update({
+        where: { clientId },
+        data: { licensedSeats },
+      });
+    }
     const metadata = this.checkoutSessionMeta({
       clientId: client.id,
       planId: plan.id,
       billingCycle,
       addOnIds: dto.addOnIds,
+      licensedSeats,
     });
 
     const session = await stripe.checkout.sessions.create({
@@ -250,6 +276,15 @@ export class StripeBillingService {
       throw new BadRequestException('Checkout session is missing billing metadata');
     }
 
+    const subRow = await this.prisma.subscription.findUnique({
+      where: { clientId },
+      select: { licensedSeats: true, status: true, currentPeriodEnd: true },
+    });
+    const licensedSeats = this.parseLicensedSeats(
+      session.metadata?.licensedSeats,
+      subRow?.licensedSeats ?? 1,
+    );
+
     const plan = await this.prisma.plan.findUnique({ where: { id: planId } });
     if (!plan) throw new BadRequestException('Plan not found');
 
@@ -288,7 +323,7 @@ export class StripeBillingService {
         : [];
 
     const items: Stripe.SubscriptionCreateParams.Item[] = [
-      { price: cfg.priceId },
+      { price: cfg.priceId, quantity: licensedSeats },
     ];
     for (const addon of addons) {
       const addonPriceId = this.addonStripePriceId(addon.metadata);
@@ -303,14 +338,11 @@ export class StripeBillingService {
         clientId,
         planId,
         billingCycle,
+        licensedSeats: String(licensedSeats),
         checkoutSessionId: session.id,
       },
     };
 
-    const subRow = await this.prisma.subscription.findUnique({
-      where: { clientId },
-      select: { status: true, currentPeriodEnd: true },
-    });
     const remainingTrialEnd =
       subRow?.status === SubscriptionStatus.TRIALING &&
       subRow.currentPeriodEnd &&
@@ -378,6 +410,10 @@ export class StripeBillingService {
       billingCycle,
       stripeSubscription: stripeSub,
       addOnIds,
+    });
+    await this.prisma.subscription.updateMany({
+      where: { clientId },
+      data: { licensedSeats },
     });
   }
 

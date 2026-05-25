@@ -34,8 +34,13 @@ function hasValidStripeSubscription(
     typeof stripeSubscriptionId === 'string'
       ? stripeSubscriptionId.trim()
       : '';
-  if (!id || id.startsWith('setup:')) return false;
-  return id.startsWith('sub_');
+  if (!id) return false;
+  if (id.startsWith('sub_')) return true;
+  // Setup-mode Checkout: card saved; subscription id may be pending (Stripe fallback).
+  if (id.startsWith('setup:')) return true;
+  // Legacy Mongo import: active billing without Stripe subscription row in v1.
+  if (id.startsWith('legacy:')) return true;
+  return false;
 }
 
 function isPaidSubscriptionPlan(plan: {

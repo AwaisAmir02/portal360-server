@@ -482,6 +482,7 @@ model Subscription {
   endDate              DateTime
   stripeSubscriptionId String?
   stripePriceId        String?
+  licensedSeats        Int                 @default(1)
   client               Client              @relation(fields: [clientId], references: [id], onDelete: Cascade)
   plan                 Plan                @relation(fields: [planId], references: [id])
   addOns               SubscriptionAddOn[]

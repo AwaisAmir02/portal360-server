@@ -252,6 +252,7 @@ export class AuthService {
           clientId: client.id,
           planId: plan.id,
           billingCycle: 'MONTHLY',
+          licensedSeats: Math.max(1, dto.licensedSeats ?? 1),
           status: subStatus,
           startDate: now,
           endDate: periodEnd,
