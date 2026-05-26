@@ -5,6 +5,7 @@ import {
 } from '@nestjs/common';
 import {
   CrmActivityStatusV2,
+  EmailAccountStatus,
   EmailFolder,
   Prisma,
   SharedMailboxType,
@@ -122,6 +123,33 @@ export class EmailMessagesService {
     return message;
   }
 
+  private async getDefaultAccountId(
+    clientId: string,
+    userId: string,
+  ): Promise<string | null> {
+    const account = await this.prisma.emailAccount.findFirst({
+      where: {
+        clientId,
+        userId,
+        isDefault: true,
+        status: { not: EmailAccountStatus.DISCONNECTED },
+      },
+      select: { id: true },
+    });
+    if (account?.id) return account.id;
+
+    const fallbackAccount = await this.prisma.emailAccount.findFirst({
+      where: {
+        clientId,
+        userId,
+        status: { not: EmailAccountStatus.DISCONNECTED },
+      },
+      orderBy: { createdAt: 'asc' },
+      select: { id: true },
+    });
+    return fallbackAccount?.id ?? null;
+  }
+
   private normalizeAddresses(addresses?: string[]) {
     return [
       ...new Set(
@@ -157,7 +185,18 @@ export class EmailMessagesService {
       AND: and,
     };
 
-    if (dto.accountId) where.accountId = dto.accountId;
+    if (dto.accountId) {
+      where.accountId = dto.accountId;
+    } else if (!dto.sharedMailboxId && !dto.mailboxScope) {
+      const defaultAccountId = await this.getDefaultAccountId(
+        clientId,
+        actor.userId,
+      );
+      if (defaultAccountId) {
+        where.accountId = defaultAccountId;
+      }
+    }
+
     if (dto.unreadOnly) where.isRead = false;
     if (dto.starredOnly) where.isStarred = true;
     if (dto.from) {
