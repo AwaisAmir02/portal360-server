@@ -316,4 +316,49 @@ export class CrmV2Controller {
   abnLookup(@CurrentUser() user: AuthenticatedUser, @Param('abn') abn: string) {
     return this.crmV2Service.abnLookup(user, abn);
   }
+
+  // ── Field history (who-changed-what) ──────────────────────────────────────
+  @Roles(UserRole.USER, UserRole.CLIENT)
+  @Get('entities/:id/field-history')
+  @ApiOperation({
+    summary:
+      'Field-level edit history for an entity. CLIENT_PORTAL must be allow-listed for the entity.',
+  })
+  listEntityFieldHistory(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+  ) {
+    return this.crmV2Service.listEntityFieldHistory(user, id);
+  }
+
+  @Roles(UserRole.USER)
+  @Get('contacts/:id/field-history')
+  @ApiOperation({ summary: 'Field-level edit history for a contact (tenant staff only).' })
+  listContactFieldHistory(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+  ) {
+    return this.crmV2Service.listContactFieldHistory(user, id);
+  }
+
+  // ── Client-portal self-service ────────────────────────────────────────────
+  @Roles(UserRole.CLIENT)
+  @Get('me')
+  @ApiOperation({ summary: 'CLIENT_PORTAL: my own contact record' })
+  getMyPortalContact(@CurrentUser() user: AuthenticatedUser) {
+    return this.crmV2Service.getMyPortalContact(user);
+  }
+
+  @Roles(UserRole.CLIENT)
+  @Patch('me')
+  @ApiOperation({
+    summary:
+      'CLIENT_PORTAL: update my own contact (first name, last name, phone). Logged as actorKind=CLIENT_PORTAL.',
+  })
+  updateMyPortalContact(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: { firstName?: string; lastName?: string; phone?: string },
+  ) {
+    return this.crmV2Service.updateMyPortalContact(user, dto);
+  }
 }

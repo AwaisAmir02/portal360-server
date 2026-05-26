@@ -89,7 +89,10 @@ export class BillingController {
 
   @Get('tenant-usage')
   @ApiBearerAuth('access-token')
-  @Roles(UserRole.USER, UserRole.CLIENT, UserRole.ADMIN)
+  // Tenant-wide seat / storage / worksheet counts are sensitive
+  // operational data — limited to platform admins and tenant owners.
+  // CLIENT (staff & client-portal) accounts must not see it.
+  @Roles(UserRole.USER, UserRole.ADMIN)
   @ApiOperation({
     summary: 'Aggregated plan usage: storage, team seats, worksheets',
   })

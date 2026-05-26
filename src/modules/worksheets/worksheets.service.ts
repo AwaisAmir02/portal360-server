@@ -1,4 +1,6 @@
 import {
+  BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   NotFoundException,
@@ -46,24 +48,17 @@ export class WorksheetsService {
     if (actor.role === UserRole.CLIENT) {
       const kind = await resolveTenantMemberKind(actor, this.prisma);
       if (kind === TenantMemberKind.CLIENT_PORTAL) {
-        const email = actor.email.trim().toLowerCase();
-        const contact = await this.prisma.crmContactV2.findFirst({
-          where: {
-            clientId,
-            hasPortalAccess: true,
-            email: { equals: email, mode: 'insensitive' },
-          },
-          include: { entity: { select: { entityName: true } } },
-        });
-        if (!contact?.entity?.entityName) {
-          return [];
-        }
-        const prefix = `${contact.entity.entityName} / `;
+        // Explicit grants only — the old "name starts with entity name"
+        // prefix match was fragile (it leaked any worksheet that happened to
+        // begin with the entity name) and missed worksheets that did not
+        // follow the convention.
         return this.prisma.worksheet.findMany({
           where: {
             clientId,
             isDeleted: false,
-            name: { startsWith: prefix },
+            assignments: {
+              some: { granteeUserId: actor.userId, revokedAt: null },
+            },
           },
           orderBy: { createdAt: 'desc' },
         });
@@ -81,6 +76,112 @@ export class WorksheetsService {
       where: { clientId, isDeleted: false },
       orderBy: { createdAt: 'desc' },
     });
+  }
+
+  async listAssignments(actor: AuthenticatedUser, worksheetId: string) {
+    const clientId = this.requireClient(actor);
+    if (actor.role !== UserRole.USER) {
+      throw new ForbiddenException('Only USER can manage worksheet shares');
+    }
+    const worksheet = await this.prisma.worksheet.findFirst({
+      where: { id: worksheetId, clientId, isDeleted: false },
+      select: { id: true },
+    });
+    if (!worksheet) throw new NotFoundException('Worksheet not found');
+    return this.prisma.worksheetAssignment.findMany({
+      where: { worksheetId: worksheet.id, revokedAt: null },
+      orderBy: { assignedAt: 'desc' },
+      include: {
+        grantee: {
+          select: {
+            id: true,
+            firstName: true,
+            lastName: true,
+            email: true,
+            memberKind: true,
+          },
+        },
+      },
+    });
+  }
+
+  async share(
+    actor: AuthenticatedUser,
+    worksheetId: string,
+    granteeUserId: string,
+  ) {
+    const clientId = this.requireClient(actor);
+    if (actor.role !== UserRole.USER) {
+      throw new ForbiddenException('Only USER can share worksheets');
+    }
+    if (!granteeUserId?.trim()) {
+      throw new BadRequestException('granteeUserId is required');
+    }
+    const worksheet = await this.prisma.worksheet.findFirst({
+      where: { id: worksheetId, clientId, isDeleted: false },
+      select: { id: true },
+    });
+    if (!worksheet) throw new NotFoundException('Worksheet not found');
+
+    const grantee = await this.prisma.user.findFirst({
+      where: { id: granteeUserId, clientId, role: UserRole.CLIENT },
+      select: { id: true, memberKind: true },
+    });
+    if (!grantee) {
+      throw new BadRequestException('Grantee must be a client in this tenant');
+    }
+    if (grantee.memberKind !== TenantMemberKind.CLIENT_PORTAL) {
+      throw new BadRequestException(
+        'Worksheet shares are only meaningful for client-portal users',
+      );
+    }
+
+    try {
+      return await this.prisma.worksheetAssignment.upsert({
+        where: {
+          worksheetId_granteeUserId: {
+            worksheetId: worksheet.id,
+            granteeUserId,
+          },
+        },
+        create: {
+          worksheetId: worksheet.id,
+          granteeUserId,
+          clientId,
+          assignedById: actor.userId,
+        },
+        update: { revokedAt: null, assignedAt: new Date() },
+      });
+    } catch (err) {
+      throw new ConflictException(
+        err instanceof Error ? err.message : 'Failed to share worksheet',
+      );
+    }
+  }
+
+  async unshare(
+    actor: AuthenticatedUser,
+    worksheetId: string,
+    granteeUserId: string,
+  ) {
+    const clientId = this.requireClient(actor);
+    if (actor.role !== UserRole.USER) {
+      throw new ForbiddenException('Only USER can unshare worksheets');
+    }
+    const worksheet = await this.prisma.worksheet.findFirst({
+      where: { id: worksheetId, clientId, isDeleted: false },
+      select: { id: true },
+    });
+    if (!worksheet) throw new NotFoundException('Worksheet not found');
+    await this.prisma.worksheetAssignment.updateMany({
+      where: {
+        worksheetId: worksheet.id,
+        granteeUserId,
+        revokedAt: null,
+      },
+      data: { revokedAt: new Date() },
+    });
+    return { revoked: true };
   }
 
   async update(

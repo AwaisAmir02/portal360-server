@@ -17,6 +17,7 @@ import {
   OnGatewayDisconnect,
   OnGatewayInit,
 } from '@nestjs/websockets';
+import { TenantMemberKind } from '@prisma/client';
 import { Server, Socket } from 'socket.io';
 import { REDIS_CHANNEL_WS } from '../common/constants/redis.constants';
 import { JwtPayload } from '../common/interfaces/jwt-payload.interface';
@@ -27,6 +28,7 @@ import { ChatService } from './chat.service';
 type ChatSocketData = {
   userId?: string;
   clientId?: string | null;
+  isClientPortal?: boolean;
 };
 
 /**
@@ -119,11 +121,20 @@ export class ChatGateway
       const socketData = client.data as ChatSocketData;
       socketData.userId = payload.sub;
       socketData.clientId = payload.clientId ?? null;
+      socketData.isClientPortal =
+        payload.memberKind === TenantMemberKind.CLIENT_PORTAL;
       if (!payload.clientId) {
         client.disconnect(true);
         return;
       }
-      await client.join(`client:${payload.clientId}`);
+      // CLIENT_PORTAL users must NOT join the tenant-wide `client:{clientId}`
+      // room — that room receives every chat:message + notification fan-out
+      // for the workspace, which would leak staff conversations. They still
+      // join a per-user room so direct mentions and DMs can reach them.
+      if (!socketData.isClientPortal) {
+        await client.join(`client:${payload.clientId}`);
+      }
+      await client.join(`user:${payload.sub}`);
       this.presence.registerSocket(
         'chat',
         client.id,
@@ -134,6 +145,7 @@ export class ChatGateway
         msg: 'chat_ws_connected',
         userId: payload.sub,
         clientId: payload.clientId,
+        memberKind: payload.memberKind ?? null,
       });
     } catch {
       client.disconnect(true);
@@ -157,13 +169,14 @@ export class ChatGateway
     if (!clientId || !userId || !text) {
       return { ok: false as const, error: 'invalid_payload' };
     }
+    // CLIENT_PORTAL users cannot post into the workspace-wide chat room.
+    // Future per-entity DM channels will whitelist their own roomKey.
+    const roomKey = (body.roomKey ?? 'general').trim() || 'general';
+    if (socketData.isClientPortal && roomKey === 'general') {
+      return { ok: false as const, error: 'forbidden_room' };
+    }
     try {
-      await this.chatService.postFromSocket(
-        clientId,
-        userId,
-        text,
-        body.roomKey,
-      );
+      await this.chatService.postFromSocket(clientId, userId, text, roomKey);
       return { ok: true as const };
     } catch {
       return { ok: false as const, error: 'persist_failed' };
@@ -180,6 +193,11 @@ export class ChatGateway
     const clientId = socketData.clientId;
     const userId = socketData.userId;
     if (!clientId || !userId) {
+      return { ok: false as const };
+    }
+    // Same restriction as chat:send — portal users never broadcast typing
+    // into the workspace-wide room.
+    if (socketData.isClientPortal) {
       return { ok: false as const };
     }
     const roomKey = (body?.roomKey ?? 'general').trim() || 'general';

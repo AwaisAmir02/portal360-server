@@ -122,11 +122,19 @@ export class RecurrenceService {
               occurrenceDate: occurrenceDate,
             },
           },
-          update: {}, // Don't overwrite if it already exists (isMaterialized: true)
+          // Don't overwrite user edits on already-materialized tasks. New
+          // rows below pick up dueDate from `create:`. Existing rows missing
+          // dueDate from a prior buggy build are repaired by
+          // `scripts/backfill-recurring-task-due-dates.ts`.
+          update: {},
           create: {
             clientId: series.clientId,
             seriesId: series.id,
             occurrenceDate: occurrenceDate,
+            // The visible due date for a materialized instance equals its
+            // occurrenceDate. Without this the task list shows "no due date"
+            // and customers think their dates have disappeared.
+            dueDate: occurrenceDate,
             title: exception?.overrides?.['title'] || templateData.title,
             description: exception?.overrides?.['description'] || templateData.description,
             status: TaskStatus.TODO,
@@ -137,6 +145,7 @@ export class RecurrenceService {
             isMaterialized: true,
             isRecurring: false, // Individual tasks are not "the" recurring record anymore
             billingMode: templateData.billingMode || 'time',
+            isLodgement: Boolean(templateData.isLodgement),
           },
         });
         createdCount++;
