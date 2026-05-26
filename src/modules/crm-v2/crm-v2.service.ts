@@ -121,6 +121,11 @@ export class CrmV2Service {
       },
     });
 
+    // Save custom field values if provided
+    if (dto.customFieldValues?.length) {
+      await this.saveCustomFieldValues(this.prisma, clientId, null, null, dto.customFieldValues);
+    }
+
     return { record };
   }
 
@@ -148,7 +153,7 @@ export class CrmV2Service {
 
     const rows = await this.prisma.crmClientRecordV2.findMany({
       where,
-      orderBy: { clientName: 'asc' },
+      orderBy: { createdAt: 'desc' },
       select: {
         id: true,
         clientNumber: true,
@@ -403,6 +408,11 @@ export class CrmV2Service {
       },
       select: { id: true, clientName: true, updatedAt: true },
     });
+
+    // Save custom field values if provided
+    if (dto.customFieldValues?.length) {
+      await this.saveCustomFieldValues(this.prisma, clientId, null, null, dto.customFieldValues);
+    }
 
     return { record };
   }
@@ -2011,6 +2021,8 @@ export class CrmV2Service {
         isPrimaryContact: dto.isPrimaryContact ?? false,
         hasPortalAccess: dto.hasPortalAccess ?? false,
         portalPassword: portalHash,
+        imageUrl: dto.imageUrl?.trim() || null,
+        contactStatus: dto.contactStatus?.trim() || null,
       },
     });
     if (dto.hasPortalAccess && portalHash && created.email.trim()) {
@@ -2072,6 +2084,8 @@ export class CrmV2Service {
         isPrimaryContact: dto.isPrimaryContact ?? false,
         hasPortalAccess: dto.hasPortalAccess ?? false,
         portalPassword: portalHash,
+        imageUrl: dto.imageUrl?.trim() || null,
+        contactStatus: dto.contactStatus?.trim() || null,
       },
     });
     if (dto.hasPortalAccess && portalHash && created.email.trim()) {
@@ -2144,6 +2158,8 @@ export class CrmV2Service {
     if (dto.notes !== undefined) data.notes = dto.notes?.trim() || null;
     if (dto.isPrimaryContact !== undefined) data.isPrimaryContact = dto.isPrimaryContact;
     if (dto.hasPortalAccess !== undefined) data.hasPortalAccess = dto.hasPortalAccess;
+    if (dto.imageUrl !== undefined) (data as Record<string, unknown>).imageUrl = dto.imageUrl?.trim() || null;
+    if (dto.contactStatus !== undefined) (data as Record<string, unknown>).contactStatus = dto.contactStatus?.trim() || null;
 
     const nextPortalAccess =
       dto.hasPortalAccess !== undefined ? dto.hasPortalAccess : existing.hasPortalAccess;

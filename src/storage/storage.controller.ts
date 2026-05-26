@@ -12,7 +12,7 @@ function contentDispositionFileName(fileName: string): string {
 @ApiTags('Storage')
 @Controller('storage')
 export class StorageController {
-  constructor(private readonly storage: StorageService) {}
+  constructor(private readonly storage: StorageService) { }
 
   @Public()
   @Get('assets/:assetId/:token')
@@ -61,10 +61,9 @@ export class StorageController {
     if (!file) {
       throw new BadRequestException('No file uploaded');
     }
-    
-    // In CRM contexts, you might want to use the currently authenticated user
-    const userId = req.user?.id || 'system';
-    const clientId = req.user?.clientId || 'system';
+
+    const userId = req.user?.id ?? req.body?.ownerUserId ?? null;
+    const clientId = req.user?.clientId ?? req.body?.clientId ?? null;
 
     const result = await this.storage.uploadBuffer({
       buffer: file.buffer,

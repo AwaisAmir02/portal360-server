@@ -1,8 +1,10 @@
 import {
   IsArray,
+  IsBoolean,
   IsEmail,
   IsIn,
   IsNotEmpty,
+  IsNumber,
   IsOptional,
   IsString,
   ValidateNested,
@@ -39,6 +41,25 @@ export const CRM_KYC_STATUSES = [
 ] as const;
 
 export const CRM_AML_RISK_RATINGS = ['Low', 'Medium', 'High'] as const;
+
+export class CustomFieldValueInputDto {
+  @IsString()
+  @IsNotEmpty()
+  fieldId!: string;
+
+  @IsOptional()
+  @IsString()
+  valueString?: string;
+
+  @IsOptional()
+  @IsNumber()
+  @Type(() => Number)
+  valueNumber?: number;
+
+  @IsOptional()
+  @IsBoolean()
+  valueBoolean?: boolean;
+}
 
 export class ClientRecordIdentityDto {
   @IsOptional()
@@ -218,6 +239,12 @@ export class CreateCrmClientRecordDto {
   @ValidateNested()
   @Type(() => ClientRecordInternalNotesDto)
   internal?: ClientRecordInternalNotesDto;
+
+  @IsOptional()
+  @IsArray()
+  @ValidateNested()
+  @Type(() => CustomFieldValueInputDto)
+  customFieldValues?: CustomFieldValueInputDto[];
 
   /**
    * Optional: when the client completes the invite form without an existing contact id,

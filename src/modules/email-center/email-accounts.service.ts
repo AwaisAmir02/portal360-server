@@ -22,7 +22,7 @@ import { UpdateEmailAccountDto } from './dto/update-email-account.dto';
 
 @Injectable()
 export class EmailAccountsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(private readonly prisma: PrismaService) { }
 
   private requireClient(actor: AuthenticatedUser): string {
     if (!actor.clientId)
@@ -187,50 +187,104 @@ export class EmailAccountsService {
     );
 
     const existing = await this.prisma.emailAccount.findFirst({
-      where: { clientId, userId: actor.userId, emailAddress: dto.emailAddress },
+      where: {
+        clientId,
+        userId: actor.userId,
+        emailAddress: dto.emailAddress,
+        status: { not: EmailAccountStatus.DISCONNECTED },
+      },
     });
     if (existing) {
       throw new ConflictException('This email account is already connected');
     }
 
-    const isFirstAccount =
-      (await this.prisma.emailAccount.count({
-        where: { clientId, userId: actor.userId },
-      })) === 0;
-
-    const account = await this.prisma.emailAccount.create({
-      data: {
+    // Check for a previously disconnected account to reactivate
+    const disconnected = await this.prisma.emailAccount.findFirst({
+      where: {
         clientId,
         userId: actor.userId,
-        provider: dto.provider,
-        emailAddress: dto.emailAddress.toLowerCase(),
-        displayName: dto.displayName ?? dto.emailAddress,
-        accessTokenEnc: this.encryptToken(dto.accessToken),
-        refreshTokenEnc: dto.refreshToken
-          ? this.encryptToken(dto.refreshToken)
-          : null,
-        isDefault: dto.isDefault ?? isFirstAccount,
-        ...emailAccountSettingsCreateData(dto),
-        sharedMailboxId,
-        isShared: !!sharedMailboxId,
-        status: EmailAccountStatus.ACTIVE,
-      },
-      select: {
-        id: true,
-        provider: true,
-        emailAddress: true,
-        displayName: true,
-        status: true,
-        isDefault: true,
-        syncTimeframe: true,
-        syncFromDate: true,
-        saveAttachments: true,
-        orgVisible: true,
-        orgVisibleClientMapped: true,
-        allowOrgSend: true,
-        createdAt: true,
+        emailAddress: dto.emailAddress,
+        status: EmailAccountStatus.DISCONNECTED,
       },
     });
+
+    const isFirstAccount =
+      (await this.prisma.emailAccount.count({
+        where: { clientId, userId: actor.userId, status: { not: EmailAccountStatus.DISCONNECTED } },
+      })) === 0;
+
+    let account;
+
+    if (disconnected) {
+      // Reactivate the disconnected account instead of creating a new one
+      account = await this.prisma.emailAccount.update({
+        where: { id: disconnected.id },
+        data: {
+          provider: dto.provider,
+          displayName: dto.displayName ?? dto.emailAddress,
+          accessTokenEnc: this.encryptToken(dto.accessToken),
+          refreshTokenEnc: dto.refreshToken
+            ? this.encryptToken(dto.refreshToken)
+            : null,
+          isDefault: dto.isDefault ?? isFirstAccount,
+          ...emailAccountSettingsCreateData(dto),
+          sharedMailboxId,
+          isShared: !!sharedMailboxId,
+          status: EmailAccountStatus.ACTIVE,
+          lastSyncError: null,
+        },
+        select: {
+          id: true,
+          provider: true,
+          emailAddress: true,
+          displayName: true,
+          status: true,
+          isDefault: true,
+          syncTimeframe: true,
+          syncFromDate: true,
+          saveAttachments: true,
+          orgVisible: true,
+          orgVisibleClientMapped: true,
+          allowOrgSend: true,
+          createdAt: true,
+        },
+      });
+    } else {
+      // Create a new account
+      account = await this.prisma.emailAccount.create({
+        data: {
+          clientId,
+          userId: actor.userId,
+          provider: dto.provider,
+          emailAddress: dto.emailAddress.toLowerCase(),
+          displayName: dto.displayName ?? dto.emailAddress,
+          accessTokenEnc: this.encryptToken(dto.accessToken),
+          refreshTokenEnc: dto.refreshToken
+            ? this.encryptToken(dto.refreshToken)
+            : null,
+          isDefault: dto.isDefault ?? isFirstAccount,
+          ...emailAccountSettingsCreateData(dto),
+          sharedMailboxId,
+          isShared: !!sharedMailboxId,
+          status: EmailAccountStatus.ACTIVE,
+        },
+        select: {
+          id: true,
+          provider: true,
+          emailAddress: true,
+          displayName: true,
+          status: true,
+          isDefault: true,
+          syncTimeframe: true,
+          syncFromDate: true,
+          saveAttachments: true,
+          orgVisible: true,
+          orgVisibleClientMapped: true,
+          allowOrgSend: true,
+          createdAt: true,
+        },
+      });
+    }
 
     if (dto.isDefault) {
       await this.prisma.emailAccount.updateMany({
@@ -263,27 +317,27 @@ export class EmailAccountsService {
         ? { displayName: dto.displayName.trim() || account.emailAddress }
         : {}),
       ...(dto.syncTimeframe !== undefined ||
-      dto.syncFromDate !== undefined ||
-      dto.saveAttachments !== undefined ||
-      dto.orgVisible !== undefined ||
-      dto.orgVisibleClientMapped !== undefined ||
-      dto.allowOrgSend !== undefined
+        dto.syncFromDate !== undefined ||
+        dto.saveAttachments !== undefined ||
+        dto.orgVisible !== undefined ||
+        dto.orgVisibleClientMapped !== undefined ||
+        dto.allowOrgSend !== undefined
         ? emailAccountSettingsUpdateData({
-            syncTimeframe: dto.syncTimeframe ?? account.syncTimeframe,
-            syncFromDate:
-              dto.syncFromDate ?? account.syncFromDate?.toISOString() ?? null,
-            saveAttachments: dto.saveAttachments ?? account.saveAttachments,
-            orgVisible: dto.orgVisible ?? account.orgVisible,
-            orgVisibleClientMapped:
-              dto.orgVisibleClientMapped ?? account.orgVisibleClientMapped,
-            allowOrgSend: dto.allowOrgSend ?? account.allowOrgSend,
-          })
+          syncTimeframe: dto.syncTimeframe ?? account.syncTimeframe,
+          syncFromDate:
+            dto.syncFromDate ?? account.syncFromDate?.toISOString() ?? null,
+          saveAttachments: dto.saveAttachments ?? account.saveAttachments,
+          orgVisible: dto.orgVisible ?? account.orgVisible,
+          orgVisibleClientMapped:
+            dto.orgVisibleClientMapped ?? account.orgVisibleClientMapped,
+          allowOrgSend: dto.allowOrgSend ?? account.allowOrgSend,
+        })
         : {}),
       ...(dto.sharedMailboxId !== undefined
         ? {
-            sharedMailboxId,
-            isShared: Boolean(sharedMailboxId),
-          }
+          sharedMailboxId,
+          isShared: Boolean(sharedMailboxId),
+        }
         : {}),
       ...(dto.isDefault === true ? { isDefault: true } : {}),
     };
