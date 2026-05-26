@@ -17,10 +17,10 @@ export class PlatformVersionDto {
   @ApiProperty({ example: true })
   forceUpdate!: boolean;
 
-  @ApiProperty({
+  @ApiPropertyOptional({
     example: 'https://play.google.com/store/apps/details?id=com.tussledashboard',
   })
-  storeUrl!: string;
+  storeUrl?: string | null;
 
   @ApiPropertyOptional({ example: 'Please update the app to continue.' })
   message?: string | null;

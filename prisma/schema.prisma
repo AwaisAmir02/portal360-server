@@ -171,6 +171,10 @@ model User {
   mfaTotpEnabled                  Boolean                     @default(false)
   /// How this user first registered: GOOGLE | XERO | EMAIL (null = legacy accounts).
   signupAuthProvider              String?
+  /// Timestamp of the last explicit password change (used for password-rotation policy).
+  passwordChangedAt               DateTime?
+  /// When true, the user must set a new password on next login (admin-forced rotation).
+  mustChangePassword              Boolean                     @default(false)
   aiConnectionLogs                AiConnectionLog[]           @relation("AiConnectionLogTester")
   taskAttachments                 Attachment[]
   broadcastsCreated               Broadcast[]                 @relation("BroadcastCreator")
@@ -486,6 +490,8 @@ model Subscription {
   endDate              DateTime
   stripeSubscriptionId String?
   stripePriceId        String?
+  /// Number of licensed user seats included in this subscription.
+  licensedSeats        Int                 @default(1)
   client               Client              @relation(fields: [clientId], references: [id], onDelete: Cascade)
   plan                 Plan                @relation(fields: [planId], references: [id])
   addOns               SubscriptionAddOn[]
@@ -1978,6 +1984,24 @@ model AiConnectionLog {
   @@index([clientId, testedAt])
 }
 
+/// Tracks AI token usage per request for billing / analytics purposes.
+model AiUsageEvent {
+  id               String   @id @default(cuid())
+  clientId         String?
+  userId           String?
+  /// Feature key that triggered the call (e.g. "crm.summarise", "email.draft").
+  moduleKey        String
+  /// Azure deployment / model name used for this call.
+  model            String?
+  promptTokens     Int      @default(0)
+  completionTokens Int      @default(0)
+  totalTokens      Int      @default(0)
+  createdAt        DateTime @default(now())
+
+  @@index([clientId, createdAt])
+  @@index([moduleKey, createdAt])
+}
+
 /// Per-user email account (supports multi-account per user, multi-provider).
 /// Separate from org-level IntegrationConnection — each team member can connect their own.
 model EmailAccount {
@@ -2016,6 +2040,10 @@ model EmailAccount {
   outOfOfficeEndDate     DateTime?
   /// Makes all new incoming emails public temporarily (out-of-office mode)
   oooPublicUntil         DateTime?
+  /// Real-time webhook: Gmail historyId (last processed) or Outlook subscriptionId
+  webhookSubscriptionId  String?
+  /// When the push/webhook subscription expires (Gmail: 7 days, Outlook: ~2 days)
+  webhookExpiresAt       DateTime?
   broadcasts             Broadcast[]          @relation("BroadcastEmailAccount")
   client                 Client               @relation(fields: [clientId], references: [id], onDelete: Cascade)
   sharedMailbox          SharedMailbox?       @relation(fields: [sharedMailboxId], references: [id])
@@ -3758,4 +3786,31 @@ model CommunicationFolderTag {
   tag       Tag                 @relation(fields: [tagId], references: [id], onDelete: Cascade)
 
   @@unique([folderId, tagId])
+}
+
+/// Platform identifier for mobile app versioning.
+enum AppPlatform {
+  ANDROID
+  IOS
+}
+
+/// Stores the minimum and latest version codes for each mobile platform.
+/// Used by the AppVersionGuard to enforce force-update policy.
+model AppVersion {
+  id                String      @id @default(cuid())
+  platform          AppPlatform @unique
+  minVersionCode    Int
+  latestVersionCode Int
+  minVersionName    String?
+  latestVersionName String?
+  /// When true, clients below minVersionCode are rejected with 426.
+  forceUpdate       Boolean     @default(false)
+  /// Deep-link URL to the store listing.
+  storeUrl          String?
+  /// Optional banner message shown in the app.
+  message           String?
+  /// Optional markdown release notes shown in the update prompt.
+  releaseNotes      String?
+  createdAt         DateTime    @default(now())
+  updatedAt         DateTime    @updatedAt
 }

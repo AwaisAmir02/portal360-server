@@ -5,6 +5,7 @@ import {
   Logger,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { ModuleRef } from '@nestjs/core';
 import {
   EmailAccountProvider,
   EmailAccountStatus,
@@ -28,6 +29,7 @@ export class GmailIntegrationService {
     private readonly gmailOAuth: GmailOAuthService,
     private readonly oauthState: IntegrationOAuthStateService,
     private readonly prisma: PrismaService,
+    private readonly moduleRef: ModuleRef,
   ) {}
 
   private requireOwner(actor: AuthenticatedUser): string {
@@ -135,7 +137,7 @@ export class GmailIntegrationService {
         (await this.prisma.emailAccount.count({
           where: { clientId: payload.clientId, userId: payload.userId },
         })) === 0;
-      await this.prisma.emailAccount.upsert({
+      const upserted = await this.prisma.emailAccount.upsert({
         where: {
           clientId_userId_emailAddress: {
             clientId: payload.clientId,
@@ -169,6 +171,20 @@ export class GmailIntegrationService {
           lastSyncError: null,
         },
       });
+
+      // Register Gmail Watch for real-time push notifications (non-blocking)
+      void (async () => {
+        try {
+          // Use string token to avoid circular import at module load time
+          const webhookSvc = this.moduleRef.get<{
+            setupGmailWatch(id: string): Promise<void>;
+          }>('EmailWebhookService', { strict: false });
+          await webhookSvc.setupGmailWatch(upserted.id);
+        } catch {
+          // Non-fatal — fallback polling will handle it
+        }
+      })();
+
       return {
         provider: 'GMAIL' as const,
         mailbox: emailAddr,

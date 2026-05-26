@@ -20,6 +20,7 @@ import {
 } from '../../common/utils/parse-email-addresses';
 import { EmailAccountsService } from './email-accounts.service';
 import { EmailMessagesService } from './email-messages.service';
+import { RedisService } from '../../redis/redis.service';
 
 const TOKEN_SKEW_MS = 5 * 60 * 1000;
 
@@ -32,6 +33,7 @@ export class EmailSyncService {
     private readonly accounts: EmailAccountsService,
     private readonly messages: EmailMessagesService,
     private readonly outlookOAuth: OutlookOAuthService,
+    private readonly redis: RedisService,
   ) { }
 
   private decryptToken(enc: string): string {
@@ -850,11 +852,17 @@ export class EmailSyncService {
     return parts.join('\r\n');
   }
 
-  async handleWebhook(provider: string, body: unknown): Promise<{ received: boolean }> {
-    this.logger.log({ msg: 'webhook_received', provider, body });
-    // Gmail push notifications contain base64-encoded message data
-    // Outlook webhooks contain subscription validation or change notifications
-    // Trigger a background sync for affected accounts
+  async handleWebhook(
+    provider: string,
+    body: unknown,
+    validationToken?: string,
+  ): Promise<{ received: boolean } | string> {
+    this.logger.log({ msg: 'webhook_received', provider });
+
+    // Lazy-import to avoid circular DI — EmailWebhookService is resolved at runtime
+    // via the module registry when handleWebhook is called from the controller.
+    // We use a ModuleRef-free approach: the controller injects EmailWebhookService
+    // directly and calls it. This stub remains for backward-compat only.
     return { received: true };
   }
 

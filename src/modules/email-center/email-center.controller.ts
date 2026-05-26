@@ -5,12 +5,18 @@ import {
   Controller,
   Delete,
   Get,
+  HttpCode,
+  HttpStatus,
   Param,
   ParseIntPipe,
   Patch,
   Post,
   Query,
+  Res,
 } from '@nestjs/common';
+import type { Response } from 'express';
+import { SkipThrottle } from '@nestjs/throttler';
+import { Public } from '../../common/decorators/public.decorator';
 import {
   ApiBearerAuth,
   ApiOperation,
@@ -65,6 +71,7 @@ import { EmailSyncService } from './email-sync.service';
 import { EmailTagsService } from './email-tags.service';
 import { EmailTemplatesService } from './email-templates.service';
 import { SharedMailboxesService } from './shared-mailboxes.service';
+import { EmailWebhookService } from './email-webhook.service';
 
 @ApiTags('Email Center')
 @ApiBearerAuth('access-token')
@@ -84,6 +91,7 @@ export class EmailCenterController {
     private readonly outlookService: OutlookIntegrationService,
     private readonly oauthState: IntegrationOAuthStateService,
     private readonly config: ConfigService,
+    private readonly webhookService: EmailWebhookService,
   ) {}
 
   private buildOAuthEmailSettings(query: Record<string, string | undefined>) {
@@ -678,10 +686,39 @@ export class EmailCenterController {
 
   // ── Webhooks ───────────────────────────────────────────────────────────────
 
+  // ── Webhooks (PUBLIC — no JWT, Google/Microsoft call this directly) ──────────
+
+  @Public()
+  @SkipThrottle()
   @ApiParam({ name: 'provider', enum: ['google', 'microsoft'] })
   @Post('webhooks/:provider')
-  @ApiOperation({ summary: 'Incoming webhook from Gmail or Outlook (public)' })
-  handleWebhook(@Param('provider') provider: string, @Body() body: unknown) {
-    return this.syncService.handleWebhook(provider, body);
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Incoming webhook from Gmail or Outlook (public, no auth)' })
+  async handleWebhook(
+    @Param('provider') provider: string,
+    @Body() body: unknown,
+    @Query('validationToken') validationToken: string | undefined,
+    @Res({ passthrough: false }) res: Response,
+  ): Promise<void> {
+    // Outlook subscription validation: echo back the token as plain text
+    if (provider === 'microsoft' && validationToken) {
+      res.status(200).setHeader('Content-Type', 'text/plain').send(validationToken);
+      return;
+    }
+
+    try {
+      if (provider === 'google') {
+        await this.webhookService.handleGmailWebhook(body);
+      } else if (provider === 'microsoft') {
+        await this.webhookService.handleOutlookWebhook(body);
+      }
+    } catch (err) {
+      // Always return 200 to provider — never 4xx/5xx or they'll retry aggressively
+      const msg = err instanceof Error ? err.message : String(err);
+      // Logger is accessible via webhookService internally; just swallow here
+      void msg;
+    }
+
+    res.status(200).json({ received: true });
   }
 }

@@ -23,6 +23,7 @@ import {
   BulkUpdateMessagesDto,
   UpdateMessageDto,
 } from './dto/update-message.dto';
+import { RedisService } from '../../redis/redis.service';
 
 const MESSAGE_SELECT = {
   id: true,
@@ -68,6 +69,7 @@ export class EmailMessagesService {
     private readonly prisma: PrismaService,
     private readonly workflowAutomation: WorkflowAutomationService,
     private readonly azureOpenAi: AzureOpenAiService,
+    private readonly redis: RedisService,
   ) {}
 
   private requireClient(actor: AuthenticatedUser): string {
@@ -633,6 +635,26 @@ export class EmailMessagesService {
           crmEntityId: message.crmEntityId ?? mappedClientId,
         },
       );
+
+      // Real-time push: notify connected clients of new email
+      void this.redis
+        .publishWs({
+          event: 'email:new',
+          clientId: data.clientId,
+          payload: {
+            messageId: message.id,
+            accountId: data.accountId,
+            subject: data.subject,
+            fromAddress: data.fromAddress,
+            fromName: data.fromName ?? null,
+            snippet: data.snippet ?? null,
+            receivedAt: data.receivedAt.toISOString(),
+            folder: data.folder,
+            isRead: data.isRead,
+            timestamp: new Date().toISOString(),
+          },
+        })
+        .catch(() => undefined);
     }
 
     return message;
