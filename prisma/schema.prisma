@@ -38,7 +38,6 @@ model Client {
   tradingName                   String?
   onboardingCompletedAt         DateTime?
   aiConnectionLogs              AiConnectionLog[]
-  aiUsageEvents                 AiUsageEvent[]
   billingItems                  BillingItem[]
   broadcasts                    Broadcast[]
   chatChannels                  ChatChannel[]
@@ -170,12 +169,7 @@ model User {
   mfaTotpEnabled                  Boolean                     @default(false)
   /// How this user first registered: GOOGLE | XERO | EMAIL (null = legacy accounts).
   signupAuthProvider              String?
-  /// Last time the password hash was rotated. Null = never (forces rotation).
-  passwordChangedAt               DateTime?
-  /// Force change-password modal on next login (e.g. after admin reset / migration).
-  mustChangePassword              Boolean                     @default(false)
   aiConnectionLogs                AiConnectionLog[]           @relation("AiConnectionLogTester")
-  aiUsageEvents                   AiUsageEvent[]
   taskAttachments                 Attachment[]
   broadcastsCreated               Broadcast[]                 @relation("BroadcastCreator")
   chatChannelsCreated             ChatChannel[]               @relation("ChatChannelCreator")
@@ -487,7 +481,6 @@ model Subscription {
   endDate              DateTime
   stripeSubscriptionId String?
   stripePriceId        String?
-  licensedSeats        Int                 @default(1)
   client               Client              @relation(fields: [clientId], references: [id], onDelete: Cascade)
   plan                 Plan                @relation(fields: [planId], references: [id])
   addOns               SubscriptionAddOn[]
@@ -1925,24 +1918,6 @@ model AiConnectionLog {
   @@index([clientId, testedAt])
 }
 
-model AiUsageEvent {
-  id               String   @id @default(cuid())
-  clientId         String?
-  userId           String?
-  moduleKey        String
-  model            String?
-  promptTokens     Int      @default(0)
-  completionTokens Int      @default(0)
-  totalTokens      Int      @default(0)
-  createdAt        DateTime @default(now())
-  client           Client?  @relation(fields: [clientId], references: [id], onDelete: SetNull)
-  user             User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
-
-  @@index([clientId, createdAt])
-  @@index([moduleKey, createdAt])
-  @@index([createdAt])
-}
-
 /// Per-user email account (supports multi-account per user, multi-provider).
 /// Separate from org-level IntegrationConnection — each team member can connect their own.
 model EmailAccount {
@@ -3018,33 +2993,6 @@ model MongoMigrationMap {
 
   @@id([legacyDb, entityType, legacyId])
   @@map("_MongoMigrationMap")
-}
-
-/// Mobile app store / build metadata used to enforce minimum-version checks.
-/// One row per platform; admin updates it when a new build is released.
-model AppVersion {
-  id                String      @id @default(cuid())
-  platform          AppPlatform @unique
-  /// Numeric build number — Android `versionCode`, iOS `CFBundleVersion`.
-  minVersionCode    Int         @default(1)
-  latestVersionCode Int         @default(1)
-  /// Marketing version strings (display only — do NOT use for comparisons).
-  minVersionName    String?
-  latestVersionName String?
-  /// When `true`, clients below `minVersionCode` are hard-blocked (HTTP 426).
-  forceUpdate       Boolean     @default(false)
-  /// Public store URL the client should send the user to.
-  storeUrl          String
-  /// Optional copy shown to the user inside the upgrade prompt.
-  message           String?
-  releaseNotes      String?
-  createdAt         DateTime    @default(now())
-  updatedAt         DateTime    @updatedAt
-}
-
-enum AppPlatform {
-  ANDROID
-  IOS
 }
 
 /// Same schema — client emitted into the admin API package when `prisma generate` runs (shared DB).

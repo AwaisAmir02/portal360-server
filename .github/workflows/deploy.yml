@@ -6,14 +6,12 @@ on:
       - main
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: portal360-backend-production
   cancel-in-progress: true
 
-# Azure Linux Node: default Oryx packs node_modules → node_modules.tar.gz; startup extract can exceed
-# the ~230s site warmup. App Setting BUILD_FLAGS=Off (see azure-app-service-env.production.json) keeps flat node_modules.
 env:
   NODE_VERSION: '24'
   AZURE_WEBAPP_NAME: Portal360V2Backend
@@ -30,6 +28,9 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          fetch-depth: 0
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -40,6 +41,41 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Detect version bump type
+        id: bump_type
+        run: |
+          COMMIT_MSG=$(git log -1 --pretty=%B)
+          if echo "$COMMIT_MSG" | grep -qi "\[major\]"; then
+            echo "type=major" >> $GITHUB_OUTPUT
+          elif echo "$COMMIT_MSG" | grep -qi "\[minor\]"; then
+            echo "type=minor" >> $GITHUB_OUTPUT
+          else
+            echo "type=patch" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Bump version
+        run: node scripts/bump-version.js ${{ steps.bump_type.outputs.type }}
+
+      - name: Read bumped version
+        id: version
+        run: echo "number=$(node -e \"console.log(require('./version.json').version)\")" >> $GITHUB_OUTPUT
+
+      - name: Update changelog
+        run: |
+          VERSION=${{ steps.version.outputs.number }}
+          DATE=$(date +%Y-%m-%d)
+          COMMIT=$(git log -1 --pretty=%B | head -1)
+          touch CHANGELOG.md
+          echo -e "## v$VERSION — $DATE\n- $COMMIT\n" | cat - CHANGELOG.md > tmp && mv tmp CHANGELOG.md
+
+      - name: Commit version bump
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add version.json CHANGELOG.md
+          git commit -m "chore: bump version to v${{ steps.version.outputs.number }} [skip ci]"
+          git push
 
       - name: Generate Prisma client
         run: npm run prisma:generate
@@ -60,11 +96,14 @@ jobs:
           cp -R prisma "${BUILD_OUTPUT_DIR}/prisma"
           cp -R node_modules "${BUILD_OUTPUT_DIR}/node_modules"
 
+          # Copy version files so backend can expose version via API if needed
+          cp version.json "${BUILD_OUTPUT_DIR}/version.json"
+          cp CHANGELOG.md "${BUILD_OUTPUT_DIR}/CHANGELOG.md" 2>/dev/null || true
+
           if [ -f .npmrc ]; then
             cp .npmrc "${BUILD_OUTPUT_DIR}/.npmrc"
           fi
 
-          # Trim package size to avoid OneDeploy timeouts on Azure App Service.
           find "${BUILD_OUTPUT_DIR}/node_modules" \
             \( -name '*.md' -o -name '*.markdown' -o -name '*.map' \
                -o -name 'CHANGELOG*' -o -name 'HISTORY*' -o -name 'LICENSE*' \
